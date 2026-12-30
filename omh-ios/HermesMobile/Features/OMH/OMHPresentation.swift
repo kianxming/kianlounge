@@ -156,19 +156,29 @@ struct OMHMark: View {
 }
 
 extension OMHStatus {
-    var word: Text { Text.omhUnit(text).foregroundColor(tone.wordColor) }
+    func word(separator: String) -> Text {
+        Text.omhUnit(text, separator: separator).foregroundColor(tone.wordColor)
+    }
 }
 
 extension DynamicTypeSize {
     var omhMetaSeparator: String { isAccessibilitySize ? "\n" : " · " }
 }
 
-extension Text {
-    static func omhUnit(_ value: String, separator: String = " · ") -> Text {
-        let visible = value.components(separatedBy: " · ")
+extension String {
+    func omhMetadata(separator: String) -> String {
+        if separator == "\n" { return replacingOccurrences(of: " · ", with: separator) }
+        return components(separatedBy: " · ")
             .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
             .joined(separator: separator)
-        return Text(visible).accessibilityLabel(Text(value))
+    }
+
+    var omhSpokenMetadata: String { replacingOccurrences(of: " · ", with: ", ") }
+}
+
+extension Text {
+    static func omhUnit(_ value: String, separator: String) -> Text {
+        Text(value.omhMetadata(separator: separator)).accessibilityLabel(Text(value.omhSpokenMetadata))
     }
 
     init(omh message: String, code: String) {
@@ -183,7 +193,7 @@ extension Text {
     func appendingMeta(_ value: String?, separator: String, color: Color = Color(.appTextSecondary)) -> Text {
         guard let value = value?.nonEmpty else { return self }
         return self + Text.omhUnit(" · ", separator: separator).foregroundColor(Color(.appTextSecondary))
-            + Text.omhUnit(value).foregroundColor(color)
+            + Text.omhUnit(value, separator: separator).foregroundColor(color)
     }
 }
 
@@ -229,6 +239,7 @@ struct OMHCheckRow: View {
 struct OMHActionLabel: View {
     let title: String
     var systemImage: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -242,6 +253,7 @@ struct OMHActionLabel: View {
         .font(AppFont.subheadline(weight: .medium))
         .foregroundStyle(.appPrimary)
         .padding(.horizontal, 14)
+        .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
         .frame(minWidth: 44, minHeight: 44)
         .background(Color(.appSurface), in: .rect(cornerRadius: 6))
         .overlay {
@@ -284,9 +296,11 @@ struct OMHRunSummary: View {
     private var meta: Text {
         let counts = run.counts
         let separator = typeSize.omhMetaSeparator
-        let progress = run.status.word.appendingMeta(showsFraction ? nil : counts?.progressText, separator: separator)
+        let progress = run.status.word(separator: separator)
+            .appendingMeta(showsFraction ? nil : counts?.progressText, separator: separator)
         if detail {
-            return progress.appendingMeta(counts?.waitingText, separator: separator)
+            return progress.appendingMeta(counts?.failures, separator: separator, color: OMHStatus.Tone.failed.wordColor)
+                .appendingMeta(counts?.waitingText, separator: separator)
                 .appendingMeta(time, separator: separator)
         }
         return progress.appendingMeta(counts?.assigned, separator: separator)
@@ -322,7 +336,7 @@ struct OMHRunSummary: View {
                 if let verdict {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         OMHMark(status: verdict, relativeTo: .footnote)
-                        verdict.word
+                        verdict.word(separator: typeSize.omhMetaSeparator)
                     }
                     .font(AppFont.footnote())
                 }
@@ -343,8 +357,8 @@ struct OMHRunSummary: View {
     }
 
     private var spokenSummary: String {
-        let parts: [String?] = [run.displayTitle, run.status.text, run.counts?.failures, goal,
-                                verdict?.text, run.counts?.progressText, run.counts?.assigned,
+        let parts: [String?] = [run.displayTitle, run.status.text.omhSpokenMetadata, run.counts?.failures, goal,
+                                verdict?.text, run.counts?.progressText, detail ? nil : run.counts?.assigned,
                                 detail ? run.counts?.waitingText : nil, time]
         return parts.compactMap { $0 }.joined(separator: ", ")
     }

@@ -93,14 +93,14 @@ struct OMHStepView: View {
             Text(node.displayLabel).font(AppFont.title3(weight: .semibold))
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .footnote)
-                status.word.appendingMeta(node.duration(), separator: separator)
+                status.word(separator: separator).appendingMeta(node.duration(), separator: separator)
                     .appendingMeta(node.roleLabel, separator: separator)
             }
             if let route = node.route?.nonEmpty {
                 let model = node.model?.nonEmpty
-                (Text(model.map { $0 + separator } ?? "") + Text(route).monospaced())
+                Text((model.map { $0 + separator } ?? "") + route)
                     .foregroundStyle(.appSecondary)
-                    .accessibilityLabel((model.map { $0 + " · " } ?? "") + String(omh: "Route: \(route)"))
+                    .accessibilityLabel((model.map { $0 + ", " } ?? "") + String(omh: "Route: \(route)"))
             } else if let model = node.model?.nonEmpty {
                 Text(model).foregroundStyle(.appSecondary)
             }
@@ -112,16 +112,17 @@ struct OMHStepView: View {
 
     private func attemptRow(_ attempt: OMHNode.Attempt, showsParking: Bool) -> some View {
         let status = OMHStatus.state(attempt.state)
+        let separator = typeSize.omhMetaSeparator
         let times = [attempt.started.map { String(omh: "Started \(timestamp($0))") },
                      attempt.ended.map { String(omh: "Ended \(timestamp($0))") }]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .subheadline)
-                (Text.omhUnit(String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
-                    + Text.omhUnit(" · ", separator: typeSize.omhMetaSeparator) + status.word)
+                (Text.omhUnit(String(omh: "Attempt \(attempt.n)"), separator: separator).fontWeight(.medium)
+                    + Text.omhUnit(" · ", separator: separator) + status.word(separator: separator))
             }
             if attempt.started != nil || attempt.ended != nil {
-                Text.omhUnit(times.compactMap { $0 }.joined(separator: " · "), separator: typeSize.omhMetaSeparator)
+                Text.omhUnit(times.compactMap { $0 }.joined(separator: " · "), separator: separator)
                     .font(AppFont.caption().monospacedDigit())
                     .foregroundStyle(.appSecondary)
             }
@@ -146,7 +147,7 @@ struct OMHStepView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(handle).monospaced()
-                        Text.omhUnit(String(omh: "Waiting"))
+                        Text.omhUnit(String(omh: "Waiting"), separator: typeSize.omhMetaSeparator)
                     }
                 }
                 .accessibilityElement(children: .ignore)

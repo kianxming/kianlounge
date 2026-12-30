@@ -108,11 +108,13 @@ def render_icons(points, svg):
 
 
 def render_header(points):
-    scale = 180 / (816 - 192)
-    alpha = mask(points, (248, 186), scale, (4 - 96 * scale, 3 - 192 * scale))
-    inset = alpha.filter(ImageFilter.MinFilter(3))
+    density = 3
+    scale = 180 * density / (816 - 192)
+    alpha = mask(points, (248 * density, 186 * density), scale,
+                 (4 * density - 96 * scale, 3 * density - 192 * scale))
+    inset = alpha.filter(ImageFilter.MinFilter(2 * density + 1))
     rim = ImageChops.subtract(alpha, inset)
-    shadow = ImageChops.subtract(alpha.filter(ImageFilter.GaussianBlur(1.2)), alpha)
+    shadow = ImageChops.subtract(alpha.filter(ImageFilter.GaussianBlur(1.2 * density)), alpha)
     shade = ImageChops.multiply(alpha, Image.linear_gradient("L").resize(alpha.size))
     layers = {
         "fill-mask": ("white", alpha),
@@ -151,8 +153,8 @@ def check():
             if path in icons:
                 assert image.size == (1024, 1024) and image.mode == "RGB" and "transparency" not in image.info, path
             else:
-                assert image.size == (248, 186) and image.mode == "RGBA", path
-    print("15 icons: 1024x1024 RGB, no alpha; 4 header layers: 248x186 RGBA")
+                assert image.size == (744, 558) and image.mode == "RGBA", path
+    print("15 icons: 1024x1024 RGB, no alpha; 4 header layers: 744x558 RGBA")
 
 
 if __name__ == "__main__":

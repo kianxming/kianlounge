@@ -28,13 +28,14 @@ struct OMHChatSummary {
 
     var spoken: String {
         let warning = attention?.text == status.text ? nil : attention?.text
-        return [title, progress, status.text, warning].compactMap { $0 }.joined(separator: ", ")
+        return [title, progress, status.text.omhSpokenMetadata, warning].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
 struct OMHChatStrip: View {
     let summary: OMHChatSummary
     let show: () -> Void
+    @ScaledMetric(relativeTo: .caption) private var chevronSize: CGFloat = 12
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isOMHTheme) private var isOMH
 
@@ -72,11 +73,15 @@ struct OMHChatStrip: View {
                 }
                 .font(AppFont.subheadline(weight: .medium))
                 metadataLayout {
+                    if summary.attention == nil {
+                        summary.status.word(separator: typeSize.omhMetaSeparator)
+                            .layoutPriority(1)
+                    }
                     if let progress = summary.progress {
                         Text(progress).foregroundStyle(.appSecondary)
                     }
                     if let attention = summary.attention {
-                        attention.word
+                        attention.word(separator: typeSize.omhMetaSeparator)
                             .layoutPriority(1)
                     }
                 }
@@ -85,10 +90,10 @@ struct OMHChatStrip: View {
             }
             .font(AppFont.caption())
             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-            .padding(.trailing, 20)
+            .padding(.trailing, chevronSize + 8)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12))
+                    .font(.system(size: chevronSize))
                     .foregroundStyle(.appSecondary)
                     .accessibilityHidden(true)
             }

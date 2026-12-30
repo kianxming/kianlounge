@@ -843,6 +843,19 @@ final class SharedDraftStoreTests: XCTestCase {
 
     private let studio = URL(string: "https://other.example:9119")!
 
+    func testDraftsPreferTheGroupAndUseApplicationSupportWithoutIt() throws {
+        let root = try temporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let group = root.appending(path: "Group")
+        let support = root.appending(path: "Application Support")
+        XCTAssertEqual(HermesShareDraft.containerURL(groupLookup: { group }, applicationSupport: support), group)
+
+        let inbox = HermesShareDraft.containerURL(groupLookup: { nil }, applicationSupport: support)
+        XCTAssertEqual(inbox, support.appending(path: "ShareDrafts", directoryHint: .isDirectory))
+        try HermesShareDraft.saveShortcutText("/dag-ulw ", for: SharedShortcutDestination(server: studio, profile: nil), in: inbox)
+        XCTAssertEqual(try HermesShareDraft.reserveNextPendingImport(from: inbox)?.sharedImport.draft, "/dag-ulw ")
+    }
+
     func testAShortcutTextKeepsEveryCharacterAndItsServerThroughARelease() throws {
         let inbox = try temporaryDirectory()
         let text = "  Summarize CI\n\n  - failed runs  \n"

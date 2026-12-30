@@ -7,6 +7,12 @@ final class OMHModelsTests: XCTestCase {
         XCTAssertEqual(DynamicTypeSize.xxxLarge.omhMetaSeparator, " · ")
         XCTAssertEqual(DynamicTypeSize.accessibility1.omhMetaSeparator, "\n")
         XCTAssertEqual(DynamicTypeSize.accessibility5.omhMetaSeparator, "\n")
+
+        let status = "완료 · 검증 안 됨"
+        XCTAssertEqual(status.omhMetadata(separator: DynamicTypeSize.large.omhMetaSeparator), "완료 · 검증\u{00A0}안\u{00A0}됨")
+        XCTAssertEqual(status.omhMetadata(separator: DynamicTypeSize.accessibility1.omhMetaSeparator), "완료\n검증 안 됨")
+        XCTAssertEqual(status.omhSpokenMetadata, "완료, 검증 안 됨")
+        XCTAssertEqual(" · ".omhSpokenMetadata, ", ")
     }
 
     func testSectionsKeepUnknownStatesAndSortMissingTimesLast() throws {

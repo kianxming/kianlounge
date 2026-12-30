@@ -457,7 +457,7 @@ struct SessionsHeader: View {
             HStack(alignment: .center, spacing: 0) {
                 HermesHeaderLogo(selectedColor: logoColor)
                     .frame(minWidth: isExpanded ? 0 : 64, maxWidth: isExpanded ? 0 : (compact ? 126 : 160),
-                           maxHeight: compact ? 38 : nil, alignment: .leading)
+                           maxHeight: compact ? 38 : 46, alignment: .leading)
                     .opacity(isExpanded ? 0 : 1)
                     .clipped()
                     .accessibilityHidden(isExpanded)

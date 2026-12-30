@@ -232,17 +232,7 @@ import UserNotifications
     }
 
     func enable(relayAddress: String = "") async {
-        guard !isWorking else { return }
-        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let relayURL = HermexPushPlugin.relayURL(address)
-        if pluginUpdate == .setupNeedsRestart { pluginUpdate = nil }
-        guard address.isEmpty || relayURL != nil else {
-            setupRanLast = true
-            completed = []
-            phase = .failed(Failure(title: Step.relayURL.title, message: String(omh: "This relay address cannot be used.")))
-            return
-        }
-        await setUp(mayInstall: true, relayURL: relayURL)
+        await setUp(mayInstall: true, relayAddress: relayAddress)
     }
 
     private func checkPermission() async -> Bool {
@@ -252,9 +242,18 @@ import UserNotifications
         return !notificationsOff
     }
 
-    private func setUp(mayInstall: Bool, relayURL: URL?) async {
+    private func setUp(mayInstall: Bool, relayAddress: String) async {
         guard !isWorking else { return }
         guard let registrar else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
+        if mayInstall && pluginUpdate == .setupNeedsRestart { pluginUpdate = nil }
+        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let relayURL = address.isEmpty ? pendingRelayURL : HermexPushPlugin.relayURL(address)
+        guard address.isEmpty || relayURL != nil else {
+            setupRanLast = true
+            completed = []
+            phase = .failed(Failure(title: Step.relayURL.title, message: String(omh: "This relay address cannot be used.")))
+            return
+        }
         setupRanLast = true
         guard let connection else { return fail(Step.relayURL.title, HermexPushFailure.noConnection) }
         completed = []
@@ -357,9 +356,11 @@ import UserNotifications
         if case .upToDate = standing { pluginUpdate = nil } else { pluginUpdate = standing }
     }
 
-    func checkPluginAgain() async {
-        guard !isWorking, let connection else { return }
-        if pluginUpdate == .setupNeedsRestart { return await setUp(mayInstall: false, relayURL: pendingRelayURL) }
+    func checkPluginAgain(relayAddress: String = "") async {
+        guard !isWorking else { return }
+        guard registrar != nil else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
+        guard let connection else { return }
+        if pluginUpdate == .setupNeedsRestart { return await setUp(mayInstall: false, relayAddress: relayAddress) }
         pluginCheckGeneration &+= 1
         setupRanLast = false
         phase = .checkingPlugin
@@ -430,8 +431,9 @@ import UserNotifications
     }
 
     func restartHermes() async {
-        guard !isWorking, let connection, canRestart else { return }
+        guard !isWorking else { return }
         guard registrar != nil else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
+        guard let connection, canRestart else { return }
         pluginCheckGeneration &+= 1
         setupRanLast = false
         completed = []

@@ -26,7 +26,14 @@ final class NotificationOfferTests: XCTestCase {
         }
     }
 
-    func testClaimDefaultsToLocalAlertsWithoutAKnownRelay() async {
+    func testClaimDefaultsToLocalAlertsWithoutAKnownRelay() async throws {
+        let server = URL(string: "https://\(UUID().uuidString).example.com")!
+        let store = BotConnectionStore()
+        let connection = BotConnection(id: UUID(), name: "Test", address: server, username: "test", password: "")
+        try store.save(connection, server: server)
+        addTeardownBlock { @MainActor in XCTAssertNoThrow(try store.remove(server: server)) }
+        XCTAssertEqual(try store.load(server: server), connection)
+
         let offer = await NotificationOffer.claim(
             server: server,
             defaults: defaults,

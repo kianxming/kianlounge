@@ -6,7 +6,7 @@ enum CacheContainer {
 
     static func open() -> ModelContainer {
         excludeFromBackup(configuration.url.deletingLastPathComponent())
-        if let group = HermesShareDraft.containerURL() {
+        if let group = HermesShareDraft.groupContainerURL() {
             moveStore(from: group.appending(path: "Library/Application Support/default.store"), to: configuration.url)
         }
         moveStore(from: .applicationSupportDirectory.appending(path: "default.store"), to: configuration.url)

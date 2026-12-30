@@ -894,7 +894,7 @@ final class CacheStoreTests: XCTestCase {
     }
 
     func testTheCacheIsNotStoredInTheAppGroup() throws {
-        guard let group = HermesShareDraft.containerURL() else {
+        guard let group = HermesShareDraft.groupContainerURL() else {
             throw XCTSkip("An unsigned build, as on CI, has no app group.")
         }
         XCTAssertFalse(CacheContainer.configuration.url.path.hasPrefix(group.path))

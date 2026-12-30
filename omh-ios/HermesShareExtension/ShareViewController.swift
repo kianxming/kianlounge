@@ -63,7 +63,7 @@ final class ShareViewController: UIViewController {
             return
         }
 
-        guard let directory = HermesShareDraft.containerURL() else {
+        guard let directory = HermesShareDraft.groupContainerURL() else {
             showStatus("Could not access OMH storage.")
             completeRequest(after: 0.8)
             return

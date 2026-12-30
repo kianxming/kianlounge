@@ -290,6 +290,14 @@ let unusablePushRelayAddresses = [
     }
 
     func testCheckAgainSetsTheAcceptedRelayWhenThePluginMountsWithoutOne() async {
+        await checkPendingRelay(initial: PushHost.relay.absoluteString, edited: " \n")
+    }
+
+    func testCheckAgainRejectsInvalidEditsAndUsesTheCorrectedRelay() async {
+        await checkPendingRelay(initial: "https://old.example", edited: " \(PushHost.relay.absoluteString)/\n")
+    }
+
+    private func checkPendingRelay(initial: String, edited: String) async {
         var mounted = false
         PushHost.handler = { request in
             switch request.url?.path {
@@ -302,12 +310,19 @@ let unusablePushRelayAddresses = [
             }
         }
         let provisioner = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
-        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
+        await provisioner.enable(relayAddress: initial)
         XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
         XCTAssertFalse(PushHost.calls.contains { $0.contains("/api/env") })
 
         mounted = true
-        await provisioner.checkPluginAgain()
+        PushHost.clearCalls()
+        for address in unusablePushRelayAddresses {
+            await provisioner.checkPluginAgain(relayAddress: address)
+            XCTAssertEqual(provisioner.failure?.message, String(omh: "This relay address cannot be used."))
+            XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
+            XCTAssertTrue(PushHost.calls.isEmpty)
+        }
+        await provisioner.checkPluginAgain(relayAddress: edited)
 
         XCTAssertEqual(PushHost.body(of: "PUT https://a.example.com/api/env")["value"].text, PushHost.relay.absoluteString)
         XCTAssertEqual(provisioner.pairing?.relayURL, PushHost.relay)
@@ -450,12 +465,21 @@ let unusablePushRelayAddresses = [
 
     func testMissingRegistrarStopsSetupBeforeAnyHostCall() async {
         PushHost.reset()
-        let provisioner = makeProvisioner(server: serverA, registrar: nil)
-
-        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
-
-        XCTAssertEqual(PushHost.calls, [])
-        XCTAssertEqual(provisioner.failure?.message, HermexPushProvisioner.message(for: PushRegistrarError.unsupportedBuild))
+        let permission = FakeNotificationPermission(status: .notDetermined)
+        let actions: [@MainActor (HermexPushProvisioner) async -> Void] = [
+            { await $0.enable(relayAddress: PushHost.relay.absoluteString) },
+            { await $0.checkPluginAgain() },
+            { await $0.updatePlugin() },
+            { await $0.restartHermes() }
+        ]
+        for action in actions {
+            let provisioner = makeProvisioner(server: serverA, registrar: nil, notifications: permission)
+            await action(provisioner)
+            XCTAssertEqual(provisioner.failure?.message, HermexPushProvisioner.message(for: PushRegistrarError.unsupportedBuild))
+            XCTAssertEqual(permission.statusChecks, 0)
+            XCTAssertEqual(permission.requests, 0)
+            XCTAssertTrue(PushHost.calls.isEmpty)
+        }
     }
 
     func testDeniedPermissionStopsSetupBeforeAnyHostCall() async throws {

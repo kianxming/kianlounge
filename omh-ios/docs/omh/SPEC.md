@@ -118,9 +118,10 @@ A missing model stays blank.
 
 ### 2. Run detail (push)
 
-- Header: title, goal, state chip, progress, elapsed or total time, verdict in
-  words. If any visible step is `failed`, show a muted footnote below the goal
-  and above the buttons: “Tap the failed step to see what went wrong.”
+- The header shows the title, goal, state, progress, elapsed or total time,
+  and verdict in words. Show positive failure and waiting counts after progress.
+  If any visible step is `failed`, show a muted footnote below the goal and
+  above the buttons: “Tap the failed step to see what went wrong.”
 - **What counts as done**: criteria with met, unmet or not checked, and
   evidence when present.
 - **Steps**: grouped by `layer`, drawn as a vertical flow that reads top to
@@ -143,7 +144,8 @@ parked and when it wakes, the handoff rendered with the existing
 
 - When the chat's session has a run in progress or an own plan with open items,
   show one compact strip above the composer, in the same stack and style as
-  `HermesPlanStrip`: title, progress, and the state word if it needs attention.
+  `HermesPlanStrip`: title, state word and progress. When a run needs attention,
+  show the attention word after progress in place of the state word.
   Tapping opens a sheet with the run (screen 2) and the plan.
 - Read `runs?session=` and `hud?session=` when the chat opens, when a turn
   starts or ends, and every 8 seconds only while a turn is active and the app

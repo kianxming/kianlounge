@@ -29,6 +29,7 @@ struct OMHRunView: View {
                     Text(String(omh: "Tap the failed step to see what went wrong."))
                         .font(AppFont.footnote())
                         .foregroundStyle(.appSecondary)
+                        .padding(.bottom, 8)
                 }
                 let session = detail.run.session?.nonEmpty
                 if let session, session != chat?.session {
@@ -259,7 +260,7 @@ private struct OMHStepRow: View {
         let duration = node.duration()
         let handle = node.parked?.handle?.nonEmpty ?? (node.state == "parked" ? node.attempts.last?.parked?.handle?.nonEmpty : nil)
         let pending = ["ready", "waiting", "held", "blocked"].contains(node.state)
-        let spoken: [String?] = [parallel ? String(omh: "In parallel") : nil, node.displayLabel, details.nonEmpty,
+        let spoken: [String?] = [parallel ? String(omh: "In parallel") : nil, node.displayLabel, details.nonEmpty?.omhSpokenMetadata,
                                  status.text, duration, handle.map { String(omh: "Waiting for \($0)") }, after(node.deps)]
         VStack(alignment: .leading, spacing: 4) {
             Text(node.displayLabel)
@@ -269,7 +270,8 @@ private struct OMHStepRow: View {
             if !details.isEmpty { Text.omhUnit(details, separator: typeSize.omhMetaSeparator) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 OMHMark(status: status, relativeTo: .caption)
-                status.word.appendingMeta(duration, separator: typeSize.omhMetaSeparator).monospacedDigit()
+                status.word(separator: typeSize.omhMetaSeparator)
+                    .appendingMeta(duration, separator: typeSize.omhMetaSeparator).monospacedDigit()
             }
             if let handle { Text(omh: String(omh: "Waiting for \(handle)"), code: handle) }
             if !node.deps.allSatisfy(connected.contains), let dependency = after(node.deps) {

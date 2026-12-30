@@ -243,7 +243,7 @@ import SwiftUI
                     message: provisioner.servesWebapp ? Text("Restart the Hermes gateway on your host, then check again.")
                         : Text("Restart `hermes dashboard` on your host, then check again."),
                     action: provisioner.phase == .checkingPlugin ? String(localized: "Checking…") : String(localized: "Check Again")) {
-                Task { await provisioner.checkPluginAgain() }
+                Task { await provisioner.checkPluginAgain(relayAddress: relayAddress) }
             }
         case .restarting:
             callout("circle.dashed", tint: Color(.appTextSecondary), title: Text("Restarting Hermes…"))

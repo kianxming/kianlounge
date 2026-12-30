@@ -213,8 +213,15 @@ enum HermesShareDraft {
         return url.host?.lowercased() == shareURLHost
     }
 
-    static func containerURL(fileManager: FileManager = .default) -> URL? {
-        fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
+    static func groupContainerURL() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
+    }
+
+    static func containerURL(
+        groupLookup: () -> URL? = HermesShareDraft.groupContainerURL,
+        applicationSupport: URL = .applicationSupportDirectory
+    ) -> URL {
+        groupLookup() ?? applicationSupport.appending(path: "ShareDrafts", directoryHint: .isDirectory)
     }
 
     static func draftText(textSnippets: [String], urls: [URL]) -> String {
