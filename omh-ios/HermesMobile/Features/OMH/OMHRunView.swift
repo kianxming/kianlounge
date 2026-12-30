@@ -32,21 +32,18 @@ struct OMHRunView: View {
                     Text(String(omh: "Tap the failed step to see what went wrong."))
                         .font(AppFont.footnote())
                         .foregroundStyle(.appSecondary)
-                        .padding(.bottom, 8)
+                        .padding(.top, 8)
                 }
-                let session = detail.run.session?.nonEmpty
-                if let session, session != chat?.session {
-                    OMHChatButton(server: server, profile: client.profile, session: session,
-                                  title: String(omh: "Open chat"), openChat: chat?.openChat)
-                }
-                if let instruction = detail.run.resumeInstruction {
-                    OMHNote(text: instruction)
+                OMHChatRows(run: detail.run) {
+                    if let session = detail.run.session?.nonEmpty, session != chat?.session {
+                        OMHChatButton(server: server, profile: client.profile, session: session,
+                                      title: String(omh: "Open chat"), openChat: chat?.openChat)
+                    }
                 }
                 if detail.run.canContinue, let prepare = chat?.prepare {
                     OMHFollowUpButton(title: String(omh: "Continue this run")) {
                         prepare(OMHFollowUp.continueRun(detail.run.run))
                     }
-                    .padding(.top, session != nil && session != chat?.session ? 8 : 0)
                 }
             }
             if !detail.run.criteria.isEmpty {
@@ -114,6 +111,13 @@ struct OMHGraphRow {
     var showsParallelCaption = false
     var other = false
 
+    func spacing(after previous: OMHGraphRow?, links: [[String]]) -> CGFloat {
+        guard let previous else { return 0 }
+        if links.contains(where: { !$0.isEmpty }) { return 34 }
+        if previous.parallel && previous.nodes.first?.layer != nodes.first?.layer { return 20 }
+        return other ? 16 : 10
+    }
+
     static func rows(_ nodes: [OMHNode], pairs: Bool) -> [OMHGraphRow] {
         let layers = Dictionary(grouping: nodes, by: \.layer)
         var result: [OMHGraphRow] = []
@@ -146,16 +150,19 @@ private struct OMHGraph: View {
         VStack(spacing: 0) {
             ForEach(drawing.indices, id: \.self) { index in
                 let row = drawing[index]
-                let above: [OMHNode] = index > 0 ? drawing[index - 1].nodes : []
+                let prior = index > 0 ? drawing[index - 1] : nil
+                let above = prior?.nodes ?? []
                 let sameLayer = above.first?.layer == row.nodes.first?.layer
                 let previous = sameLayer || row.other ? [] : above.map(\.id)
                 let links = omhDrawnDependencies(above: previous, below: row.nodes.map(\.deps))
+                let spacing = row.spacing(after: prior, links: links)
                 if row.other {
                     OMHHeading(title: String(omh: "Other steps"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, index > 0 ? 16 : 0)
+                        .padding(.top, spacing)
                 } else if index > 0 {
                     OMHConnections(above: previous, below: links)
+                        .frame(height: spacing)
                 }
                 if row.showsParallelCaption {
                     OMHHeading(title: String(omh: "In parallel"))
@@ -196,7 +203,6 @@ private struct OMHConnections: View {
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
-        let linked = below.contains { !$0.isEmpty }
         Canvas { context, size in
             func center(_ index: Int, _ count: Int) -> CGFloat {
                 guard count == 2 else { return size.width / 2 }
@@ -228,7 +234,6 @@ private struct OMHConnections: View {
                 }
             }
         }
-        .frame(height: linked ? 34 : 10)
         .accessibilityHidden(true)
     }
 }
@@ -269,7 +274,7 @@ private struct OMHStepRow: View {
 
     var body: some View {
         let status = OMHStatus.state(node.state)
-        let details = [node.roleLabel, node.model?.nonEmpty].compactMap { $0 }.joined(separator: " · ")
+        let details = [node.roleLabel, node.modelOrCategory].compactMap { $0 }.joined(separator: " · ")
         let duration = node.duration()
         let handle = node.parked?.handle?.nonEmpty ?? (node.state == "parked" ? node.attempts.last?.parked?.handle?.nonEmpty : nil)
         let pending = ["ready", "waiting", "held", "blocked"].contains(node.state)
@@ -301,6 +306,18 @@ private struct OMHStepRow: View {
     }
 }
 
+struct OMHChatRows<Chat: View>: View {
+    let run: OMHRun
+    @ViewBuilder let chat: () -> Chat
+
+    var body: some View {
+        if let instruction = run.resumeInstruction {
+            OMHNote(text: instruction)
+        }
+        chat()
+    }
+}
+
 struct OMHChatButton: View {
     let server: URL
     let profile: String
@@ -321,5 +338,6 @@ struct OMHChatButton: View {
             OMHActionLabel(title: title)
         }
         .buttonStyle(.plain)
+        .padding(.top, 12)
     }
 }

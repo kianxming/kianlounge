@@ -25,15 +25,22 @@ struct OMHChatSheet: View {
                 .toolbar {
                     if runs.count > 1, let current = runs.selectedRun(selected) {
                         ToolbarItem(placement: .topBarLeading) {
-                            Picker(String(omh: "Run"), selection: Binding(
-                                get: { current.id }, set: { selected = $0 }
-                            )) {
-                                ForEach(runs) { run in
-                                    Text(run.displayTitle == run.run ? run.run : "\(run.displayTitle) · \(run.run)")
-                                        .tag(run.id)
+                            let title = runs.pickerTitle(for: current)
+                            Menu {
+                                Picker(String(omh: "Run"), selection: Binding(
+                                    get: { current.id }, set: { selected = $0 }
+                                )) {
+                                    ForEach(runs) { run in
+                                        let row = runs.pickerTitle(for: run)
+                                        Text(row.text).accessibilityLabel(Text(row.spoken)).tag(run.id)
+                                    }
                                 }
+                                .pickerStyle(.inline)
+                            } label: {
+                                OMHRunPickerLabel(title: title.text)
                             }
-                            .pickerStyle(.menu)
+                            .menuIndicator(.hidden)
+                            .accessibilityLabel(Text(title.spoken))
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -65,7 +72,34 @@ struct OMHChatSheet: View {
     }
 }
 
+struct OMHRunPickerLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(AppFont.subheadline(weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Image(systemName: "chevron.down")
+                .font(AppFont.fixed(size: 11, weight: .medium))
+                .foregroundStyle(.appSecondary)
+                .fixedSize()
+                .accessibilityHidden(true)
+        }
+        .frame(minWidth: 44, maxWidth: 150, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
 extension Array where Element == OMHRun {
+    func pickerTitle(for run: OMHRun) -> (text: String, spoken: String) {
+        let title = run.displayTitle
+        let duplicate = title != run.run && contains { $0.id != run.id && $0.displayTitle == title }
+        let text = duplicate ? "\(title) · \(run.run)" : title
+        return (text, text.omhSpokenMetadata)
+    }
+
     func selectedRun(_ id: OMHRun.ID?) -> OMHRun? {
         first { $0.id == id } ?? first
     }
@@ -129,5 +163,6 @@ struct OMHFollowUpButton: View {
                 .font(AppFont.footnote())
                 .foregroundStyle(.appSecondary)
         }
+        .padding(.top, 12)
     }
 }

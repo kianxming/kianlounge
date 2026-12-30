@@ -85,7 +85,8 @@ extension OMHRun {
     }
 
     var verdictNotes: [String] {
-        verdictReasons.compactMap { reason in
+        var reports = 0
+        var notes: [String] = verdictReasons.compactMap { reason in
             switch reason {
             case "no_producers": return String(omh: "No steps changed files or checked the result.")
             case "no_verification_node": return String(omh: "This run has no verification step.")
@@ -94,17 +95,24 @@ extension OMHRun {
             }
             let parts = reason.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { return nil }
-            let names = parts[1].split(separator: ",").joined(separator: ", ")
+            let count = parts[1].split(separator: ",").count
+            guard count > 0 else { return nil }
             switch parts[0] {
-            case "verify_failed": return String(omh: "Verification failed for \(names).")
-            case "verification_open": return String(omh: "Checks are still open for \(names).")
-            case "verification_misses": return String(omh: "No check has passed for \(names).")
-            case "handoff_not_checked": return String(omh: "The report from \(names) hasn’t been reviewed.")
-            case "criteria_unmet": return String(omh: "Requirements \(names) weren’t met.")
-            case "criteria_unobserved": return String(omh: "Requirements \(names) haven’t been checked.")
+            case "verify_failed": return String(omh: "\(count) verification steps failed.")
+            case "verification_open": return String(omh: "Verification isn’t finished yet.")
+            case "verification_misses": return String(omh: "Results from \(count) steps haven’t been verified yet.")
+            case "handoff_not_checked":
+                reports += count
+                return nil
+            case "criteria_unmet": return String(omh: "\(count) requirements weren’t met.")
+            case "criteria_unobserved": return String(omh: "\(count) requirements haven’t been checked yet.")
             default: return nil
             }
         }
+        if reports > 0 {
+            notes.append(String(omh: "\(reports) reports haven’t been reviewed yet."))
+        }
+        return notes
     }
 
     var status: OMHStatus {
@@ -128,7 +136,7 @@ extension OMHRun {
 }
 
 extension OMHRun.Counts {
-    var segments: [(tone: OMHStatus.Tone, fraction: CGFloat)] {
+    var segments: [(tone: OMHStatus.Tone, fraction: CGFloat, gapAfter: Bool)] {
         guard total > 0 else { return [] }
         var remaining = total
         let parts: [(OMHStatus.Tone, Int)] = [(.done, done), (.active, out ?? 0), (.failed, failed ?? 0)]
@@ -136,7 +144,7 @@ extension OMHRun.Counts {
             let size = min(remaining, max(0, count))
             guard size > 0 else { return nil }
             remaining -= size
-            return (tone, CGFloat(size) / CGFloat(total))
+            return (tone, CGFloat(size) / CGFloat(total), remaining > 0)
         }
     }
 
@@ -383,15 +391,18 @@ struct OMHRunSummary: View {
                 if !detail, let counts = run.counts, counts.total > 0 {
                     let segments = counts.segments
                     GeometryReader { bounds in
+                        let width = max(0, bounds.size.width - CGFloat(segments.filter(\.gapAfter).count))
                         HStack(spacing: 0) {
                             ForEach(segments.indices, id: \.self) { index in
-                                segments[index].tone.color
-                                    .frame(width: bounds.size.width * segments[index].fraction)
+                                let segment = segments[index]
+                                segment.tone.color.frame(width: width * segment.fraction)
+                                if segment.gapAfter { Color(.appCanvas).frame(width: 1) }
                             }
                         }
                     }
                     .frame(height: 3)
                     .background(Color(.appSeparator))
+                    .padding(.vertical, typeSize.isAccessibilitySize ? 5 : 0)
                     .accessibilityHidden(true)
                 }
                 if let verdict {

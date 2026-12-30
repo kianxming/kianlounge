@@ -92,7 +92,8 @@ when it has items, `own_record` is true and the status is not `absent`.
 result, *Verified* applies only to the goal and only when the server's verdict
 is `verified`. A finished run with `verify_failed` says "Verification failed".
 Any other finished run without `verified` says "Done, not verified".
-A missing model stays blank.
+When only the category is known, label it “Type · quick” (유형 · quick).
+Keep the server’s category name in every language.
 
 ## Screens
 
@@ -105,7 +106,9 @@ A missing model stays blank.
   progress bar (done, out, failed, rest); a fraction such as "2/5"; relative time; and a
   state chip with a symbol and a word. Colour never carries meaning alone.
   At accessibility sizes show "2 of 5 steps" instead of the fraction. Always
-  speak the full phrase. Highlight failures.
+  speak the full phrase. Highlight failures. Keep the bar 3 pt high and leave
+  a 1 pt canvas-coloured gap between different colours, including the remaining
+  portion. At accessibility sizes leave 8 pt above and below the bar.
 - Pull to refresh. While the screen is visible and the app is active, refresh
   every 5 seconds if any run is `running`, `paused` or `needs_repair`,
   otherwise every 30 seconds. Stop when it is not
@@ -122,15 +125,20 @@ A missing model stays blank.
 
 - The header shows the title, goal, state, progress, elapsed or total time,
   and verdict in words. Show positive failure and waiting counts after progress.
+  Explain known verification reasons with counts of steps, reports or
+  requirements. Omit internal IDs and unknown reason codes. An open check
+  says “Verification isn’t finished yet.”
   If any visible step is `failed`, show a muted footnote below the goal and
   above the buttons: “Tap the failed step to see what went wrong.”
 - **What counts as done**: criteria with met, unmet or not checked, and
   evidence when present.
 - **Steps**: grouped by `layer`, drawn as a vertical flow that reads top to
   bottom on a phone. Steps in one layer run side by side in time, so show them
-  as one group. Each step: state symbol, label, role when it is `verify` or
-  `review`, model, duration, and "after A, B" for dependencies. Superseded
-  steps are collapsed.
+  as one group. Leave 20 pt after a parallel group when no connector leads
+  to the next layer. Each step shows its state symbol, label, role when it
+  is `verify` or `review`, model, duration, and "after A, B" for dependencies.
+  On a card without a model, show the labelled category if available.
+  Superseded steps are collapsed.
 - **Open chat** goes to the parent session through the existing deep link
   route, `HermesDeepLink.sessionURL(for: HermesSessionDestination(...))`.
 - Same refresh rules as the board. If the run disappears, say so.
@@ -140,7 +148,11 @@ A missing model stays blank.
 State in words, model and route, each attempt with times and summary, why it is
 parked and when it wakes, the handoff rendered with the existing
 `MarkdownRenderer`, pull request links, and **Open worker chat** when
-`child_session` is present. Text is selectable.
+`child_session` is present. Text is selectable. Use the same labelled category
+when neither a model nor a route is known. Show each nonempty workspace note.
+Translate only exact “Workspace unobserved” sentences with known reasons,
+explaining why changes could not be checked or that the check is pending.
+Keep all other server sentences intact, including paths and unfamiliar codes.
 
 ### 4. Inside a chat
 
@@ -150,7 +162,10 @@ parked and when it wakes, the handoff rendered with the existing
   show the attention word after progress in place of the state word.
   Prefer the newest run needing attention, then the newest running one.
   The sheet lets the person switch between active runs and shows the own plan
-  even when finished. For matching plan items, show only OMH when it adds run,
+  even when finished. The switcher shows the run title and a small chevron
+  on one line, at most 150 pt wide and at least 44 pt high. Add the slug only
+  for duplicate titles in both the switcher and its menu. VoiceOver reads the
+  full name. For matching plan items, show only OMH when it adds run,
   phase, reason, state or status information. Otherwise keep the Hermes strip.
   Use counts to decide whether work remains and flag shortened lists. A done
   item with a blocked reason was skipped. Subtract skipped items from done
@@ -192,6 +207,11 @@ colours in views. Values below are dark / light.
 System type, medium or semibold titles. Small muted metadata and medium
 section captions with 0.7 pt tracking. Tabular times and counts. Monospace
 only for code, paths and commands.
+
+Use a footnote-sized info symbol at the leading edge of each note, aligned
+with the first line. Leave 6 pt before the text and align wrapped lines with
+that text. Leave 4 pt between notes, 8 pt before the failure hint and 12 pt
+before an action button, including in lists with zero vertical row insets.
 
 Steps are boxes with a thin outline and one 2 pt state line. Radius 6 for
 boxes and buttons, 4 for code chips, 10 for bubbles. Solid accessories up to

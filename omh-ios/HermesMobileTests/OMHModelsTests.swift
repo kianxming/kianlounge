@@ -15,6 +15,68 @@ final class OMHModelsTests: XCTestCase {
         XCTAssertEqual(" · ".omhSpokenMetadata, ", ")
     }
 
+    @MainActor func testNotesKeepTheirLinesAndSpacingAtAccessibilitySizes() async {
+        @MainActor func height<V: View>(_ view: V, proposed: CGFloat = 2000) -> CGFloat {
+            let content = view.environment(\.dynamicTypeSize, .accessibility5)
+            return UIHostingController(rootView: content).sizeThatFits(in: CGSize(width: 390, height: proposed)).height
+        }
+        let lines = "One\nTwo"
+        let unpadded = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "info.circle").fixedSize()
+            Text(lines)
+        }
+        .font(AppFont.footnote())
+        let single = height(OMHNote(text: "One").lineLimit(1))
+        let double = height(OMHNote(text: lines).lineLimit(1), proposed: single)
+        XCTAssertGreaterThan(double, single)
+        XCTAssertEqual(double - height(unpadded), 4, accuracy: 0.5)
+    }
+
+    @MainActor private func rendered<V: View>(_ view: V) throws -> Data {
+        try XCTUnwrap(ImageRenderer(content: view).uiImage?.pngData())
+    }
+
+    @MainActor func testResumeInstructionPrecedesChat() async throws {
+        let run = try JSONDecoder.snakeCase.decode(OMHRun.self, from: Data("""
+        {"key":"a","run":"one","state":"paused"}
+        """.utf8))
+        let instruction = try XCTUnwrap(run.resumeInstruction)
+        let button = OMHChatButton(server: URL(string: "https://hermes.example")!, profile: "default",
+                                   session: "one", title: "Chat")
+        let rows = VStack(alignment: .leading, spacing: 0) {
+            OMHChatRows(run: run) { button }
+        }
+        let expected = VStack(alignment: .leading, spacing: 0) {
+            OMHNote(text: instruction)
+            button
+        }
+        XCTAssertEqual(try rendered(rows.frame(width: 320)), try rendered(expected.frame(width: 320)))
+    }
+
+    @MainActor func testShortPickerTitleStaysLeadingWhenTheToolbarOffersExtraWidth() async throws {
+        let label = OMHRunPickerLabel(title: "A").environment(\.dynamicTypeSize, .large)
+        let narrow = label.frame(width: 44).frame(width: 150, alignment: .leading)
+        XCTAssertEqual(try rendered(label.frame(width: 150)), try rendered(narrow))
+    }
+
+    func testPickerDisambiguatesOnlyRunsWithTheSameDisplayTitle() throws {
+        let runs = try JSONDecoder.snakeCase.decode(OMHRuns.self, from: Data("""
+        {"runs":[
+            {"key":"a","run":"one","state":"running","title":"Mobile"},
+            {"key":"a","run":"two","state":"running","title":" Mobile "},
+            {"key":"a","run":"three","state":"running","title":"A very long title that needs to stay intact for VoiceOver"},
+            {"key":"a","run":"four","state":"running"}
+        ]}
+        """.utf8)).runs
+        let titles = runs.map { runs.pickerTitle(for: $0) }
+        XCTAssertEqual(titles.map { $0.text }, [
+            "Mobile · one", "Mobile · two", "A very long title that needs to stay intact for VoiceOver", "four"
+        ])
+        XCTAssertEqual(titles.map { $0.spoken }, [
+            "Mobile, one", "Mobile, two", "A very long title that needs to stay intact for VoiceOver", "four"
+        ])
+    }
+
     func testSectionsKeepUnknownStatesAndSortMissingTimesLast() throws {
         let data = Data("""
         {"truncated":true,"runs":[
@@ -107,9 +169,24 @@ final class OMHModelsTests: XCTestCase {
         let normal = counts(8, 2, 2, 1).segments
         XCTAssertEqual(normal.map { $0.tone }, [.done, .active, .failed])
         XCTAssertEqual(normal.map { $0.fraction }, [0.25, 0.25, 0.125])
+        XCTAssertEqual(normal.map { $0.gapAfter }, [true, true, true])
+        XCTAssertEqual(counts(3, 1, 0, 2).segments.map { $0.gapAfter }, [true, false])
+        XCTAssertEqual(counts(3, 3, 0, 0).segments.map { $0.gapAfter }, [false])
         XCTAssertTrue(counts(0, 1, 1, 1).segments.isEmpty)
         XCTAssertEqual(counts(4, -1, 3, Int.max).segments.map { $0.fraction }, [0.75, 0.25])
         XCTAssertEqual(counts(4, Int.max, Int.max, Int.max).segments.map { $0.fraction }, [1])
+    }
+
+    @MainActor func testBoardBarLeavesRoomBetweenAccessibilityTextAndGoal() async throws {
+        @MainActor func height(total: Int) throws -> CGFloat {
+            let run = try JSONDecoder.snakeCase.decode(OMHRun.self, from: Data("""
+            {"key":"a","run":"one","state":"stopped","goal":"Goal","counts":{"total":\(total),"done":0}}
+            """.utf8))
+            let summary = OMHRunSummary(run: run).environment(\.dynamicTypeSize, .accessibility5)
+            return UIHostingController(rootView: summary).sizeThatFits(in: CGSize(width: 1200, height: 2000)).height
+        }
+        let withoutBar = try height(total: 0)
+        XCTAssertEqual(try height(total: 2) - withoutBar, 16, accuracy: 1)
     }
 
     func testProfileCommandQuotesTheEntireName() {
@@ -130,21 +207,80 @@ final class OMHModelsTests: XCTestCase {
         }
     }
 
+    func testVerdictNotesCountStepsReportsAndRequirementsWithoutExposingIdentifiers() throws {
+        let run = try JSONDecoder.snakeCase.decode(OMHRun.self, from: Data("""
+        {"key":"a","run":"one","state":"running","verdict_reasons":[
+            "verification_open:internal_check","verification_misses:api,copy,glue,ui",
+            "criteria_unobserved:list,img","verify_failed:internal_verify","criteria_unmet:internal_goal",
+            "handoff_not_checked:first","handoff_not_checked:second","unknown:new"]}
+        """.utf8))
+        let notes = run.verdictNotes
+        XCTAssertEqual(notes.count, 6)
+        XCTAssertTrue(notes.contains(String(omh: "Verification isn’t finished yet.")))
+        XCTAssertTrue(notes.contains(String(omh: "Results from \(4) steps haven’t been verified yet.")))
+        XCTAssertTrue(notes.contains(String(omh: "\(2) requirements haven’t been checked yet.")))
+        XCTAssertTrue(notes.contains(String(omh: "\(1) verification steps failed.")))
+        XCTAssertTrue(notes.contains(String(omh: "\(1) requirements weren’t met.")))
+        XCTAssertTrue(notes.contains(String(omh: "\(2) reports haven’t been reviewed yet.")))
+    }
+
+    func testWorkspaceNotesRecognizeOnlyCompleteKnownUnobservedSentences() throws {
+        func note(_ sentence: String) throws -> String {
+            let attempt = try JSONDecoder.snakeCase.decode(OMHNode.Attempt.self, from: Data("""
+            {"n":1,"state":"accepted","workspace":"\(sentence)"}
+            """.utf8))
+            return try XCTUnwrap(attempt.workspaceNote)
+        }
+        let reasons = [
+            "no_workspace", "remote_backend", "workspace_unavailable", "pending", "no_baseline", "workspace_changed",
+            "file_changed", "file_limit", "unsupported_file", "walk_limit", "timeout", "invalid_path", "unsafe_path",
+            "read_failed", "record_limit", "invalid_observation", "git_limit", "git_failed", "git_output", "git_head", "git_filter"
+        ]
+        for reason in reasons {
+            let message = try note("Workspace unobserved (\(reason)).")
+            XCTAssertFalse(message.contains("Workspace unobserved") || message.contains("(\(reason))"))
+        }
+        XCTAssertNotEqual(try note("Workspace unobserved (pending)."), try note("Workspace unobserved (no_workspace)."))
+        for sentence in [
+            "Workspace unobserved (future_reason).", "Workspace unobserved (timeout). More details.",
+            "Workspace changed outside active write scopes (1, writer unknown): config.json.",
+            "Workspace checked, no changes during this read-only window.", "Workspace not_needed (no_shell)."
+        ] {
+            XCTAssertEqual(try note(sentence), sentence)
+        }
+    }
+
     func testWorkspaceVerificationRoutingAndAttemptOutcomes() throws {
         let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: Data("""
         {"run":{"key":"a","run":"one","state":"done","verdict_reasons":[
           "workspace_changes_unverified","criteria_unmet:a,b","verification_open:n","unknown:new"]},
          "nodes":[{"id":"a","state":"interrupted","category":"quick","attempts":[
             {"n":1,"state":"retry","workspace":"  config.json  "},{"n":2,"state":"escalated","workspace":" "}]},
-            {"id":"b","state":"accepted","category":"quick","route":"fallback"}]}
+            {"id":"b","state":"accepted","category":"quick","route":"fallback"},
+            {"id":"c","state":"accepted","model":"gpt-x","category":"quick"}]}
         """.utf8))
         let node = try XCTUnwrap(detail.nodes.first)
-        XCTAssertEqual(node.displayRoute, "quick")
-        XCTAssertEqual(detail.nodes.last?.displayRoute, "fallback")
+        let category = "quick"
+        let separator = DynamicTypeSize.accessibility1.omhMetaSeparator
+        let type = String(omh: "Type · \(category)")
+        XCTAssertEqual(node.modelOrCategory, type)
+        let categoryOnly = try XCTUnwrap(node.stepMetadata(separator: separator))
+        XCTAssertEqual(categoryOnly.text, type.replacingOccurrences(of: " · ", with: "\n"))
+        XCTAssertEqual(categoryOnly.spoken, type.omhSpokenMetadata)
+        let routed = try XCTUnwrap(detail.nodes.first { $0.id == "b" }?.stepMetadata(separator: separator))
+        let route = "fallback"
+        XCTAssertEqual(routed.text, route)
+        XCTAssertEqual(routed.spoken, String(omh: "Route: \(route)"))
+        let modeled = try XCTUnwrap(detail.nodes.last)
+        XCTAssertEqual(modeled.modelOrCategory, "gpt-x")
+        XCTAssertEqual(modeled.stepMetadata(separator: " · ")?.text, "gpt-x · quick")
+        XCTAssertEqual(modeled.stepMetadata(separator: separator)?.text, "gpt-x\nquick")
+        XCTAssertEqual(modeled.stepMetadata(separator: separator)?.spoken, "gpt-x, quick")
         XCTAssertEqual(node.attempts.compactMap(\.workspaceNote), ["config.json"])
         let notes = detail.run.verdictNotes
         XCTAssertEqual(notes.count, 3)
-        XCTAssertTrue(notes.contains { $0.contains("a, b") })
+        XCTAssertTrue(notes.contains { $0.contains("2") })
+        XCTAssertFalse(notes.contains { $0.contains("a, b") })
         XCTAssertFalse(notes.contains { $0.contains("_") || $0.contains("unknown") })
         let statuses = ([node.state] + node.attempts.map(\.state)).map { OMHStatus.state($0) }
         XCTAssertEqual(Set(statuses.map(\.text)).count, 3)

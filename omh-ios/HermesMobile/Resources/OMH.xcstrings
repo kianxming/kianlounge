@@ -1639,98 +1639,540 @@
         }
       }
     },
-    "Verification failed for %@." : {
+    "%lld verification steps failed." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verification failed for %@."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld verification step failed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld verification steps failed."
+                }
+              }
+            }
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 검증에 실패했어요."
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "검증 단계 %lld개를 통과하지 못했어요."
+                }
+              }
+            }
           }
         }
       }
     },
-    "Checks are still open for %@." : {
+    "Verification isn’t finished yet." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Checks are still open for %@."
+            "value" : "Verification isn’t finished yet."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 확인이 아직 끝나지 않았어요."
+            "value" : "검증이 아직 끝나지 않았어요."
           }
         }
       }
     },
-    "No check has passed for %@." : {
+    "Results from %lld steps haven’t been verified yet." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No check has passed for %@."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The result of %lld step hasn’t been verified yet."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Results from %lld steps haven’t been verified yet."
+                }
+              }
+            }
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 단계의 결과가 아직 검증되지 않았어요."
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "단계 %lld개의 결과가 아직 검증되지 않았어요."
+                }
+              }
+            }
           }
         }
       }
     },
-    "The report from %@ hasn’t been reviewed." : {
+    "%lld reports haven’t been reviewed yet." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The report from %@ hasn’t been reviewed."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld report hasn’t been reviewed yet."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reports haven’t been reviewed yet."
+                }
+              }
+            }
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@의 작업 보고서를 아직 검토하지 않았어요."
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "작업 보고서 %lld개를 아직 검토하지 않았어요."
+                }
+              }
+            }
           }
         }
       }
     },
-    "Requirements %@ weren’t met." : {
+    "%lld requirements weren’t met." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Requirements %@ weren’t met."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld requirement wasn’t met."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld requirements weren’t met."
+                }
+              }
+            }
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 조건을 충족하지 못했어요."
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "완료 기준 %lld개를 충족하지 못했어요."
+                }
+              }
+            }
           }
         }
       }
     },
-    "Requirements %@ haven’t been checked." : {
+    "%lld requirements haven’t been checked yet." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld requirement hasn’t been checked yet."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld requirements haven’t been checked yet."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "완료 기준 %lld개를 아직 확인하지 않았어요."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "No work folder was set, so file changes couldn’t be checked." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requirements %@ haven’t been checked."
+            "value" : "No work folder was set, so file changes couldn’t be checked."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 조건을 아직 확인하지 않았어요."
+            "value" : "작업 폴더가 지정되지 않아 파일 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "File changes couldn’t be checked on the remote computer." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File changes couldn’t be checked on the remote computer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 컴퓨터에서 실행돼 파일 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The work folder couldn’t be opened for checking." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The work folder couldn’t be opened for checking."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 폴더를 열 수 없어 파일 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The file change check is still pending." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file change check is still pending."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 변경 확인이 아직 끝나지 않았어요."
+          }
+        }
+      }
+    },
+    "There’s no reliable earlier record to compare files against." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There’s no reliable earlier record to compare files against."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비교할 이전 기록이 없어 파일 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The folder started or stopped using version control, so files couldn’t be compared." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder started or stopped using version control, so files couldn’t be compared."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 폴더의 변경 기록 방식이 달라져 파일을 비교하지 못했어요."
+          }
+        }
+      }
+    },
+    "A file changed as it was being opened for checking." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A file changed as it was being opened for checking."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인하려던 파일이 바뀌어 검사를 마치지 못했어요."
+          }
+        }
+      }
+    },
+    "A file was too large to check." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A file was too large to check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일이 너무 커서 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The folder contains a file type that can’t be checked." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder contains a file type that can’t be checked."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인할 수 없는 종류의 파일이 있어 검사를 마치지 못했어요."
+          }
+        }
+      }
+    },
+    "There were too many file paths to check." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There were too many file paths to check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인할 파일이 너무 많아 검사를 마치지 못했어요."
+          }
+        }
+      }
+    },
+    "The file change check timed out." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file change check timed out."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제한 시간을 넘어 파일 변경을 끝까지 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "A file path wasn’t valid for checking." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A file path wasn’t valid for checking."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 위치가 올바르지 않아 변경을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "A folder pointed elsewhere, so the file check stopped." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A folder pointed elsewhere, so the file check stopped."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더가 다른 위치로 연결돼 파일 확인을 중단했어요."
+          }
+        }
+      }
+    },
+    "The file changes couldn’t be read." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file changes couldn’t be read."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 변경 내역을 읽지 못했어요."
+          }
+        }
+      }
+    },
+    "There wasn’t enough room to keep the file comparison record." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There wasn’t enough room to keep the file comparison record."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 비교 기록이 제한 크기를 넘어 저장하지 못했어요."
+          }
+        }
+      }
+    },
+    "The file check record was invalid." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file check record was invalid."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 확인 기록에 오류가 있어요."
+          }
+        }
+      }
+    },
+    "There was too much version history data to check." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There was too much version history data to check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 기록이 너무 많아 확인을 마치지 못했어요."
+          }
+        }
+      }
+    },
+    "The version history check failed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The version history check failed."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 변경 기록을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The version history data couldn’t be interpreted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The version history data couldn’t be interpreted."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 변경 기록의 형식을 읽을 수 없어요."
+          }
+        }
+      }
+    },
+    "The saved version needed for comparison couldn’t be identified." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved version needed for comparison couldn’t be identified."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비교에 필요한 파일 버전을 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "The folder’s file processing settings prevented an automatic check." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder’s file processing settings prevented an automatic check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 처리 설정 때문에 변경을 자동으로 확인하지 못했어요."
+          }
+        }
+      }
+    },
+    "Type · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type · %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유형 · %@"
           }
         }
       }

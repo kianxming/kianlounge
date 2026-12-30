@@ -196,8 +196,16 @@ struct OMHNote: View {
     let text: String
 
     var body: some View {
-        Label(text, systemImage: "info.circle")
-            .font(AppFont.footnote())
-            .foregroundStyle(.appSecondary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "info.circle")
+                .fixedSize()
+                .accessibilityHidden(true)
+            Text(text)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(AppFont.footnote())
+        .foregroundStyle(.appSecondary)
+        .padding(.top, 4)
     }
 }

@@ -15,18 +15,16 @@ struct OMHStepView: View {
             if let node = detail.nodes.first(where: { $0.id == nodeID }) {
                 Section {
                     header(node)
-                    if let session = node.childSession?.nonEmpty {
-                        OMHChatButton(server: server, profile: profile, session: session,
-                                      title: String(omh: "Open worker chat"), openChat: chat?.openChat)
-                    }
-                    if let instruction = detail.run.resumeInstruction {
-                        OMHNote(text: instruction)
+                    OMHChatRows(run: detail.run) {
+                        if let session = node.childSession?.nonEmpty {
+                            OMHChatButton(server: server, profile: profile, session: session,
+                                          title: String(omh: "Open worker chat"), openChat: chat?.openChat)
+                        }
                     }
                     if detail.run.canRetry(node), let prepare = chat?.prepare {
                         OMHFollowUpButton(title: String(omh: "Retry this step")) {
                             prepare(OMHFollowUp.retryStep(node.id, in: detail.run.run))
                         }
-                        .padding(.top, node.childSession?.nonEmpty == nil ? 0 : 8)
                     }
                 }
                 if let parked = node.parked {
@@ -99,13 +97,10 @@ struct OMHStepView: View {
                 status.word(separator: separator).appendingMeta(node.duration(), separator: separator)
                     .appendingMeta(node.roleLabel, separator: separator)
             }
-            if let route = node.displayRoute {
-                let model = node.model?.nonEmpty
-                Text((model.map { $0 + separator } ?? "") + route)
+            if let metadata = node.stepMetadata(separator: separator) {
+                Text(metadata.text)
                     .foregroundStyle(.appSecondary)
-                    .accessibilityLabel((model.map { $0 + ", " } ?? "") + String(omh: "Route: \(route)"))
-            } else if let model = node.model?.nonEmpty {
-                Text(model).foregroundStyle(.appSecondary)
+                    .accessibilityLabel(metadata.spoken)
             }
         }
         .font(AppFont.footnote().monospacedDigit())
@@ -177,11 +172,73 @@ struct OMHStepView: View {
 }
 
 extension OMHNode {
-    var displayRoute: String? { route?.nonEmpty ?? category?.nonEmpty }
+    func stepMetadata(separator: String) -> (text: String, spoken: String)? {
+        let model = model?.nonEmpty
+        if let route = route?.nonEmpty {
+            return ((model.map { $0 + separator } ?? "") + route,
+                    (model.map { $0 + ", " } ?? "") + String(omh: "Route: \(route)"))
+        }
+        if let model, let category = category?.nonEmpty {
+            return (model + separator + category, model + ", " + category)
+        }
+        guard let detail = modelOrCategory else { return nil }
+        return (detail.omhMetadata(separator: separator), detail.omhSpokenMetadata)
+    }
+
+    var modelOrCategory: String? {
+        model?.nonEmpty ?? category?.nonEmpty.map { String(omh: "Type · \($0)") }
+    }
 }
 
 extension OMHNode.Attempt {
-    var workspaceNote: String? { workspace?.nonEmpty }
+    var workspaceNote: String? {
+        guard let note = workspace?.nonEmpty else { return nil }
+        switch note {
+        case "Workspace unobserved (no_workspace).":
+            return String(omh: "No work folder was set, so file changes couldn’t be checked.")
+        case "Workspace unobserved (remote_backend).":
+            return String(omh: "File changes couldn’t be checked on the remote computer.")
+        case "Workspace unobserved (workspace_unavailable).":
+            return String(omh: "The work folder couldn’t be opened for checking.")
+        case "Workspace unobserved (pending).":
+            return String(omh: "The file change check is still pending.")
+        case "Workspace unobserved (no_baseline).":
+            return String(omh: "There’s no reliable earlier record to compare files against.")
+        case "Workspace unobserved (workspace_changed).":
+            return String(omh: "The folder started or stopped using version control, so files couldn’t be compared.")
+        case "Workspace unobserved (file_changed).":
+            return String(omh: "A file changed as it was being opened for checking.")
+        case "Workspace unobserved (file_limit).":
+            return String(omh: "A file was too large to check.")
+        case "Workspace unobserved (unsupported_file).":
+            return String(omh: "The folder contains a file type that can’t be checked.")
+        case "Workspace unobserved (walk_limit).":
+            return String(omh: "There were too many file paths to check.")
+        case "Workspace unobserved (timeout).":
+            return String(omh: "The file change check timed out.")
+        case "Workspace unobserved (invalid_path).":
+            return String(omh: "A file path wasn’t valid for checking.")
+        case "Workspace unobserved (unsafe_path).":
+            return String(omh: "A folder pointed elsewhere, so the file check stopped.")
+        case "Workspace unobserved (read_failed).":
+            return String(omh: "The file changes couldn’t be read.")
+        case "Workspace unobserved (record_limit).":
+            return String(omh: "There wasn’t enough room to keep the file comparison record.")
+        case "Workspace unobserved (invalid_observation).":
+            return String(omh: "The file check record was invalid.")
+        case "Workspace unobserved (git_limit).":
+            return String(omh: "There was too much version history data to check.")
+        case "Workspace unobserved (git_failed).":
+            return String(omh: "The version history check failed.")
+        case "Workspace unobserved (git_output).":
+            return String(omh: "The version history data couldn’t be interpreted.")
+        case "Workspace unobserved (git_head).":
+            return String(omh: "The saved version needed for comparison couldn’t be identified.")
+        case "Workspace unobserved (git_filter).":
+            return String(omh: "The folder’s file processing settings prevented an automatic check.")
+        default: return note
+        }
+    }
 }
 
 private struct OMHRequestLink {

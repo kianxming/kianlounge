@@ -320,6 +320,12 @@ import XCTest
         let nodes = try recorded(OMHRunDetail.self, "run").nodes
         let wide = OMHGraphRow.rows(nodes, pairs: true)
         XCTAssertEqual(wide.filter(\.showsParallelCaption).flatMap(\.nodes).map(\.id), ["api"])
+        let lastParallel = try XCTUnwrap(wide.first { $0.nodes.first?.id == "copy" })
+        let next = try XCTUnwrap(wide.first { $0.nodes.first?.id == "glue" })
+        let first = try XCTUnwrap(wide.first)
+        XCTAssertEqual(lastParallel.spacing(after: first, links: [[]]), 10)
+        XCTAssertEqual(next.spacing(after: lastParallel, links: [[]]), 20)
+        XCTAssertEqual(next.spacing(after: first, links: [["api"]]), 34)
         let pair = Array(nodes.prefix(2))
         XCTAssertFalse(OMHGraphRow.rows(pair, pairs: true).contains(where: \.showsParallelCaption))
         XCTAssertEqual(OMHGraphRow.rows(pair, pairs: false).map(\.showsParallelCaption), [true, false])
@@ -356,6 +362,11 @@ import XCTest
         let korean = try XCTUnwrap(Bundle(path: path))
         XCTAssertEqual(korean.localizedString(forKey: "New OMH task", value: nil, table: "OMH"), "새 OMH 작업")
         XCTAssertEqual(korean.localizedString(forKey: "Done, not verified", value: nil, table: "OMH"), "완료 · 검증 안 됨")
+        let record = korean.localizedString(forKey: "There wasn’t enough room to keep the file comparison record.",
+                                            value: nil, table: "OMH")
+        XCTAssertTrue(record.contains("제한 크기"))
+        let timeout = korean.localizedString(forKey: "The file change check timed out.", value: nil, table: "OMH")
+        XCTAssertTrue(timeout.contains("제한 시간"))
     }
 
     private func recorded<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
