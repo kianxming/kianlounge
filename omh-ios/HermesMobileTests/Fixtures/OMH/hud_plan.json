@@ -1,0 +1,117 @@
+{
+  "activity": {
+    "claim_boundary": "In-flight state is the local pairing of this host's pre_tool_call and post_tool_call ticks by tool_call_id. It is evidence of calls this OMH install observed opening and closing, not a complete accounting of every tool call Hermes ran.",
+    "latest_shot": {
+      "status": "idle"
+    },
+    "live": false,
+    "oldest_open_elapsed_seconds": null,
+    "oldest_open_started_at": "",
+    "open_call_count": 0,
+    "post_tool_call_observed": false,
+    "schema_version": "omh_tool_activity/v1",
+    "write_failures": {
+      "lock_timeout": 0,
+      "other": 0
+    },
+    "write_failures_claim_boundary": "Counts ledger writes this OMH install dropped rather than blocking a hook on them. A LOWER bound: the count is folded in by the next write that does take the lock, so failures a process never followed with a successful write are not in it. It says a tick was lost, never which call lost it."
+  },
+  "dag_runs": [
+    {
+      "name": "Fix the importer",
+      "nodes": 3,
+      "run": "broken",
+      "state": "needs_repair",
+      "updated_at": 1798605112.5605302
+    }
+  ],
+  "kanban": {
+    "blocked": 0,
+    "board": "default",
+    "dispatcher_presence": "unknown",
+    "done": 0,
+    "queued": 0,
+    "rows_total": 0,
+    "running": 0
+  },
+  "schema_version": "omh_hud/v1",
+  "subagents": {
+    "active": 0,
+    "blocked": 0,
+    "cancelled": 0,
+    "completed": 0,
+    "hidden_in_graph": 0,
+    "hidden_rows": 0,
+    "latest_action": "",
+    "rows": [],
+    "running": 0,
+    "scope": "global",
+    "stale": 0,
+    "status": "idle"
+  },
+  "todo": {
+    "counts": {
+      "active": 1,
+      "done": 1,
+      "pending": 1,
+      "phases": 2,
+      "skipped": 0,
+      "total": 3
+    },
+    "deferred_reason": "",
+    "display_items": [
+      {
+        "phase": "Build",
+        "state": "active",
+        "text": "Draw the board",
+        "window_start": "2026-12-30T04:41:52.636929Z"
+      },
+      {
+        "phase": "Build",
+        "state": "pending",
+        "text": "Write the guide",
+        "window_start": "2026-12-30T04:41:52.636929Z"
+      }
+    ],
+    "display_phase": "Build",
+    "items": [
+      {
+        "done_at": "2026-12-30T04:41:52.636929Z",
+        "phase": "Prepare",
+        "state": "done",
+        "text": "Read the run API",
+        "window_start": "2026-12-30T04:41:52.636929Z"
+      },
+      {
+        "phase": "Build",
+        "state": "active",
+        "text": "Draw the board",
+        "window_start": "2026-12-30T04:41:52.636929Z"
+      },
+      {
+        "phase": "Build",
+        "state": "pending",
+        "text": "Write the guide",
+        "window_start": "2026-12-30T04:41:52.636929Z"
+      }
+    ],
+    "more_count": 0,
+    "own_record": true,
+    "plan_stage": "",
+    "source": "omh_todo",
+    "stall": {
+      "claim_boundary": "Elapsed time since this checklist last changed, paired with whether this OMH install currently has a tool call open. Not evidence that work failed, that the session stopped, or that the plan should be resumed.",
+      "status": "unanswerable",
+      "threshold_seconds": 900
+    },
+    "status": "established",
+    "template": "",
+    "title": "Phone board",
+    "updated_age_seconds": 0.004786968231201172,
+    "updated_at": "2026-12-30T04:41:52.637965Z"
+  },
+  "version": "unknown",
+  "yolo": {
+    "status": "idle"
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "nodes": [
+    {
+      "attempts": [
+        {
+          "ended": 1798604662.1946511,
+          "n": 1,
+          "started": 1798604662.1946511,
+          "state": "accepted",
+          "summary": "opened https://github.com/acme/app/pull/42",
+          "workspace": "Workspace unobserved (no_workspace)."
+        }
+      ],
+      "category": "quick",
+      "child_session": "child-api",
+      "deps": [],
+      "handoff": {
+        "present": true,
+        "text": "## Done\n- Added the route\n\nOpened https://github.com/acme/app/pull/43",
+        "truncated": false
+      },
+      "id": "api",
+      "label": "Read the run API",
+      "layer": 0,
+      "links": [
+        {
+          "kind": "pull_request",
+          "url": "https://github.com/acme/app/pull/42"
+        },
+        {
+          "kind": "pull_request",
+          "url": "https://github.com/acme/app/pull/43"
+        }
+      ],
+      "model": "gpt-x",
+      "origin": "define",
+      "provider": null,
+      "role": "build",
+      "route": "quick",
+      "route_why": "head",
+      "state": "accepted"
+    },
+    {
+      "attempts": [
+        {
+          "ended": null,
+          "n": 1,
+          "started": 1798604662.1946511,
+          "state": "open",
+          "summary": ""
+        }
+      ],
+      "category": "quick",
+      "child_session": null,
+      "deps": [],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "ui",
+      "label": "Draw the board",
+      "layer": 0,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "build",
+      "state": "handed_out"
+    },
+    {
+      "attempts": [
+        {
+          "ended": 1798604662.1946511,
+          "n": 1,
+          "parked": {
+            "handle": "ci:run-1",
+            "wake_asked": null,
+            "wake_at": 1798608262.1946511
+          },
+          "started": 1798604662.1946511,
+          "state": "parked",
+          "summary": "",
+          "workspace": "Workspace unobserved (no_workspace)."
+        }
+      ],
+      "category": "quick",
+      "child_session": null,
+      "deps": [],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "copy",
+      "label": "Write the guide",
+      "layer": 0,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "parked": {
+        "handle": "ci:run-1",
+        "parks_left": 2,
+        "wake_asked": null,
+        "wake_at": 1798608262.1946511
+      },
+      "provider": null,
+      "role": "build",
+      "state": "parked"
+    },
+    {
+      "attempts": [],
+      "category": "quick",
+      "child_session": null,
+      "deps": [
+        "api",
+        "ui"
+      ],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "glue",
+      "label": "Join the two",
+      "layer": 1,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "build",
+      "state": "waiting"
+    },
+    {
+      "attempts": [],
+      "category": "quick",
+      "child_session": null,
+      "deps": [
+        "copy",
+        "glue"
+      ],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "check",
+      "label": "Verify on a phone",
+      "layer": 2,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "verify",
+      "state": "waiting"
+    }
+  ],
+  "run": {
+    "counts": {
+      "done": 1,
+      "failed": 0,
+      "out": 1,
+      "parked": 1,
+      "running": 0,
+      "total": 5,
+      "waiting": 2
+    },
+    "criteria": [
+      {
+        "id": "list",
+        "text": "The run list loads on the phone"
+      },
+      {
+        "id": "img",
+        "text": "Images show inline"
+      }
+    ],
+    "ended": null,
+    "goal": "Ship the phone board",
+    "key": "20261020_140200_parent-dd12f67441063966",
+    "run": "mobile",
+    "session": "20261020_140200_parent",
+    "started": 1798604662.1946511,
+    "state": "running",
+    "title": "모바일 보드",
+    "updated": 1798604662.1946511,
+    "verdict": "inconclusive",
+    "verdict_reasons": [
+      "verification_open:check",
+      "verification_misses:api,copy,glue,ui",
+      "criteria_unobserved:list,img"
+    ]
+  },
+  "schema_version": "omh_desktop_run/v1"
+}

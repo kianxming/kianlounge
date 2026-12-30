@@ -1,0 +1,104 @@
+{
+  "nodes": [
+    {
+      "attempts": [
+        {
+          "ended": 1798605112.5605302,
+          "n": 1,
+          "started": 1798605112.5605302,
+          "state": "failed",
+          "summary": "The parser rejects empty rows",
+          "workspace": "Workspace unobserved (no_workspace)."
+        }
+      ],
+      "category": "quick",
+      "child_session": null,
+      "deps": [],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "parse",
+      "label": "Parse the file",
+      "layer": 0,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "build",
+      "state": "failed"
+    },
+    {
+      "attempts": [],
+      "category": "quick",
+      "child_session": null,
+      "deps": [
+        "parse"
+      ],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "save",
+      "label": "Save the rows",
+      "layer": 1,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "build",
+      "state": "held"
+    },
+    {
+      "attempts": [],
+      "category": "quick",
+      "child_session": null,
+      "deps": [
+        "save"
+      ],
+      "handoff": {
+        "present": false,
+        "text": "",
+        "truncated": false
+      },
+      "id": "check",
+      "label": "Run the import",
+      "layer": 2,
+      "links": [],
+      "model": null,
+      "origin": "define",
+      "provider": null,
+      "role": "verify",
+      "state": "held"
+    }
+  ],
+  "run": {
+    "counts": {
+      "done": 0,
+      "failed": 1,
+      "out": 0,
+      "parked": 0,
+      "running": 0,
+      "total": 3,
+      "waiting": 2
+    },
+    "criteria": [],
+    "ended": null,
+    "goal": "Import works again",
+    "key": "20261020_140200_parent-dd12f67441063966",
+    "run": "broken",
+    "session": "20261020_140200_parent",
+    "started": 1798605112.5605302,
+    "state": "needs_repair",
+    "title": "Fix the importer",
+    "updated": 1798605112.5605302,
+    "verdict": "unverified",
+    "verdict_reasons": [
+      "verification_open:check",
+      "verification_misses:parse,save"
+    ]
+  },
+  "schema_version": "omh_desktop_run/v1"
+}
