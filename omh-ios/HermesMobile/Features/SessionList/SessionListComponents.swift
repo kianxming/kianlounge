@@ -619,6 +619,7 @@ struct SessionsHeader: View {
 
 struct SidebarSectionVisibility: Equatable {
     var omh: Bool = SectionVisibilitySettings.omhDefault
+    var omhReady = true
     var bots: Bool
     var tasks: Bool
     var kanban: Bool
@@ -643,11 +644,12 @@ struct SidebarSectionVisibility: Equatable {
         let id: SessionListUtilityDestination
         let title: String
         let asset: String?
+        var isEnabled = true
     }
 
     var utilities: [Utility] {
         var links: [Utility] = []
-        if omh { links.append(Utility(id: .omh, title: String(omh: "OMH"), asset: nil)) }
+        if omh { links.append(Utility(id: .omh, title: String(omh: "OMH"), asset: nil, isEnabled: omhReady)) }
         if bots { links.append(Utility(id: .bots, title: String(localized: "Bots"), asset: "LucideBot")) }
         if tasks { links.append(Utility(id: .tasks, title: String(localized: "Tasks"), asset: "LucideCalendarClock")) }
         if kanban { links.append(Utility(id: .kanban, title: String(localized: "Kanban"), asset: "LucideColumns3")) }
@@ -806,6 +808,7 @@ struct SessionSidebarUtilityRows: View {
             SidebarNavButton(layout: layout, title: link.title, assetImage: link.asset) {
                 openDestination(link.id)
             }
+            .disabled(!link.isEnabled)
         }
     }
 

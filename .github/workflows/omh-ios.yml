@@ -32,7 +32,7 @@ jobs:
   test:
     name: Build and test
     runs-on: xcode-27
-    timeout-minutes: 70
+    timeout-minutes: 90
     env:
       PROJECT_PATH: HermesMobile.xcodeproj
       SCHEME: HermesMobile
@@ -103,13 +103,13 @@ jobs:
 
       - name: Take screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 6
+        timeout-minutes: 25
         env:
+          RESULT_BUNDLE_PATH: Screenshots.xcresult
           SIMULATOR_UDID: ${{ steps.sim.outputs.udid }}
           TEST_RUNNER_OMH_SCREENSHOTS: ${{ github.workspace }}/omh-ios/omh-screenshots
         run: |
           set -euo pipefail
-          mkdir -p "${TEST_RUNNER_OMH_SCREENSHOTS}"
           run_file="${DERIVED_DATA_PATH}/Build/Products/OMHScreenshots.xctestrun"
           python3 - "$run_file" <<'PY'
           import plistlib
@@ -156,13 +156,7 @@ jobs:
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write "Apple Global Domain" AppleLanguages -array ko
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write "Apple Global Domain" AppleLocale -string ko_KR
           status=0
-          xcodebuild test-without-building \
-            -xctestrun "$run_file" \
-            -destination "platform=iOS Simulator,id=${SIMULATOR_UDID}" \
-            -resultBundlePath Screenshots.xcresult \
-            -parallel-testing-enabled NO \
-            -only-testing:HermesMobileTests/OMHScreenshotTests \
-            2>&1 | tee "${CI_LOG_DIR}/screenshots.log" || status=$?
+          python3 ci/run_ios_tests.py || status=$?
           python3 - "$TEST_RUNNER_OMH_SCREENSHOTS" <<'PY'
           import sys
           from pathlib import Path

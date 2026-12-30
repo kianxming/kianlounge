@@ -125,6 +125,19 @@ import XCTest
         return covers
     }
 
+    func testFailedLinkShowsANoticeAndKeepsTheSplitBoardUntilResolution() {
+        var covers = HermesSessionListCovers()
+        covers.omhProfile = "research"
+        let link = HermesSessionDestination(server: hermes, profile: "research", key: "abc")
+        covers.accept(link, on: hermes, resolvingInSplit: true)
+        XCTAssertNotNil(HermesSessionListView.linkFailureNotice(BotFailure.transport))
+        XCTAssertNil(HermesSessionListView.linkFailureNotice(BotFailure.rejected(401)))
+        XCTAssertNil(HermesSessionListView.linkFailureNotice(CancellationError()))
+        XCTAssertEqual(covers.omhProfile, "research")
+        covers.accept(link, on: hermes)
+        XCTAssertNil(covers.omhProfile)
+    }
+
     func testALinkForTheListsServerBringsItsRowsForward() {
         var covers = coveredList()
         covers.accept(HermesSessionDestination(server: hermes, profile: "research", key: "abc"), on: hermes)

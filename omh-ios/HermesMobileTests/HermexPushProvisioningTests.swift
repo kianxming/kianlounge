@@ -69,7 +69,8 @@ let unusablePushRelayAddresses = [
     }
 
     func testMissingRelayStopsBeforePermissionOrProvisioning() async {
-        for reply in [PushHost.pluginNotFound, .json(409, .null), .json(200, .object([:]))] {
+        for reply in [PushHost.pluginNotFound, .json(409, .null), .json(200, .object(["relay_url": .null])),
+                      .json(200, .object(["relay_url": .string("")]))] {
             PushHost.reset()
             PushHost.handler = { request in
                 request.url?.path == "/api/plugins/hermex-push/pairing" ? reply : nil
@@ -373,7 +374,12 @@ let unusablePushRelayAddresses = [
 
     func testAFailedCheckIsReportedInsteadOfReconfiguringTheHost() async throws {
         let notFound = HermesHostFixture.Reply.json(404, .object(["detail": .string("Not Found")]))
+        let unreadable = try XCTUnwrap(HermexPushFailure.unreadableResponse.errorDescription)
         let rows: [(name: String, pairing: HermesHostFixture.Reply, hub: HermesHostFixture.Reply?, status: String)] = [
+            ("missing relay", .json(200, .object([:])), nil, unreadable),
+            ("wrong type", .json(200, .object(["relay_url": .bool(false)])), nil, unreadable),
+            ("broken JSON", .body(200, Data("{".utf8)), nil, unreadable),
+            ("HTML", .body(200, Data("<html>".utf8)), nil, unreadable),
             ("unreadable hub", PushHost.notMounted, .json(200, .object(["error": .string("hub unavailable")])), "404"),
             ("unknown missing route", notFound, nil, "404"),
             ("host error", .json(500, .null), nil, "500")
@@ -879,6 +885,13 @@ let unusablePushRelayAddresses = [
         ])]))
         XCTAssertEqual(unchecked, HermexPushHostListing(installed: version, updateTarget: nil), "Only a reported update counts")
         XCTAssertNil(HermexPushPlugin.hostListing(.object(["plugins": .array([])])))
+        for row in [
+            BotJSON.object(["name": .string("hermex-push")]),
+            .object(["name": .string("hermex-push"), "version": .string("0.3.0"), "update_available": .string("yes")]),
+            .object(["name": .string("hermex-push"), "version": .string("0.3.0"), "update_available": .bool(true)])
+        ] {
+            XCTAssertNil(HermexPushPlugin.hostListing(.object(["plugins": .array([row])])))
+        }
         XCTAssertNil(try HermesCall.pluginsList(profile: nil).params()["profile"], "The dashboard's own Profile")
     }
 
@@ -937,14 +950,24 @@ let unusablePushRelayAddresses = [
         PushHost.handler = { request in
             request.url?.path == "/api/plugins/hermex-push/pairing" ? .json(200, PushHost.pairingBody(version: loaded)) : nil
         }
-        var listing = HermexPushHostListing(installed: minimum, updateTarget: "abc123")
+        var listing: HermexPushHostListing? = HermexPushHostListing(installed: minimum, updateTarget: "abc123")
         let offers = HermexPushUpdateOffers(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
-        let provisioner = makeProvisioner(server: serverA, registrar: registrar, listing: { listing }, offers: offers)
+        var offline = false
+        let provisioner = makeProvisioner(server: serverA, registrar: registrar, listing: {
+            if offline { throw BotFailure.transport }
+            return listing
+        }, offers: offers)
 
         await provisioner.checkPlugin()
         XCTAssertEqual(provisioner.pluginCard, .status(.newer(loaded: minimum, target: "abc123")))
         XCTAssertEqual(offers.offer(for: serverA)?.kind, .newer(loaded: minimum))
         XCTAssertNil(offers.offer(for: serverB), "One server's plugin never shows under another")
+
+        listing = nil
+        await provisioner.checkPluginAgain()
+        XCTAssertNotNil(provisioner.failure)
+        XCTAssertEqual(provisioner.pluginCard, .status(.newer(loaded: minimum, target: "abc123")))
+        XCTAssertEqual(offers.offer(for: serverA)?.kind, .newer(loaded: minimum))
 
         listing = HermexPushHostListing(installed: next, updateTarget: nil)
         await provisioner.checkPluginAgain()
@@ -955,6 +978,10 @@ let unusablePushRelayAddresses = [
         await provisioner.checkPluginAgain()
         XCTAssertEqual(provisioner.pluginCard, .status(.upToDate(next)))
         XCTAssertNil(offers.offer(for: serverA))
+
+        offline = true
+        await provisioner.checkPluginAgain()
+        guard case .status(.checkFailed)? = provisioner.pluginCard else { return XCTFail("Expected a retry") }
     }
 
     func testAnUnpairedServerCanCheckTheInstalledVersionAfterUpdating() async throws {
@@ -1654,7 +1681,9 @@ let unusablePushRelayAddresses = [
                                  testSender: @escaping @MainActor (PushPairing) async -> PushRelayTestOutcome = { _ in .delivered },
                                  stillConnected: @escaping @MainActor () -> Bool = { true },
                                  newest: HermexPluginVersion = HermexPushPlugin.minimumVersion,
-                                 listing: @escaping @MainActor () -> HermexPushHostListing? = { nil },
+                                 listing: @escaping @MainActor () throws -> HermexPushHostListing? = {
+                                     HermexPushHostListing(installed: HermexPushPlugin.minimumVersion, updateTarget: nil)
+                                 },
                                  offers: HermexPushUpdateOffers? = nil,
                                  onSleep: @escaping @MainActor () -> Void = {}) -> HermexPushProvisioner {
         let connection = BotConnection(id: UUID(), name: "Host", address: URL(string: "https://a.example.com")!,
@@ -1669,7 +1698,7 @@ let unusablePushRelayAddresses = [
             retryDelays: [.zero, .zero, .zero],
             restartDelays: [.zero, .zero, .zero],
             minimumPlugin: newest,
-            hostListing: { _ in listing() },
+            hostListing: { _ in try listing() },
             offers: offers ?? HermexPushUpdateOffers(defaults: UserDefaults(suiteName: UUID().uuidString)!),
             sleep: { _ in await onSleep() }
         )

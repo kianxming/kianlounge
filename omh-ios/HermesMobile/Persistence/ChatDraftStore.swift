@@ -544,18 +544,23 @@ final class ChatDraftStore {
         let unsent = drafts[key]?.text ?? ""
         let earlierOrigin = drafts[key]?.textOrigin
         updateDraft(for: key) { draft in
-            let earlier = origin != nil ? draft.text : draft.text.trimmingCharacters(in: .newlines)
-            if !text.isEmpty { draft.text = earlier.isEmpty ? text : earlier + "\n\n" + text }
+            if origin == .omh {
+                draft.text = OMHFollowUp.preparing(text, over: draft.text)
+            } else {
+                let earlier = origin != nil ? draft.text : draft.text.trimmingCharacters(in: .newlines)
+                if !text.isEmpty { draft.text = earlier.isEmpty ? text : earlier + "\n\n" + text }
+                if let origin { draft.textOrigin = origin }
+            }
             draft.attachments += records
             draft.sharedImportIDs.insert(shareID)
-            if let origin { draft.textOrigin = origin }
         }
         let merged = drafts[key]?.text
         let ids = Set(records.map(\.id))
         do {
             try await flush()
-            guard isHere(), ids.isSubset(of: Set(drafts[key]?.attachments.map(\.id) ?? [])),
-                  text.isEmpty || drafts[key]?.text.contains(text) == true else {
+            let savedText = drafts[key]?.text
+            let hasText = origin == .omh ? savedText == merged : text.isEmpty || savedText?.contains(text) == true
+            guard isHere(), hasText, ids.isSubset(of: Set(drafts[key]?.attachments.map(\.id) ?? [])) else {
                 throw ChatDraftStorageError.unavailable
             }
         } catch {
@@ -563,7 +568,7 @@ final class ChatDraftStore {
                 draft.sharedImportIDs.remove(shareID)
                 draft.attachments.removeAll { ids.contains($0.id) }
                 if draft.text == merged { draft.text = unsent }
-                if origin != nil { draft.textOrigin = earlierOrigin }
+                if origin != nil, origin != .omh { draft.textOrigin = earlierOrigin }
             }
             if (try? await flush()) != nil {
                 await deleteCopies()

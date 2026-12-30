@@ -28,6 +28,18 @@ final class LocalizationCatalogTests: XCTestCase {
         return false
     }
 
+    func testKoreanPermissionPurposesAreBundledForTheApp() throws {
+        let path = try XCTUnwrap(Bundle.main.path(forResource: "ko", ofType: "lproj"))
+        let korean = try XCTUnwrap(Bundle(path: path))
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        let keys = info.keys.filter { $0.hasPrefix("NS") && $0.hasSuffix("UsageDescription") }
+        XCTAssertFalse(keys.isEmpty)
+        for key in keys {
+            let purpose = korean.localizedString(forKey: key, value: nil, table: "InfoPlist")
+            XCTAssertNotNil(purpose.range(of: "[가-힣]", options: .regularExpression), key)
+        }
+    }
+
     func testShippedLanguageTranslationsHaveNoEmptyValues() throws {
         let url = catalogURL()
         guard let data = try? Data(contentsOf: url) else {

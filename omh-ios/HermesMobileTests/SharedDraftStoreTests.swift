@@ -954,6 +954,32 @@ final class SharedDraftStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testBoardDraftKeepsTheTaskFirstWithoutAttributingItToShortcuts() async throws {
+        let inbox = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        let router = AppIntentRouter.shared
+        let previous = router.pendingDeepLink
+        defer { router.pendingDeepLink = previous }
+        try router.openNewChat(prefilling: OMHFollowUp.newTask, server: hermes, profile: "default", inbox: inbox)
+        let run = try XCTUnwrap(try HermesShareDraft.reserveNextPendingImport(from: inbox))
+        XCTAssertEqual(run.sharedImport.shortcut?.origin, .omh)
+        let (chat, key) = newSession()
+        let store = drafts(BotMemoryDrafts(), BotAttachmentCopies())
+        store.setDraft("Read the report", for: key)
+        try await run.moveIntoDraft(of: chat, drafts: store)
+        let draft = await store.draft(for: key)
+        XCTAssertEqual(draft?.text, "/dag-ulw\n\nRead the report")
+        XCTAssertNil(draft?.textOrigin)
+
+        let shortcutInbox = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: shortcutInbox) }
+        try router.openNewChat(prefilling: OMHFollowUp.newTask, server: hermes, profile: "default",
+                               origin: .shortcut, inbox: shortcutInbox)
+        let shortcut = try XCTUnwrap(try HermesShareDraft.reserveNextPendingImport(from: shortcutInbox))
+        XCTAssertEqual(shortcut.sharedImport.shortcut?.origin, .shortcut)
+    }
+
+    @MainActor
     func testAShortcutTextJoinsTheUnsentDraftExactlyAndOnce() async throws {
         let disk = BotMemoryDrafts()
         let copies = BotAttachmentCopies()

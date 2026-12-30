@@ -105,6 +105,33 @@ final class ResponseCompletionNotificationServiceTests: XCTestCase {
         XCTAssertEqual(request.identifier, "run-alert-93d446a9d8ca42b5-session-abc")
     }
 
+    func testNotificationSearchUsesTheInstalledCapabilitiesOnHermes() {
+        for push in [false, true] {
+            for live in [false, true] {
+                let capabilities = NotificationCapabilities(push: push, liveActivities: live)
+                @MainActor func offers(_ title: String, target: SettingsTarget) -> Bool {
+                    SettingsSearchResult.matches(title, pages: [.notifications], includesHermes: true, notifications: capabilities)
+                        .contains { $0.page == .notifications && $0.target == target }
+                }
+                XCTAssertEqual(offers(String(localized: "Push notifications"), target: .push), push)
+                XCTAssertEqual(offers(String(localized: "Live Activity Excerpts"), target: .alerts), live)
+                XCTAssertTrue(offers(String(localized: "Response Complete Alerts"), target: .alerts))
+            }
+        }
+    }
+
+    func testHermesLocalAlertsFollowTheSwitchWithoutPush() async {
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
+        for enabled in [true, false] {
+            let scheduled = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
+                .completed, sessionID: "tip", hermesProfile: "research", title: "Notes", server: serverA,
+                preferenceEnabled: enabled, sceneIsActive: false, isPushPaired: { _ in false }, scheduler: scheduler
+            )
+            XCTAssertEqual(scheduled, enabled)
+        }
+        XCTAssertEqual(scheduler.scheduledRequests.map(\.hermesProfile), ["research"])
+    }
+
     func testSchedulesAFailedRunInTheBackground() async {
         let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
 

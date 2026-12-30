@@ -1,34 +1,54 @@
 import SwiftUI
 
+extension OMHPlan {
+    var displayStatus: OMHStatus {
+        if status == "stale" { return OMHStatus(String(omh: "Out of date"), "clock", .waiting) }
+        if deferredReason != nil { return OMHStatus(String(omh: "Deferred"), "pause.circle", .waiting) }
+        if planStage == "awaiting_acceptance" {
+            return OMHStatus(String(omh: "Waiting for approval"), "hand.raised.fill", .waiting)
+        }
+        if !hasOpenWork { return OMHStatus(String(omh: "Done"), "checkmark.circle.fill", .done) }
+        return .state("open")
+    }
+
+    var progressText: String {
+        let total = counts?.total ?? items.count
+        let progress = String(omh: "\(worked.formatted()) of \(total.formatted()) complete")
+        guard skipped > 0 else { return progress }
+        return progress + " · " + String(omh: "\(skipped.formatted()) skipped")
+    }
+}
+
 struct OMHChatSummary {
     let title: String
     let progress: String?
     let status: OMHStatus
     let attention: OMHStatus?
+    let note: String?
 
     init(run: OMHRun) {
+        note = nil
         title = run.displayTitle
         progress = run.counts?.progressText
         status = run.status
-        if run.state == "paused" || run.state == "needs_repair" {
+        if run.needsAttention {
             attention = run.status
         } else {
-            attention = run.counts?.failures == nil ? nil : .state("failed")
+            attention = run.needsChatAttention ? .state("failed") : nil
         }
     }
 
     init(plan: OMHPlan) {
         title = plan.title?.nonEmpty ?? String(omh: "Plan")
-        let done = plan.counts?.done ?? plan.items.filter { $0.state == "done" }.count
-        let total = plan.counts?.total ?? plan.items.count
-        progress = String(omh: "\(done.formatted()) of \(total.formatted()) complete")
-        status = .state("open")
+        progress = plan.progressText
+        status = plan.displayStatus
+        note = plan.deferredReason
         attention = nil
     }
 
     var spoken: String {
         let warning = attention?.text == status.text ? nil : attention?.text
-        return [title, progress, status.text.omhSpokenMetadata, warning].compactMap { $0 }.joined(separator: ", ")
+        return [title, progress, status.text.omhSpokenMetadata, warning, note].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -64,32 +84,39 @@ struct OMHChatStrip: View {
             let metadataLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 6))
-            layout {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    OMHMark(status: summary.status, run: true, relativeTo: .subheadline)
-                    Text(summary.title)
-                        .foregroundStyle(.appPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                layout {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        OMHMark(status: summary.status, run: true, relativeTo: .subheadline)
+                        Text(summary.title)
+                            .foregroundStyle(.appPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(AppFont.subheadline(weight: .medium))
+                    metadataLayout {
+                        if summary.attention == nil {
+                            summary.status.word(separator: typeSize.omhMetaSeparator)
+                                .layoutPriority(1)
+                        }
+                        if let progress = summary.progress {
+                            Text(progress).foregroundStyle(.appSecondary)
+                        }
+                        if let attention = summary.attention {
+                            attention.word(separator: typeSize.omhMetaSeparator)
+                                .layoutPriority(1)
+                        }
+                    }
+                    .font(AppFont.caption().monospacedDigit())
+                    .layoutPriority(1)
                 }
-                .font(AppFont.subheadline(weight: .medium))
-                metadataLayout {
-                    if summary.attention == nil {
-                        summary.status.word(separator: typeSize.omhMetaSeparator)
-                            .layoutPriority(1)
-                    }
-                    if let progress = summary.progress {
-                        Text(progress).foregroundStyle(.appSecondary)
-                    }
-                    if let attention = summary.attention {
-                        attention.word(separator: typeSize.omhMetaSeparator)
-                            .layoutPriority(1)
-                    }
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                if let note = summary.note {
+                    Text(note)
+                        .foregroundStyle(.appSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
-                .font(AppFont.caption().monospacedDigit())
-                .layoutPriority(1)
             }
             .font(AppFont.caption())
-            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             .padding(.trailing, chevronSize + 8)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.right")
@@ -109,13 +136,13 @@ struct OMHChatStrip: View {
 
 struct OMHChatPresentation: Identifiable {
     let id = UUID()
-    let run: OMHRun?
+    let runs: [OMHRun]
 }
 
 struct OMHChatModifier: ViewModifier {
     struct Input: Equatable {
         let link: HermesSessionDestination?
-        let turnActive: Bool
+        let turnID: String?
         let foreground: Bool
     }
 
@@ -135,7 +162,7 @@ struct OMHChatModifier: ViewModifier {
             .onChange(of: input) { old, new in
                 guard visible else { return }
                 if old.link == new.link, let link = new.link, let client = watcher.client, !client.http.isRetired {
-                    watcher.update(client: client, session: link.key, turnActive: new.turnActive, foreground: new.foreground)
+                    watcher.update(client: client, session: link.key, turnID: new.turnID, foreground: new.foreground)
                 } else {
                     update()
                 }
@@ -148,14 +175,15 @@ struct OMHChatModifier: ViewModifier {
             .sheet(item: $presentation, onDismiss: openPendingChat) { selection in
                 if let client = watcher.client, let link = input.link, watcher.session == link.key {
                     OMHChatSheet(server: link.server, client: client, session: link.key,
-                                 run: selection.run, plan: watcher.plan, prepare: prepareDraft) { url in
+                                 runs: selection.runs, plan: watcher.plan, prepare: prepareDraft,
+                                 onFinished: { watcher.finishedRun($0, in: selection) }) { url in
                         pendingURL = url
                         presentation = nil
                     }
                 }
             }
             .onChange(of: watcher.plan == nil) {
-                if watcher.plan == nil && presentation?.run == nil { presentation = nil }
+                if watcher.plan == nil && presentation?.runs.isEmpty == true { presentation = nil }
             }
     }
 
@@ -168,6 +196,7 @@ struct OMHChatModifier: ViewModifier {
     }
 
     private func openPendingChat() {
+        watcher.dismissSheet()
         guard let url = pendingURL else { return }
         pendingURL = nil
         AppIntentRouter.shared.requestDeepLink(url)
@@ -185,6 +214,6 @@ struct OMHChatModifier: ViewModifier {
             presentation = nil
         }
         watcher.update(client: HermesOMHClient(http: http, profile: profile), session: link.key,
-                       turnActive: input.turnActive, foreground: input.foreground)
+                       turnID: input.turnID, foreground: input.foreground)
     }
 }

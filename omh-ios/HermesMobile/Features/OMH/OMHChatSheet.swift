@@ -10,17 +10,32 @@ struct OMHChatSheet: View {
     let server: URL
     let client: HermesOMHClient
     let session: String
-    let run: OMHRun?
+    let runs: [OMHRun]
     let plan: OMHPlan?
     let prepare: ((String) -> Void)?
+    let onFinished: (OMHRun.ID) -> Void
     let openChat: (URL) -> Void
 
+    @State private var selected: OMHRun.ID?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             content
                 .toolbar {
+                    if runs.count > 1, let current = runs.selectedRun(selected) {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Picker(String(omh: "Run"), selection: Binding(
+                                get: { current.id }, set: { selected = $0 }
+                            )) {
+                                ForEach(runs) { run in
+                                    Text(run.displayTitle == run.run ? run.run : "\(run.displayTitle) · \(run.run)")
+                                        .tag(run.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                        }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(omh: "Done")) { dismiss() }
                     }
@@ -31,9 +46,10 @@ struct OMHChatSheet: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let run {
+        if let run = runs.selectedRun(selected) {
             let chat = OMHChatActions(session: session, prepare: prepare, openChat: openChat)
-            OMHRunView(server: server, client: client, id: run.id, plan: plan, chat: chat)
+            OMHRunView(server: server, client: client, id: run.id, plan: plan, chat: chat,
+                       onFinished: { onFinished(run.id) })
                 .id(run.id)
         } else if let plan {
             AppList(rows: .plain) {
@@ -49,6 +65,12 @@ struct OMHChatSheet: View {
     }
 }
 
+extension Array where Element == OMHRun {
+    func selectedRun(_ id: OMHRun.ID?) -> OMHRun? {
+        first { $0.id == id } ?? first
+    }
+}
+
 struct OMHPlanSection: View {
     let plan: OMHPlan
 
@@ -60,6 +82,9 @@ struct OMHPlanSection: View {
                     .foregroundStyle(.appPrimary)
                     .padding(.bottom, 8)
             }
+            OMHCheckRow(status: plan.displayStatus, text: plan.progressText, note: plan.deferredReason)
+                .padding(.bottom, 4)
+            if plan.shortened { OMHNote(text: String(omh: "Only part of the plan is shown.")) }
             ForEach(Array(plan.items.enumerated()), id: \.offset) { index, item in
                 VStack(alignment: .leading, spacing: 6) {
                     if let phase = item.phase?.nonEmpty, index == 0 || phase != plan.items[index - 1].phase {
@@ -68,7 +93,7 @@ struct OMHPlanSection: View {
                             .foregroundStyle(.appSecondary)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    OMHCheckRow(status: status(item.state), text: item.text, note: item.blockedReason)
+                    OMHCheckRow(status: item.displayStatus, text: item.text, note: item.blockedReason)
                 }
                 .padding(.vertical, 4)
             }
@@ -76,9 +101,12 @@ struct OMHPlanSection: View {
             OMHHeading(title: String(omh: "Plan"))
         }
     }
+}
 
-    private func status(_ state: String) -> OMHStatus {
-        switch state {
+extension OMHPlan.Item {
+    var displayStatus: OMHStatus {
+        if isSkipped { return OMHStatus(String(omh: "Skipped"), "minus.circle") }
+        return switch state {
         case "pending": OMHStatus(String(omh: "Pending"), "circle")
         case "active": .state("open")
         case "done": OMHStatus(String(omh: "Done"), "checkmark.circle.fill", .done)

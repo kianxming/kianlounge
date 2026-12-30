@@ -84,13 +84,23 @@ import XCTest
             var board = try XCTUnwrap(list as? [String: Any])
             var rows = try XCTUnwrap(board["runs"] as? [[String: Any]])
             rows.append(try XCTUnwrap((failed as? [String: Any])?["run"] as? [String: Any]))
+            rows[0]["counts"] = ["done": 2, "out": 1, "failed": 1, "total": 5]
             board["runs"] = rows
             runs = .body(200, try JSONSerialization.data(withJSONObject: board))
         case .strip, .sheet: runs = .body(200, try recorded("runs", offset: offset))
         default: runs = missing
         }
-        let hud: HermesHostFixture.Reply = screen == .sheet || screen == .strip
-            ? .body(200, try recorded("hud_plan", offset: offset)) : .park
+        let hud: HermesHostFixture.Reply
+        if screen == .sheet || screen == .strip {
+            let data = try recorded("hud_plan", offset: offset)
+            var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            var todo = try XCTUnwrap(payload["todo"] as? [String: Any])
+            todo["plan_stage"] = "awaiting_acceptance"
+            payload["todo"] = todo
+            hud = .body(200, try JSONSerialization.data(withJSONObject: payload))
+        } else {
+            hud = .park
+        }
         let configuration = HermesHostFixture.configuration { request in
             switch request.url?.path {
             case "/api/plugins/omh/runs": return screen == .busy ? .park : runs
@@ -160,7 +170,7 @@ import XCTest
             let response = try await client.hud(session: session)
             let plan = try XCTUnwrap(response.todo)
             if screen == .strip {
-                let summary = OMHChatSummary(run: run)
+                let summary = OMHChatSummary(plan: plan)
                 let prompt = ChatMessage(role: "user", content: "지금 어디까지 됐어?", timestamp: nil, messageId: "prompt")
                 let answer = ChatMessage(role: "assistant", content: "목록 연결을 마치고 보드를 그리고 있어요.",
                                          timestamp: nil, messageId: "answer")
@@ -187,8 +197,8 @@ import XCTest
                 try await save(window, to: file)
                 return
             }
-            mount(OMHChatSheet(server: server, client: client, session: session, run: run,
-                               plan: plan, prepare: { _ in }, openChat: { _ in }))
+            mount(OMHChatSheet(server: server, client: client, session: session, runs: board.sections.inProgress,
+                               plan: plan, prepare: { _ in }, onFinished: { _ in }, openChat: { _ in }))
             reply = .body(200, try recorded("run", offset: offset))
             minimumRows = plan.items.count + (plan.title?.nonEmpty == nil ? 0 : 1) + 3
         }

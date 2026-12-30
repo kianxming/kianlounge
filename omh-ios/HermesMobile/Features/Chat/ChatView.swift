@@ -1067,17 +1067,20 @@ struct ChatView: View {
         isHermesSession && !viewModel.isViewingCachedData ? viewModel.hermesSessionLink : nil
     }
 
-    private var omhSummary: OMHChatSummary? {
+    private var chatStrips: (omh: OMHChatSummary?, hermes: HermesPlan?) {
+        let pinned = viewModel.isViewingCachedData ? nil : viewModel.hermesActivity?.pinnedPlan
         guard let link = omhLink, link.key == omhWatcher.session, link.profile == omhWatcher.client?.profile else {
-            return nil
+            return (nil, pinned)
         }
-        return omhWatcher.strip(pinned: pinnedPlan)
+        return omhWatcher.strips(pinned: pinned)
     }
 
+    private var omhSummary: OMHChatSummary? { chatStrips.omh }
+
     private var omhChat: OMHChatModifier {
-        let input = OMHChatModifier.Input(link: omhLink, turnActive: viewModel.activeStreamID != nil,
+        let input = OMHChatModifier.Input(link: omhLink, turnID: viewModel.activeStreamID,
                                           foreground: scenePhase == .active)
-        return OMHChatModifier(watcher: omhWatcher, input: input, prepare: reviewCommentHook,
+        return OMHChatModifier(watcher: omhWatcher, input: input, prepare: omhFollowUpHook,
                                presentation: $omhPresentation)
     }
 
@@ -1635,6 +1638,14 @@ struct ChatView: View {
         }
     }
 
+    private var omhFollowUpHook: ((String) -> Void)? {
+        guard !session.isSessionReadOnly else { return nil }
+        return { command in
+            draftMessage = OMHFollowUp.preparing(command, over: draftMessage)
+            persistDraftEdit(draftMessage)
+        }
+    }
+
     private var reviewCommentHook: ((String) -> Void)? {
         guard !session.isSessionReadOnly else { return nil }
         return { markdown in
@@ -2096,7 +2107,7 @@ struct ChatView: View {
 
                 if let omhSummary {
                     OMHChatStrip(summary: omhSummary) {
-                        omhPresentation = OMHChatPresentation(run: omhWatcher.run)
+                        omhPresentation = omhWatcher.openSheet()
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { omhStripHeight = $0 }
                     .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
@@ -2435,9 +2446,7 @@ struct ChatView: View {
         Task { await work.refresh() }
     }
 
-    private var pinnedPlan: HermesPlan? {
-        viewModel.isViewingCachedData ? nil : viewModel.hermesActivity?.pinnedPlan
-    }
+    private var pinnedPlan: HermesPlan? { chatStrips.hermes }
 
     private var settledPlanAfterRenderID: String? {
         viewModel.hermesActivity?.settledPlan?.afterRenderID(in: displayedTranscriptMessages)
@@ -3141,13 +3150,14 @@ struct ChatView: View {
             }
         }
 
-        if isHermesSession, submittedContent.quotes.isEmpty,
-           let result = await viewModel.runHermesSlashCommand(submittedDraft, modelContext: modelContext) {
+        if isHermesSession, let command = OMHFollowUp.slashDraft(submittedContent),
+           let result = await viewModel.runHermesSlashCommand(command, modelContext: modelContext) {
             let name = BotSlashCatalog.invocation(in: submittedDraft)?.name ?? ""
             handleSlashExecutionResult(
                 result,
                 parsedCommand: SlashCommandCatalog.hermesCommand(named: name),
                 submittedDraft: submittedDraft,
+                submittedQuotes: submittedContent.quotes,
                 submittedDraftRevision: submittedDraftRevision
             )
             if let unsent = viewModel.takeUnsentHermesEdit() {

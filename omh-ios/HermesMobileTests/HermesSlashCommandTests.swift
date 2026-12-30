@@ -83,6 +83,12 @@ import Observation
     func testASkillSubmitsItsExpansionUnderTheTypedLine() async throws {
         let chat = await openChat()
         let expansion = try Self.fixture("command.dispatch demo-skill")
+        let path = "/home/u/.hermes/attachments/plan.pdf"
+        let ref = "@file:" + path
+        chat.host.always("file.attach", .init(result: .object([
+            "attached": .bool(true), "path": .string(path), "ref_text": .string(ref)
+        ])))
+        await chat.model.uploadAttachment(data: Data("%PDF-1.4 test".utf8), filename: "plan.pdf")
         chat.host.always("command.dispatch", .init(result: expansion))
         chat.host.always("prompt.submit", .init(result: .object(["status": .string("streaming")])))
 
@@ -91,8 +97,45 @@ import Observation
         XCTAssertEqual(chat.writes("command.dispatch"), [
             ["name": .string("demo-skill"), "arg": .string("do it"), "session_id": .string("runtime")]
         ])
-        XCTAssertEqual(chat.writes("prompt.submit").map { $0["text"] }, [expansion["message"]])
+        let message = try XCTUnwrap(expansion["message"].text)
+        XCTAssertEqual(chat.writes("prompt.submit").map { $0["text"] }, [.string(message + "\n\n" + ref)])
+        XCTAssertTrue(chat.model.pendingAttachments.isEmpty)
         XCTAssertEqual(chat.model.messages.map(\.content), ["/demo-skill do it"])
+    }
+
+    func testRemovingAFileDuringSkillExpansionStopsSubmission() async throws {
+        let chat = await openChat()
+        let staged = await chat.model.uploadAttachment(data: Data("notes".utf8), filename: "notes.txt")
+        let file = try XCTUnwrap(staged)
+        let expanding = expectation(description: "Expanding skill")
+        chat.host.always("command.dispatch", .init(result: try Self.fixture("command.dispatch demo-skill")))
+        chat.host.withhold("command.dispatch")
+        chat.host.expect(expanding, onNext: "command.dispatch")
+        let send = Task { await chat.model.runHermesSlashCommand("/demo-skill do it") }
+        await fulfillment(of: [expanding], timeout: 5)
+        chat.model.removePendingAttachment(id: file.id)
+        chat.host.releaseWithheld("command.dispatch")
+
+        let result = await send.value
+        XCTAssertEqual(result, .notDelivered)
+        XCTAssertTrue(chat.writes("file.attach").isEmpty)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+    }
+
+    func testRefusedSkillKeepsTheFileForRetry() async throws {
+        let chat = await openChat()
+        chat.host.always("command.dispatch", .init(result: try Self.fixture("command.dispatch demo-skill")))
+        chat.host.always("file.attach", .init(result: .object([
+            "attached": .bool(true), "path": .string("/tmp/plan.pdf"), "ref_text": .string("@file:/tmp/plan.pdf")
+        ])))
+        chat.host.always("prompt.submit", .init(error: -32602, message: "Rejected"))
+        await chat.model.uploadAttachment(data: Data("%PDF-1.4 test".utf8), filename: "plan.pdf")
+
+        let result = await chat.model.runHermesSlashCommand("/demo-skill do it")
+
+        XCTAssertEqual(result, .notDelivered)
+        XCTAssertEqual(chat.writes("file.attach").count, 1)
+        XCTAssertEqual(chat.model.pendingAttachments.map(\.name), ["plan.pdf"])
     }
 
     func testNewOpensANewChatInTheProfile() async {
@@ -234,7 +277,9 @@ import Observation
         chat.host.always("slash.exec", .init(result: try Self.fixture("slash.exec /queue hi")))
         chat.host.always("prompt.submit", .init(result: .object(["status": .string("streaming")])))
 
+        await chat.model.uploadAttachment(data: Data("notes".utf8), filename: "notes.txt")
         let result = await chat.model.runHermesSlashCommand("/queue hi")
+        XCTAssertEqual(chat.model.pendingAttachments.map(\.name), ["notes.txt"])
         XCTAssertEqual(result, .executed(message: nil))
         XCTAssertEqual(chat.writes("prompt.submit").map { $0["text"] }, [.string("hi")])
         XCTAssertEqual(chat.model.messages.map(\.content), ["hi"])
@@ -472,7 +517,10 @@ import Observation
             default: return nil
             }
         }
-        let (turn, model) = await open(conversation(client, target: target))
+        let turn = HermesChatTurnCoordinator(engine: conversation(client, target: target), isNetworkAvailable: { true })
+        let copies = BotAttachmentCopies()
+        let drafts = ChatDraftStore(persistence: BotMemoryDrafts(), attachmentStore: copies, debounceDuration: .seconds(60))
+        let model = await open(turn, copies: copies, drafts: drafts)
         if catalog { await waitUntil("the catalog") { !turn.slashCommands.catalog.commands.isEmpty } }
         return Chat(model: model, turn: turn, host: host, client: client)
     }

@@ -618,8 +618,7 @@ final class ChatTranscriptReflowTests: XCTestCase {
         XCTAssertFalse(regular === compact, "The chat wasn't rebuilt in the regular branch")
         XCTAssertEqual(distanceFromBottom(of: regular), 0, accuracy: 2, "The follower left the live edge")
 
-        model.followLatch.isFollowing = false
-        try await parkReader(in: window, onReply: "Answer 12.")
+        try await parkReader(in: window, model: model, onReply: "Answer 12.")
         let parked = readerState(in: window, isFollowing: model.followLatch.isFollowing)
         XCTAssertEqual(replyAtReadingLine(in: window)?.hasPrefix("Answer 12."), true, "Regular reader missed Answer 12. \(parked)")
         XCTAssertFalse(model.followLatch.isFollowing, "Regular transcript re-armed follow. \(parked)")
@@ -730,11 +729,12 @@ final class ChatTranscriptReflowTests: XCTestCase {
             + ", distanceFromBottom=\(distanceFromBottom(of: scrollView))"
     }
 
-    private func parkReader(in window: UIWindow, onReply prefix: String) async throws {
+    private func parkReader(in window: UIWindow, model: ChatViewModel, onReply prefix: String) async throws {
         await settle(window) { self.reply(startingWith: prefix, in: window) != nil }
         let scrollView = try XCTUnwrap(transcriptScrollView(in: window))
         let reply = try XCTUnwrap(reply(startingWith: prefix, in: window))
         let frame = reply.convert(reply.bounds, to: scrollView)
+        model.followLatch.isFollowing = false
         scrollView.setContentOffset(
             CGPoint(x: 0, y: frame.minY + 0.4 * frame.height - scrollView.adjustedContentInset.top),
             animated: false

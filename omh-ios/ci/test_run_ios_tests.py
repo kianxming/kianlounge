@@ -39,6 +39,63 @@ class RunIOSTestsUnitTests(unittest.TestCase):
         hung = "The test runner hung before establishing connection.\n"
         self.assertIn("test runner hung", runner.infra_retry_reason(65, None, hung).lower())
 
+    def test_screenshots_restart_and_retry_only_infrastructure_failures(self):
+        for output, exits in [
+            ("Writing result bundle at path:\n", [124, 0]),
+            ("Writing result bundle at path:\n", [124, 124]),
+            ("Test Case '-[OMHScreenshotTests testScreenshots]' failed (1s).\n", [65]),
+            ("Screens.swift:31: error: -[OMHScreenshotTests testScreenshots] : XCTAssertEqual failed\n", [124]),
+        ]:
+            with self.subTest(output=output, exits=exits), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                pictures = root / "omh-screenshots"
+                bundle = root / "Screenshots.xcresult"
+                products = root / "Build" / "Products"
+                products.mkdir(parents=True)
+                (products / "HermesMobile.xctestrun").touch()
+                korean = products / "OMHScreenshots.xctestrun"
+                korean.touch()
+                env = {
+                    "SIMULATOR_UDID": "UDID-1",
+                    "DERIVED_DATA_PATH": directory,
+                    "CI_LOG_DIR": str(root / "logs"),
+                    "RESULT_BUNDLE_PATH": str(bundle),
+                    "TEST_RUNNER_OMH_SCREENSHOTS": str(pictures),
+                }
+                events = []
+
+                def leave_partial_output():
+                    bundle.mkdir()
+                    pictures.mkdir(exist_ok=True)
+                    (pictures / "old.png").touch()
+
+                def simctl(command, log_path, timeout):
+                    self.assertEqual(command[:2], ["xcrun", "simctl"])
+                    self.assertEqual(command[3], env["SIMULATOR_UDID"])
+                    events.append(command[2])
+                    return 0
+
+                def run(command, log, deadline, idle_timeout, env):
+                    self.assertEqual(command[command.index("-xctestrun") + 1], str(korean))
+                    self.assertIn("-only-testing:HermesMobileTests/OMHScreenshotTests", command)
+                    self.assertIn(str(bundle), command)
+                    self.assertLess(idle_timeout, runner.IDLE_TIMEOUT)
+                    self.assertFalse(bundle.exists())
+                    self.assertEqual(list(pictures.iterdir()), [])
+                    leave_partial_output()
+                    code = exits[events.count("run")]
+                    events.append("run")
+                    log.write_text(output, encoding="utf-8")
+                    return runner.AttemptResult(code, "idle" if code == 124 else None, 0, 0)
+
+                leave_partial_output()
+                with (
+                    patch.object(runner, "run_bounded", side_effect=simctl),
+                    patch.object(runner, "run_attempt", side_effect=run),
+                ):
+                    self.assertEqual(runner.main(env), exits[-1])
+                self.assertEqual(events, ["shutdown", "bootstatus", "run"] * len(exits))
+
     def test_run_attempt_keeps_progressing_process_alive_and_logs_stall_to_report_log(self):
         with tempfile.TemporaryDirectory() as directory:
             logs = Path(directory)

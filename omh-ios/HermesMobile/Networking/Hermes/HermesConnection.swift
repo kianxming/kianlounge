@@ -8,7 +8,7 @@ import OSLog
         case transfer
     }
 
-    var omhChatUnavailable = false
+    var unavailableOMHProfiles = Set<String>()
     private(set) var connection: BotConnection
     private(set) var serverVersion: String?
     private(set) var serverInstallID: String?

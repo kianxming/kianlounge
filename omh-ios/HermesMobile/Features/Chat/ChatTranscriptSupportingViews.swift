@@ -1505,6 +1505,7 @@ enum HiddenPromptCharacters {
 extension ImportedTextOrigin {
     var cantOpenTitle: Text {
         switch self {
+        case .omh: Text(String(omh: "Couldn’t open a new chat."))
         case .shortcut: Text("Shortcut Can’t Open")
         case .troubleshooting: Text("Troubleshooting Can’t Open")
         }
@@ -1538,6 +1539,8 @@ struct ShortcutTextNotice: View {
                 if let origin {
                     Group {
                         switch (origin, hasHiddenCharacters) {
+                        case (.omh, _):
+                            EmptyView()
                         case (.shortcut, true):
                             Text("Added from Shortcuts with hidden characters. They can change how the text reads to the agent. Review before sending.")
                         case (.shortcut, false):

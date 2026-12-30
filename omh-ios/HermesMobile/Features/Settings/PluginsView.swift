@@ -166,7 +166,9 @@ private extension PluginsView {
     @ViewBuilder
     func pluginActions(_ plugin: HermesPlugin) -> some View {
         if plugin.key == "hermex-push" {
-            Button("Manage", systemImage: "gearshape") { isShowingPushSettings = true }
+            if NotificationCapabilities.current.push {
+                Button("Manage", systemImage: "gearshape") { isShowingPushSettings = true }
+            }
         } else if plugin.key == "hermex-screen", plugin.isEnabled {
             Button("Manage", systemImage: "gearshape") { screenProfile = model.profile.map(InstallProfile.init) }
         } else if !plugin.isBundled {

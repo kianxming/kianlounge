@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(AppTheme.storageKey) private var appTheme = AppTheme.system
     @State private var isPresentingAddServer = false
     @State private var isPushOn = false
+    private let notificationCapabilities = NotificationCapabilities.current
     @State private var searchText = ""
     @State private var alarms = DeviceAlarmsModel()
 
@@ -36,7 +37,7 @@ struct SettingsView: View {
         }
         let addServer = query.isEmpty || String(localized: "Add Server").localizedStandardContains(query)
         let matches = SettingsSearchResult.matches(query, pages: preferences, includesHermes: authManager.activeServer?.kind == .hermes,
-                                                   includesResponseAlerts: servers.contains { $0.kind == .webui })
+                                                   notifications: notificationCapabilities)
         AppList {
             if addServer || !visibleServers.isEmpty {
                 Section(String(localized: "Servers")) {
@@ -159,7 +160,7 @@ struct SettingsView: View {
                     .accessibilityHidden(true)
                 Text(appTheme.title)
             }
-        case .notifications:
+        case .notifications where notificationCapabilities.push:
             HStack(spacing: 8) {
                 Text(isPushOn ? String(localized: "Push on") : String(localized: "Push off"))
                 if HermexPushUpdateOffers.shared.offer(for: server) != nil {
@@ -187,7 +188,7 @@ struct SettingsView: View {
                 case .appearance: SettingsAppearancePage()
                 case .chat: SettingsChatPage()
                 case .composer: SettingsComposerPage()
-                case .notifications: SettingsNotificationsPage(server: server)
+                case .notifications: SettingsNotificationsPage(server: server, capabilities: notificationCapabilities)
                 case .general: SettingsGeneralPage()
                 case .alarms: DeviceAlarmsView(model: alarms)
                 case .about: SettingsAboutPage(server: authManager.activeServer)
@@ -199,7 +200,7 @@ struct SettingsView: View {
     }
 }
 
-private enum SettingsPage: Hashable {
+enum SettingsPage: Hashable {
     case appearance, chat, composer, notifications, general, alarms, about, server
 
     static let preferences: [Self] = [.appearance, .chat, .composer, .notifications, .general]
@@ -256,7 +257,7 @@ struct SettingsTargetScroll: ViewModifier {
     }
 }
 
-private struct SettingsSearchResult: Identifiable, Hashable {
+struct SettingsSearchResult: Identifiable, Hashable {
     let page: SettingsPage
     let target: SettingsTarget?
     let title: String
@@ -264,7 +265,7 @@ private struct SettingsSearchResult: Identifiable, Hashable {
     var id: Self { self }
 
     @MainActor static func matches(_ query: String, pages: [SettingsPage], includesHermes: Bool,
-                                   includesResponseAlerts: Bool) -> [Self] {
+                                   notifications: NotificationCapabilities) -> [Self] {
         guard !query.isEmpty else { return [] }
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
@@ -303,14 +304,16 @@ private struct SettingsSearchResult: Identifiable, Hashable {
         index(.composer, .dictation, "Dictation Provider", choices: ComposerSTTProviderPreference.allCases.map(\.title)
             + [String(localized: "Voice input"), "STT", "microphone", "speech", "transcription"])
         index(.composer, .controls, "Files Button", "Git Actions", "Prompt Cache Timer")
-        index(.notifications, .push, "Push · Current server", choices: [
-            String(localized: "Push notifications"), String(localized: "Turn on notifications…"),
-            String(localized: "Turn off notifications…"), String(localized: "Reply Notifications"),
-            String(localized: "Subagent Notifications"), String(localized: "Show Previews"),
-            String(localized: "Quiet the Open Chat"), String(localized: "Tasks and Kanban")
-        ])
-        if includesResponseAlerts { index(.notifications, .alerts, "Response Complete Alerts") }
-        index(.notifications, .alerts, "Live Activity Excerpts")
+        if notifications.push {
+            index(.notifications, .push, "Push · Current server", choices: [
+                String(localized: "Push notifications"), String(localized: "Turn on notifications…"),
+                String(localized: "Turn off notifications…"), String(localized: "Reply Notifications"),
+                String(localized: "Subagent Notifications"), String(localized: "Show Previews"),
+                String(localized: "Quiet the Open Chat"), String(localized: "Tasks and Kanban")
+            ])
+        }
+        index(.notifications, .alerts, "Response Complete Alerts")
+        if notifications.liveActivities { index(.notifications, .alerts, "Live Activity Excerpts") }
         index(.general, .haptics, "Haptic Feedback")
         if UserDefaults.standard.object(forKey: AppHaptics.isEnabledKey) as? Bool ?? true {
             index(.general, .haptics, "Pulse While Streaming")

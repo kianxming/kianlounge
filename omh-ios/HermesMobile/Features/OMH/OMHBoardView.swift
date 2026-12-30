@@ -19,7 +19,7 @@ struct OMHBoardView: View {
     }
 
     var body: some View {
-        OMHList(model: model, sectionSpacing: 6) { board in
+        OMHList(model: model, profile: client.profile, sectionSpacing: 6) { board in
             if board.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(String(omh: "No runs yet"), systemImage: "tray")
@@ -75,7 +75,7 @@ struct OMHBoardView: View {
 
     private func newTask() {
         do {
-            try AppIntentRouter.shared.openNewChat(prefilling: "/dag-ulw ", server: server, profile: client.profile)
+            try AppIntentRouter.shared.openNewChat(prefilling: OMHFollowUp.newTask, server: server, profile: client.profile)
         } catch {
             draftFailed = true
         }
@@ -110,8 +110,15 @@ struct OMHBoardView: View {
     }
 }
 
+func omhInstallCommand(profile: String) -> String {
+    guard !profile.isEmpty, profile != "default" else { return "omh setup" }
+    let quoted = profile.replacingOccurrences(of: "'", with: "'\\''")
+    return "omh apply --profile '\(quoted)'"
+}
+
 struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
     let model: OMHScreenModel<Content>
+    let profile: String
     var plan: OMHPlan? = nil
     var sectionSpacing: CGFloat = 24
     @ViewBuilder let rows: (Content) -> Rows
@@ -132,7 +139,7 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
                         case .notInstalled:
                             Label(String(omh: "OMH isn’t installed or enabled"), systemImage: "puzzlepiece.extension")
                                 .font(AppFont.headline())
-                            instructions("omh setup")
+                            instructions(omhInstallCommand(profile: profile))
                         case .tooOld:
                             Label(String(omh: "OMH needs an update"), systemImage: "arrow.down.circle")
                                 .font(AppFont.headline())

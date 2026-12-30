@@ -22,7 +22,13 @@ enum HermexPushPlugin {
     static func hostListing(_ body: BotJSON, named plugin: String = name) -> HermexPushHostListing? {
         guard let row = body["plugins"].list?.first(where: { ($0["key"].text ?? $0["name"].text) == plugin }) else { return nil }
         let target = row["update_available"].flag == true ? row["update_target"].text.flatMap { $0.isEmpty ? nil : $0 } : nil
-        return HermexPushHostListing(installed: row["version"].text.flatMap(HermexPluginVersion.init), updateTarget: target)
+        let installed = row["version"].text.flatMap(HermexPluginVersion.init)
+        if plugin == name {
+            guard installed != nil || target != nil else { return nil }
+            if row["update_available"] != .null, row["update_available"].flag == nil { return nil }
+            if row["update_available"].flag == true, target == nil { return nil }
+        }
+        return HermexPushHostListing(installed: installed, updateTarget: target)
     }
 
     static func missingRoute(_ body: BotJSON) -> HermexPushRouteMissing? {
@@ -31,7 +37,10 @@ enum HermexPushPlugin {
     }
 
     static func pairing(_ body: BotJSON) throws -> PushPairing {
-        guard let address = body["relay_url"].text, let url = relayURL(address) else { throw HermexPushFailure.relayRequired }
+        guard let relay = body.fields?["relay_url"] else { throw HermexPushFailure.unreadableResponse }
+        if relay == .null { throw HermexPushFailure.relayRequired }
+        guard let address = relay.text else { throw HermexPushFailure.unreadableResponse }
+        guard let url = relayURL(address) else { throw HermexPushFailure.relayRequired }
         guard let install = body["install_key"].text,
               let preview = body["preview_key"].text, Data(base64Encoded: preview)?.count == 32
         else { throw HermexPushFailure.unusablePairing }
@@ -62,7 +71,7 @@ enum HermexPushPlugin {
 }
 
 enum HermexPushFailure: Error, Equatable, LocalizedError {
-    case relayRequired, unusablePairing, pairingUnavailable, noConnection
+    case relayRequired, unreadableResponse, unusablePairing, pairingUnavailable, noConnection
     case pluginLeftOff
     var errorDescription: String? {
         switch self {
@@ -70,6 +79,8 @@ enum HermexPushFailure: Error, Equatable, LocalizedError {
             return String(localized: "Hermes still has the plugin turned off, so notifications stop when Hermes restarts. Try again to turn it back on.")
         case .relayRequired:
             return String(omh: "Push notifications require your own relay.")
+        case .unreadableResponse:
+            return String(localized: "This step did not finish. Try again.")
         case .unusablePairing:
             return String(localized: "This Hermes host returned pairing keys OMH cannot use. Update the hermex-push plugin.")
         case .pairingUnavailable:

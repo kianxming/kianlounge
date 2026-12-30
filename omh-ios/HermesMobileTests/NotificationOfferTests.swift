@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import UserNotifications
 @testable import HermesMobile
@@ -28,14 +29,14 @@ final class NotificationOfferTests: XCTestCase {
 
     func testClaimDefaultsToLocalAlertsWithoutAKnownRelay() async throws {
         let server = URL(string: "https://\(UUID().uuidString).example.com")!
-        let store = BotConnectionStore()
+        let store = BotConnectionStore(keychain: InMemoryKeychainStore())
         let connection = BotConnection(id: UUID(), name: "Test", address: server, username: "test", password: "")
         try store.save(connection, server: server)
-        addTeardownBlock { @MainActor in XCTAssertNoThrow(try store.remove(server: server)) }
-        XCTAssertEqual(try store.load(server: server), connection)
+        let saved = try XCTUnwrap(store.load(server: server))
+        XCTAssertEqual(saved, connection)
 
         let offer = await NotificationOffer.claim(
-            server: server,
+            server: saved.address,
             defaults: defaults,
             isPushPaired: { _ in false },
             scheduler: SpyResponseCompletionNotificationScheduler(status: .authorized)
@@ -139,5 +140,25 @@ final class NotificationOfferTests: XCTestCase {
             canPair: { _ in canPair },
             scheduler: scheduler
         )
+    }
+}
+
+@MainActor
+final class OMHChatStripTests: XCTestCase {
+    func testDeferredReasonUsesTwoLinesUnlessAccessibilityTextIsEnabled() throws {
+        @MainActor func height(_ lines: Int, _ size: DynamicTypeSize) throws -> CGFloat {
+            let reason = Array(repeating: "Wait", count: lines).joined(separator: "\\n")
+            let plan = try JSONDecoder.snakeCase.decode(OMHPlan.self, from: Data("""
+            {"status":"established","deferred_reason":"\(reason)"}
+            """.utf8))
+            let strip = OMHChatStrip(summary: OMHChatSummary(plan: plan), show: {})
+                .environment(\.dynamicTypeSize, size)
+            return UIHostingController(rootView: strip).sizeThatFits(in: CGSize(width: 390, height: 2000)).height
+        }
+
+        let twoLines = try height(2, .large)
+        XCTAssertGreaterThan(twoLines, try height(1, .large))
+        XCTAssertEqual(try height(3, .large), twoLines)
+        XCTAssertGreaterThan(try height(3, .accessibility1), try height(2, .accessibility1))
     }
 }

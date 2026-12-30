@@ -1,48 +1,63 @@
 import SwiftUI
 import UserNotifications
 
-struct SettingsNotificationsPage: View {
+struct NotificationCapabilities {
+    let push: Bool
+    let liveActivities: Bool
+
+    @MainActor static var current: Self {
+        Self(push: PushRegistrar.shared != nil,
+             liveActivities: Bundle.main.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool == true)
+    }
+}
+
+@MainActor struct SettingsNotificationsPage: View {
     let server: URL
     var offersPluginUpdate = false
+    var capabilities = NotificationCapabilities.current
 
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ResponseCompletionNotifications.isEnabledKey) private var isResponseCompletionNotificationsEnabled = false
     @State private var notificationPermissionStatus: UNAuthorizationStatus?
 
     var body: some View {
-        HermexPushSettingsPage(server: server, offersPluginUpdate: offersPluginUpdate) {
-            Section {
-                if offersResponseAlerts {
-                    Toggle(isOn: responseCompletionNotificationBinding) {
-                        SettingsLabel(
-                            title: String(localized: "Response Complete Alerts"),
-                            systemImage: "bell"
-                        )
-                    }
+        Group {
+            if capabilities.push {
+                HermexPushSettingsPage(server: server, offersPluginUpdate: offersPluginUpdate) { localSettings }
+            } else {
+                AppList {
+                    Text("This installation can’t receive alerts when the app is closed.")
+                    localSettings
                 }
-
-                SettingsToggle(AgentRunLiveActivityPrivacy.showsResponseExcerptsKey, default: false, "Live Activity Excerpts", systemImage: "lock")
-            } header: {
-                Text("On this iPhone · All servers")
-            } appFooter: {
-                if offersResponseAlerts, notificationPermissionStatus == .denied {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("iOS notifications disabled.")
-                        if let settingsURL = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            Link("Open Settings", destination: settingsURL)
-                        }
-                    }
-                }
+                .settingsPage(String(localized: "Notifications"))
             }
-            .id(SettingsTarget.alerts)
         }
         .task(id: scenePhase) {
             if scenePhase == .active { await refreshNotificationPermissionStatus() }
         }
     }
 
-    private var offersResponseAlerts: Bool {
-        ServerRegistry.shared.servers.contains { $0.kind == .webui }
+    private var localSettings: some View {
+        Section {
+            Toggle(isOn: responseCompletionNotificationBinding) {
+                SettingsLabel(title: String(localized: "Response Complete Alerts"), systemImage: "bell")
+            }
+            if capabilities.liveActivities {
+                SettingsToggle(AgentRunLiveActivityPrivacy.showsResponseExcerptsKey, default: false, "Live Activity Excerpts", systemImage: "lock")
+            }
+        } header: {
+            Text("On this iPhone · All servers")
+        } appFooter: {
+            if notificationPermissionStatus == .denied {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("iOS notifications disabled.")
+                    if let settingsURL = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        Link("Open Settings", destination: settingsURL)
+                    }
+                }
+            }
+        }
+        .id(SettingsTarget.alerts)
     }
 
     private var responseCompletionNotificationBinding: Binding<Bool> {

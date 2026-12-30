@@ -104,26 +104,65 @@ import XCTest
         XCTAssertEqual(requests, 3)
     }
 
+    func testHeldSkillsDoNotBlockBoardTimerOrPull() async throws {
+        let board = OMHBoard(try recorded(OMHRuns.self, "runs"))
+        let clock = OMHTestClock()
+        let gate = OMHRequestGate()
+        var loads = 0
+        let model = OMHScreenModel<OMHBoard>(sleep: clock.sleep, skills: {
+            await gate.enter()
+            let skill = SkillSummary(name: "dag-ulw", category: nil, description: nil, path: nil, disabled: false)
+            return SkillsResponse(skills: [skill])
+        }) {
+            loads += 1
+            return board
+        }
+        let owner = UUID()
+        model.appear(owner, active: true)
+        defer { model.disappear(owner) }
+        await waitUntil("skill request") { gate.calls == 1 }
+        await waitUntil("board timer") { clock.intervals.count == 1 }
+        guard !clock.intervals.isEmpty else { return gate.release() }
+        clock.advance()
+        await waitUntil("timed refresh") { clock.intervals.count == 2 }
+        let pulled = XCTestExpectation(description: "pull completed while skills are pending")
+        let pull = Task {
+            await model.refresh()
+            pulled.fulfill()
+        }
+        await awaitSignal(pulled, timeout: 5)
+        XCTAssertEqual(loads, 3)
+        XCTAssertEqual(gate.calls, 1)
+        gate.release()
+        await pull.value
+        await waitUntil("button enabled") { model.canCreateTask }
+    }
+
     func testFailedSkillReadKeepsButtonUntilNextTickRetries() async throws {
         let board = OMHBoard(try recorded(OMHRuns.self, "runs"))
         let clock = OMHTestClock()
+        let failed = XCTestExpectation(description: "skill request failed")
         var reads = 0
         let model = OMHScreenModel<OMHBoard>(sleep: clock.sleep, skills: {
             reads += 1
-            if reads == 2 { throw HermesOMHError.server("failed") }
+            if reads == 2 {
+                failed.fulfill()
+                throw HermesOMHError.server("failed")
+            }
             let skill = SkillSummary(name: "dag-ulw", category: nil, description: nil, path: nil, disabled: reads > 2)
             return SkillsResponse(skills: [skill])
         }) { board }
         let owner = UUID()
         model.appear(owner, active: true)
         defer { model.disappear(owner) }
-        await waitUntil("enabled") { clock.intervals.count == 1 }
+        await waitUntil("enabled") { clock.intervals.count == 1 && model.canCreateTask }
         XCTAssertTrue(model.canCreateTask)
         await model.refresh()
+        await awaitSignal(failed, timeout: 5)
         await waitUntil("failed skill read") { clock.intervals.count == 2 }
         XCTAssertTrue(model.canCreateTask)
         clock.advance()
-        await waitUntil("disabled") { clock.intervals.count == 3 }
+        await waitUntil("disabled") { clock.intervals.count == 3 && !model.canCreateTask }
         XCTAssertFalse(model.canCreateTask)
         clock.advance()
         await waitUntil("regular tick") { clock.intervals.count == 4 }
@@ -142,6 +181,50 @@ import XCTest
         for (state, attempt) in [("running", "closed"), ("handed_out", "closed"), ("paused", "open")] {
             XCTAssertEqual(try duration(state, attempt), ChatWorkingElapsedFormatter.label(seconds: 10))
         }
+    }
+
+    func testWrongRunOrInvalidNodesKeepsLastDetailUntilValidEmptyList() async throws {
+        defer { HermesHostFixture.reset() }
+        let previous = try recorded(OMHRunDetail.self, "run")
+        let id = previous.run.id
+        let record = BotConnection(id: UUID(), name: "Host", address: URL(string: "https://hermes.example")!,
+                                   username: "user", password: "fixture")
+        let configuration = HermesHostFixture.configuration { _ in nil }
+        let client = HermesOMHClient(http: HermesConnection(connection: record, configuration: configuration), profile: "test")
+        let clock = OMHTestClock()
+        var initial = true
+        let model = OMHScreenModel<OMHRunDetail>(sleep: clock.sleep) {
+            if initial {
+                initial = false
+                return previous
+            }
+            return try await client.run(key: id.key, run: id.run)
+        }
+        let owner = UUID()
+        model.appear(owner, active: true)
+        defer { model.disappear(owner) }
+        await waitUntil("last good detail") { clock.intervals.count == 1 }
+        func reply(_ key: String, _ run: String, _ nodes: String) {
+            let body = Data("""
+            {"run":{"key":"\(key)","run":"\(run)","state":"running"}\(nodes)}
+            """.utf8)
+            _ = HermesHostFixture.configuration { request in
+                request.url?.path == "/api/plugins/omh/run" ? .body(200, body) : nil
+            }
+        }
+        let empty = #","nodes":[]"#
+        for (key, run, nodes) in [("other", id.run, empty), (id.key, "other", empty), (id.key, id.run, ""),
+                                  (id.key, id.run, #","nodes":{}"#), (id.key, id.run, #","nodes":null"#)] {
+            reply(key, run, nodes)
+            await model.refresh()
+            XCTAssertEqual(model.issue, .failed)
+            XCTAssertEqual(model.content?.run.id, id)
+            XCTAssertEqual(model.content?.nodes.map(\.id), previous.nodes.map(\.id))
+        }
+        reply(id.key, id.run, empty)
+        await model.refresh()
+        XCTAssertNil(model.issue)
+        XCTAssertEqual(model.content?.nodes.count, 0)
     }
 
     func testMissingOrOldPluginStopsAutomaticRefresh() async {
@@ -226,6 +309,15 @@ import XCTest
         XCTAssertFalse(allows("dag-ulw", disabled: true))
         XCTAssertFalse(allows("dag-ulw", disabled: nil))
         XCTAssertFalse(allows("other", disabled: false))
+    }
+
+    func testOnlyStackedParallelLayersHaveOneVisibleCaption() async throws {
+        let nodes = try recorded(OMHRunDetail.self, "run").nodes
+        let wide = OMHGraphRow.rows(nodes, pairs: true)
+        XCTAssertEqual(wide.filter(\.showsParallelCaption).flatMap(\.nodes).map(\.id), ["api"])
+        let pair = Array(nodes.prefix(2))
+        XCTAssertFalse(OMHGraphRow.rows(pair, pairs: true).contains(where: \.showsParallelCaption))
+        XCTAssertEqual(OMHGraphRow.rows(pair, pairs: false).map(\.showsParallelCaption), [true, false])
     }
 
     func testDrawnDependenciesOmitAmbiguousCrossings() async {

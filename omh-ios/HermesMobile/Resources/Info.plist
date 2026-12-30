@@ -112,7 +112,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>OMH connects to your Hermes backend on your local network to load bots and chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OMH needs microphone access to dictate text into the message composer.</string>
+	<string>OMH uses the microphone to take dictation and record voice messages in chat.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>OMH shares the calendars you choose with the Hermes agents you choose, and adds events they create for you.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
@@ -134,7 +134,7 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>OMH lets the Hermes agents you choose log entries such as water, meals and weight in Health for you.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>OMH needs permission to save exported workspace images to Photos.</string>
+	<string>OMH saves images and videos you choose to Photos.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

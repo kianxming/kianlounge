@@ -85,7 +85,7 @@ import UserNotifications
     private let retryDelays: [Duration]
     private let restartDelays: [Duration]
     private let minimumPlugin: HermexPluginVersion
-    private let hostListing: @MainActor (BotDashboardClient) async -> HermexPushHostListing?
+    private let hostListing: @MainActor (BotDashboardClient) async throws -> HermexPushHostListing?
     private let offers: HermexPushUpdateOffers
     private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -99,7 +99,7 @@ import UserNotifications
          restartDelays: [Duration] = [.seconds(2), .seconds(2), .seconds(3), .seconds(3), .seconds(5), .seconds(5),
                                       .seconds(10), .seconds(10), .seconds(10), .seconds(10)],
          minimumPlugin: HermexPluginVersion = HermexPushPlugin.minimumVersion,
-         hostListing: (@MainActor (BotDashboardClient) async -> HermexPushHostListing?)? = nil,
+         hostListing: (@MainActor (BotDashboardClient) async throws -> HermexPushHostListing?)? = nil,
          offers: HermexPushUpdateOffers? = nil,
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.server = server
@@ -112,7 +112,7 @@ import UserNotifications
         self.retryDelays = retryDelays
         self.restartDelays = restartDelays
         self.minimumPlugin = minimumPlugin
-        self.hostListing = hostListing ?? { try? await $0.hostListing() }
+        self.hostListing = hostListing ?? { try await $0.hostListing() }
         self.offers = offers ?? .shared
         self.sleep = sleep
         pairing = self.registrar?.pairing(for: server)
@@ -350,8 +350,12 @@ import UserNotifications
         guard pairing != nil, let connection, !isUpdatingPlugin else { return }
         let generation = pluginCheckGeneration
         let revision = offers.beginRead(for: server)
-        guard let standing = try? await pluginStanding(dashboard(connection)), !Task.isCancelled,
-              pairing != nil, !isUpdatingPlugin, generation == pluginCheckGeneration else { return }
+        let standing = try? await pluginStanding(dashboard(connection))
+        guard !Task.isCancelled, pairing != nil, !isUpdatingPlugin, generation == pluginCheckGeneration else { return }
+        guard let standing else {
+            if case .upToDate? = pluginUpdate { pluginUpdate = nil }
+            return
+        }
         publish(standing, readSince: revision)
         if case .upToDate = standing { pluginUpdate = nil } else { pluginUpdate = standing }
     }
@@ -369,7 +373,7 @@ import UserNotifications
         } catch {
             switch pluginUpdate {
             case .restartTimedOut? where Self.isUnreachable(error): break
-            case .checkFailed?, .restartTimedOut?: pluginUpdate = .checkFailed(Self.checkFailure(error))
+            case .checkFailed?, .restartTimedOut?, .upToDate?: pluginUpdate = .checkFailed(Self.checkFailure(error))
             default: return fail(PluginUpdateStep.check.failureTitle, error)
             }
         }
@@ -499,9 +503,9 @@ import UserNotifications
         do { loaded = try await client.loadedPluginVersion() } catch HermexPushRouteMissing.notMounted { loaded = nil }
         servesWebapp = client.servesWebapp
         if let loaded, loaded >= minimumPlugin {
-            let listing = await hostListing(client)
-            if let installed = listing?.installed, installed > loaded { return await restartNeeded(client, loaded: loaded) }
-            if let target = listing?.updateTarget { return .newer(loaded: loaded, target: target) }
+            guard let listing = try await hostListing(client) else { throw HermexPushFailure.unreadableResponse }
+            if let installed = listing.installed, installed > loaded { return await restartNeeded(client, loaded: loaded) }
+            if let target = listing.updateTarget { return .newer(loaded: loaded, target: target) }
             return .upToDate(loaded)
         }
         if let installed = try? await client.installedPluginVersion(), installed >= minimumPlugin {

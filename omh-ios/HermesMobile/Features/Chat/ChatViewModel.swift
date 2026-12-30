@@ -3078,6 +3078,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         mode: BotPromptMode,
         to hermes: HermesChatTurnCoordinator,
         shown: String? = nil,
+        skillFiles: [PendingAttachment] = [],
         waitingOwner: Int? = nil,
         delivering: Int? = nil
     ) async -> ChatSendOutcome {
@@ -3086,7 +3087,8 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             return .kept
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let files = mode.startsTurn && shown == nil && delivering == nil ? attachmentCoordinator.pendingAttachments : []
+        let staged = shown == nil ? pendingAttachments : skillFiles
+        let files = mode.startsTurn && delivering == nil ? staged : []
         guard !text.isEmpty || !files.isEmpty, !stagedFilesAreSending else { return .kept }
         sendErrorMessage = nil
         promptJump?.backToLatest()
@@ -4162,6 +4164,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         let slash = hermes.slashCommands
         let name = invocation.name
         let reply: HermesSlashReply
+        var skillFiles: [PendingAttachment] = []
         do {
             switch slash.route(name) {
             case .refused(let message):
@@ -4169,7 +4172,11 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             case .appOwned(let command):
                 return await executeSlashCommand(command, args: invocation.argument, modelContext: modelContext)
             case .skill(let skill):
+                skillFiles = pendingAttachments
                 reply = try await slash.expand(skill, argument: invocation.argument, typed: line)
+                guard skillFiles.allSatisfy({ pendingAttachments.contains($0) }) else {
+                    return notDelivered(String(localized: "This step did not finish. Try again."))
+                }
             case .text where !followsAlias:
                 return nil
             case .host, .text:
@@ -4189,7 +4196,8 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         case .send(let message, let shown, let notice):
             if let notice { notifyLocally(notice) }
             let mode: BotPromptMode = activeStreamID == nil ? .send : .queue
-            return await submitHermesPrompt(message, mode: mode, to: hermes, shown: shown) == .started ? .executed(message: nil) : .notDelivered
+            let outcome = await submitHermesPrompt(message, mode: mode, to: hermes, shown: shown, skillFiles: skillFiles)
+            return outcome == .started ? .executed(message: nil) : .notDelivered
         case .prefill(let message, let notice):
             if let notice { notifyLocally(notice) }
             return .prefill(message)

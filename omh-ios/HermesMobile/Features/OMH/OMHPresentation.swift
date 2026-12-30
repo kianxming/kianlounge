@@ -39,6 +39,9 @@ struct OMHStatus {
         case "running": OMHStatus(String(omh: "Running"), "play.circle.fill", .active)
         case "paused": OMHStatus(String(omh: "Paused"), "pause.circle.fill", .waiting)
         case "needs_repair": OMHStatus(String(omh: "Needs repair"), "exclamationmark.triangle.fill", .failed)
+        case "interrupted": OMHStatus(String(omh: "Interrupted"), "pause.circle", .waiting)
+        case "retry": OMHStatus(String(omh: "Retrying"), "arrow.clockwise", .waiting)
+        case "escalated": OMHStatus(String(omh: "Moved to a higher level"), "arrow.up.circle")
         case "stopped": OMHStatus(String(omh: "Stopped"), "stop.circle")
         case "cancelled": OMHStatus(String(omh: "Cancelled"), "xmark.circle")
         case "unavailable": OMHStatus(String(omh: "Unavailable"), "minus.circle")
@@ -71,6 +74,39 @@ struct OMHStatus {
 extension OMHRun {
     var displayTitle: String { title?.nonEmpty ?? run }
 
+    var resumeInstruction: String? {
+        guard state == "paused" else { return nil }
+        return String(omh: "To resume, press r on the run row in the OMH TUI.")
+    }
+
+    func duration(now: TimeInterval = Date().timeIntervalSince1970) -> String? {
+        guard let started, let end = ended ?? (isInProgress ? now : updated) else { return nil }
+        return ChatWorkingElapsedFormatter.durationLabel(seconds: end - started)
+    }
+
+    var verdictNotes: [String] {
+        verdictReasons.compactMap { reason in
+            switch reason {
+            case "no_producers": return String(omh: "No steps changed files or checked the result.")
+            case "no_verification_node": return String(omh: "This run has no verification step.")
+            case "workspace_changes_unverified": return String(omh: "Some file changes haven’t been checked.")
+            default: break
+            }
+            let parts = reason.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { return nil }
+            let names = parts[1].split(separator: ",").joined(separator: ", ")
+            switch parts[0] {
+            case "verify_failed": return String(omh: "Verification failed for \(names).")
+            case "verification_open": return String(omh: "Checks are still open for \(names).")
+            case "verification_misses": return String(omh: "No check has passed for \(names).")
+            case "handoff_not_checked": return String(omh: "The report from \(names) hasn’t been reviewed.")
+            case "criteria_unmet": return String(omh: "Requirements \(names) weren’t met.")
+            case "criteria_unobserved": return String(omh: "Requirements \(names) haven’t been checked.")
+            default: return nil
+            }
+        }
+    }
+
     var status: OMHStatus {
         guard state == "done" else { return .state(state) }
         if verdict == "verify_failed", let goalStatus { return goalStatus }
@@ -92,6 +128,18 @@ extension OMHRun {
 }
 
 extension OMHRun.Counts {
+    var segments: [(tone: OMHStatus.Tone, fraction: CGFloat)] {
+        guard total > 0 else { return [] }
+        var remaining = total
+        let parts: [(OMHStatus.Tone, Int)] = [(.done, done), (.active, out ?? 0), (.failed, failed ?? 0)]
+        return parts.compactMap { tone, count in
+            let size = min(remaining, max(0, count))
+            guard size > 0 else { return nil }
+            remaining -= size
+            return (tone, CGFloat(size) / CGFloat(total))
+        }
+    }
+
     var progressText: String {
         let steps = String(omh: "\(total) steps")
         return String(omh: "\(done.formatted()) of \(steps)")
@@ -271,10 +319,7 @@ struct OMHRunSummary: View {
 
     private var time: String? {
         if detail {
-            guard let start = run.started else { return nil }
-            let end = run.ended ?? (run.isInProgress ? Date().timeIntervalSince1970 : run.updated)
-            guard let end else { return nil }
-            let length = ChatWorkingElapsedFormatter.label(seconds: end - start)
+            guard let length = run.duration() else { return nil }
             return run.ended == nil ? String(omh: "Elapsed \(length)") : String(omh: "Total time \(length)")
         }
         return run.updated.map { Date(timeIntervalSince1970: $0).formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)) }
@@ -333,6 +378,20 @@ struct OMHRunSummary: View {
                     meta
                 }
                 .font(AppFont.footnote().monospacedDigit())
+                if !detail, let counts = run.counts, counts.total > 0 {
+                    let segments = counts.segments
+                    GeometryReader { bounds in
+                        HStack(spacing: 0) {
+                            ForEach(segments.indices, id: \.self) { index in
+                                segments[index].tone.color
+                                    .frame(width: bounds.size.width * segments[index].fraction)
+                            }
+                        }
+                    }
+                    .frame(height: 3)
+                    .background(Color(.appSeparator))
+                    .accessibilityHidden(true)
+                }
                 if let verdict {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         OMHMark(status: verdict, relativeTo: .footnote)

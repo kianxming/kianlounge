@@ -23,12 +23,13 @@ INFRA_MARKERS = (
     "Timed out while enabling automation mode",
 )
 TEST_FAILED_RE = re.compile(
-    r"Test [Cc]ase '[^']+' failed(?:\s|\()|with [1-9]\d* failures?"
+    r"Test [Cc]ase '[^']+' failed(?:\s|\()|with [1-9]\d* failures?|error: -\[[^\]]+\]\s*:"
 )
 TEST_SUITE_STARTED_RE = re.compile(r"Test Suite '[^']+' started\b")
 
 BOOT_TIMEOUT = 180
 IDLE_TIMEOUT = 360
+SCREENSHOT_IDLE_TIMEOUT = 120
 TOTAL_BUDGET = 1320
 MIN_RETRY_BUDGET = 300
 SHUTDOWN_TIMEOUT = 75
@@ -82,9 +83,10 @@ def run_bounded(command: list[str], log_path: Path, timeout: float) -> int:
             kill_group(proc)
 
 
-def shutdown_simulator(udid: str, log_path: Path) -> None:
+def shutdown_simulator(udid: str, log_path: Path) -> bool:
     with suppress(OSError, subprocess.TimeoutExpired):
-        run_bounded(["xcrun", "simctl", "shutdown", udid], log_path, SHUTDOWN_TIMEOUT)
+        return run_bounded(["xcrun", "simctl", "shutdown", udid], log_path, SHUTDOWN_TIMEOUT) == 0
+    return False
 
 
 def boot_simulator(udid: str, logs: Path, deadline: float, prefix: str = "boot") -> int:
@@ -109,8 +111,12 @@ def boot_simulator(udid: str, logs: Path, deadline: float, prefix: str = "boot")
 
 def build_command(env: dict[str, str], udid: str, bundle: Path) -> list[str]:
     products_dir = Path(env["DERIVED_DATA_PATH"]) / "Build" / "Products"
-    xctestrun = sorted(products_dir.glob("*.xctestrun"))[0]
-    return [
+    screenshots = env.get("TEST_RUNNER_OMH_SCREENSHOTS")
+    if screenshots:
+        xctestrun = products_dir / "OMHScreenshots.xctestrun"
+    else:
+        xctestrun = sorted(products_dir.glob("*.xctestrun"))[0]
+    command = [
         "xcodebuild",
         "test-without-building",
         "-xctestrun",
@@ -132,6 +138,9 @@ def build_command(env: dict[str, str], udid: str, bundle: Path) -> list[str]:
         "-enableCodeCoverage",
         "NO",
     ]
+    if screenshots:
+        command.append("-only-testing:HermesMobileTests/OMHScreenshotTests")
+    return command
 
 
 def run_attempt(
@@ -243,7 +252,10 @@ def main(env: dict[str, str] | None = None) -> int:
     udid = env["SIMULATOR_UDID"]
     logs = Path(env.get("CI_LOG_DIR", "ci-logs"))
     logs.mkdir(parents=True, exist_ok=True)
-    test_log = logs / "tests.log"
+    screenshots = env.get("TEST_RUNNER_OMH_SCREENSHOTS")
+    name = "screenshots" if screenshots else "tests"
+    prefix = "screenshots-" if screenshots else ""
+    test_log = logs / f"{name}.log"
     bundle = Path(env.get("RESULT_BUNDLE_PATH", "TestResults.xcresult"))
 
     deadline = time.monotonic() + TOTAL_BUDGET
@@ -254,18 +266,32 @@ def main(env: dict[str, str] | None = None) -> int:
     exit_code = 1
 
     try:
-        boot_total += boot_simulator(udid, logs, deadline)
         command = build_command(env, udid, bundle)
         retry_note: str | None = None
 
         for attempt in (1, 2):
-            shutil.rmtree(bundle, ignore_errors=True)
+            if screenshots or attempt == 2:
+                stopped = shutdown_simulator(udid, logs / f"{prefix}shutdown-{attempt}.log")
+                if screenshots and not stopped:
+                    raise RuntimeError(f"Failed to shut down simulator {udid} before screenshots")
+            boot = "boot" if attempt == 1 else "retry-boot"
+            boot_total += boot_simulator(udid, logs, deadline, prefix=prefix + boot)
+            if bundle.exists():
+                shutil.rmtree(bundle)
+            if screenshots:
+                pictures = Path(screenshots)
+                if pictures.name != "omh-screenshots":
+                    raise RuntimeError(f"Unexpected screenshot directory: {pictures}")
+                if pictures.exists():
+                    shutil.rmtree(pictures)
+                pictures.mkdir(parents=True)
             test_log.write_text(f"{retry_note}\n" if retry_note else "", encoding="utf-8")
             print(
                 f"Simulator {udid} ready ({boot_total}s boot); running xcodebuild (attempt {attempt})…",
                 flush=True,
             )
-            result = run_attempt(command, test_log, deadline, env=env)
+            idle_timeout = SCREENSHOT_IDLE_TIMEOUT if screenshots else IDLE_TIMEOUT
+            result = run_attempt(command, test_log, deadline, idle_timeout=idle_timeout, env=env)
             exit_code = result.exit_code
             pre_test_total += result.pre_test_seconds
             tests_total += result.test_seconds
@@ -293,10 +319,7 @@ def main(env: dict[str, str] | None = None) -> int:
             )
             log_diag(test_log, retry_note)
             summary.append(f"- Infra retry after attempt 1: {reason}")
-
-            shutdown_simulator(udid, logs / "reboot-shutdown.log")
-            shutil.copyfile(test_log, logs / "tests-attempt1.log")
-            boot_total += boot_simulator(udid, logs, deadline, prefix="retry-boot")
+            shutil.copyfile(test_log, logs / f"{name}-attempt1.log")
 
         summary[:0] = [
             f"- Simulator boot: {boot_total}s",

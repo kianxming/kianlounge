@@ -7,7 +7,9 @@ struct OMHRuns: Decodable {
 
     var sections: (inProgress: [OMHRun], recent: [OMHRun]) {
         let newestFirst = runs.sorted { ($0.updated ?? -.infinity) > ($1.updated ?? -.infinity) }
-        return (newestFirst.filter(\.isInProgress), newestFirst.filter { !$0.isInProgress })
+        var seen = Set<OMHRun.ID>()
+        let unique = newestFirst.filter { seen.insert($0.id).inserted }
+        return (unique.filter(\.isInProgress), unique.filter { !$0.isInProgress })
     }
 
     private enum CodingKeys: String, CodingKey { case runs, truncated, schemaVersion }
@@ -63,6 +65,14 @@ struct OMHRun: Decodable, Identifiable {
     var id: ID { ID(key: key, run: run) }
     var isInProgress: Bool { state == "running" || state == "paused" || state == "needs_repair" }
 
+    var needsAttention: Bool { state == "paused" || state == "needs_repair" }
+    var needsChatAttention: Bool { needsAttention || (counts?.failed ?? 0) > 0 }
+    var canContinue: Bool { isInProgress && state != "paused" }
+
+    func canRetry(_ node: OMHNode) -> Bool {
+        node.state == "failed" && state != "paused" && state != "cancelled"
+    }
+
     private enum CodingKeys: String, CodingKey {
         case key, run, title, goal, state, counts, started, updated, ended, session, verdict, criteria, verdictReasons
     }
@@ -97,7 +107,10 @@ struct OMHRunDetail: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         run = try container.decode(OMHRun.self, forKey: .run)
-        nodes = container.decodeRowsIfPresent(forKey: .nodes) ?? []
+        guard let rows: [OMHNode] = container.decodeRowsIfPresent(forKey: .nodes) else {
+            throw DecodingError.dataCorruptedError(forKey: .nodes, in: container, debugDescription: "Expected nodes array")
+        }
+        nodes = rows
     }
 }
 
@@ -207,6 +220,7 @@ struct OMHPlan: Decodable {
         let done: Int
         let active: Int?
         let pending: Int?
+        let skipped: Int?
     }
 
     struct Item: Decodable {
@@ -215,22 +229,43 @@ struct OMHPlan: Decodable {
         let phase: String?
         let depth: Int?
         let blockedReason: String?
+
+        var isSkipped: Bool { state == "done" && blockedReason?.nonEmpty != nil }
     }
 
     let status: String
     let title: String?
     let ownRecord: Bool
+    let deferredReason: String?
+    let planStage: String?
     let counts: Counts?
     let items: [Item]
 
     var shouldShow: Bool { ownRecord && status != "absent" && !items.isEmpty }
 
-    private enum CodingKeys: String, CodingKey { case status, title, ownRecord, counts, items }
+    var hasOpenWork: Bool {
+        guard let counts else { return items.contains { $0.state != "done" } }
+        if let active = counts.active, let pending = counts.pending { return active > 0 || pending > 0 }
+        return counts.total > counts.done
+    }
+
+    var shortened: Bool { items.count < (counts?.total ?? 0) }
+    var skipped: Int { max(0, counts?.skipped ?? items.filter(\.isSkipped).count) }
+    var worked: Int {
+        let closed = counts?.done ?? items.filter { $0.state == "done" }.count
+        return closed > skipped ? closed - skipped : 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case status, title, ownRecord, deferredReason, planStage, counts, items
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         status = try container.decode(String.self, forKey: .status)
         title = try container.decodeIfPresent(String.self, forKey: .title)
+        deferredReason = try container.decodeIfPresent(String.self, forKey: .deferredReason)?.nonEmpty
+        planStage = try container.decodeIfPresent(String.self, forKey: .planStage)
         ownRecord = try container.decodeIfPresent(Bool.self, forKey: .ownRecord) ?? false
         counts = try container.decodeIfPresent(Counts.self, forKey: .counts)
         items = container.decodeRowsIfPresent(forKey: .items) ?? []
@@ -238,6 +273,37 @@ struct OMHPlan: Decodable {
 }
 
 enum OMHFollowUp {
+    static let newTask = "/dag-ulw "
+
+    static func preparing(_ command: String, over draft: String) -> String {
+        let firstLine = String(draft.prefix { !$0.isNewline })
+        var earlier = draft[...]
+        if isPrepared(firstLine) {
+            earlier = earlier.dropFirst(firstLine.count)
+            if earlier.hasPrefix("\n\n") { earlier = earlier.dropFirst(2) }
+            else if earlier.first?.isNewline == true { earlier = earlier.dropFirst() }
+        }
+        if earlier.isEmpty { return command }
+        return command.trimmingCharacters(in: .whitespaces) + "\n\n" + String(earlier)
+    }
+
+    static func slashDraft(_ content: ComposerDraftContent) -> String? {
+        if content.quotes.isEmpty { return content.text }
+        guard isPrepared(String(content.text.prefix { !$0.isNewline })) else { return nil }
+        return content.text + "\n\n" + ComposerQuoteMessageFormatter.message(text: "", quotes: content.quotes)
+    }
+
+    private static func isPrepared(_ line: String) -> Bool {
+        if line == newTask || line == "/dag-ulw" { return true }
+        guard line.hasPrefix(newTask), let boundary = line.range(of: ". First check omh_dag action=status run=") else {
+            return false
+        }
+        let words = line[..<boundary.lowerBound].split(separator: " ")
+        if words.count == 4 { return line == continueRun(String(words[3])) }
+        if words.count == 5 { return line == retryStep(String(words[2]), in: String(words[4])) }
+        return false
+    }
+
     static func continueRun(_ run: String) -> String {
         "/dag-ulw Continue run \(run). First check omh_dag action=status run=\(run). Keep its goal, scopes and restrictions, and do not redefine the run."
     }

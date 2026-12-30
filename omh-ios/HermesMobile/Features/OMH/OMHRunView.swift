@@ -11,20 +11,23 @@ struct OMHRunView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(server: URL, client: HermesOMHClient, id: OMHRun.ID,
-         plan: OMHPlan? = nil, chat: OMHChatActions? = nil) {
+         plan: OMHPlan? = nil, chat: OMHChatActions? = nil, onFinished: (@MainActor () -> Void)? = nil) {
         self.plan = plan
         self.chat = chat
         self.server = server
         self.client = client
-        _model = State(initialValue: OMHScreenModel<OMHRunDetail> {
+        _model = State(initialValue: OMHScreenModel<OMHRunDetail>(onFinished: onFinished) {
             try await client.run(key: id.key, run: id.run)
         })
     }
 
     var body: some View {
-        OMHList(model: model, plan: plan) { detail in
+        OMHList(model: model, profile: client.profile, plan: plan) { detail in
             Section {
                 OMHRunSummary(run: detail.run, detail: true)
+                ForEach(Array(detail.run.verdictNotes.enumerated()), id: \.offset) { _, note in
+                    OMHNote(text: note)
+                }
                 if detail.nodes.contains(where: { $0.state == "failed" }) {
                     Text(String(omh: "Tap the failed step to see what went wrong."))
                         .font(AppFont.footnote())
@@ -36,7 +39,10 @@ struct OMHRunView: View {
                     OMHChatButton(server: server, profile: client.profile, session: session,
                                   title: String(omh: "Open chat"), openChat: chat?.openChat)
                 }
-                if detail.run.isInProgress, let prepare = chat?.prepare {
+                if let instruction = detail.run.resumeInstruction {
+                    OMHNote(text: instruction)
+                }
+                if detail.run.canContinue, let prepare = chat?.prepare {
                     OMHFollowUpButton(title: String(omh: "Continue this run")) {
                         prepare(OMHFollowUp.continueRun(detail.run.run))
                     }
@@ -102,37 +108,41 @@ func omhDrawnDependencies(above: [String], below: [[String]]) -> [[String]] {
     }
 }
 
+struct OMHGraphRow {
+    let nodes: [OMHNode]
+    let parallel: Bool
+    var showsParallelCaption = false
+    var other = false
+
+    static func rows(_ nodes: [OMHNode], pairs: Bool) -> [OMHGraphRow] {
+        let layers = Dictionary(grouping: nodes, by: \.layer)
+        var result: [OMHGraphRow] = []
+        for layer in layers.keys.compactMap({ $0 }).sorted() {
+            guard let group = layers[layer] else { continue }
+            if pairs && group.count == 2 {
+                result.append(OMHGraphRow(nodes: group, parallel: true))
+            } else {
+                for (index, node) in group.enumerated() {
+                    result.append(OMHGraphRow(nodes: [node], parallel: group.count > 1,
+                                              showsParallelCaption: group.count > 1 && index == 0))
+                }
+            }
+        }
+        for (index, node) in (layers[nil] ?? []).enumerated() {
+            result.append(OMHGraphRow(nodes: [node], parallel: false, other: index == 0))
+        }
+        return result
+    }
+}
+
 private struct OMHGraph: View {
     let nodes: [OMHNode]
     let labels: [String: String]
     let pairs: Bool
     let select: (String) -> Void
 
-    private struct Row {
-        let nodes: [OMHNode]
-        let parallel: Bool
-        var other = false
-    }
-
-    private var rows: [Row] {
-        let layers = Dictionary(grouping: nodes, by: \.layer)
-        var result: [Row] = []
-        for layer in layers.keys.compactMap({ $0 }).sorted() {
-            guard let group = layers[layer] else { continue }
-            if pairs && group.count == 2 {
-                result.append(Row(nodes: group, parallel: true))
-            } else {
-                result += group.map { Row(nodes: [$0], parallel: group.count > 1) }
-            }
-        }
-        for (index, node) in (layers[nil] ?? []).enumerated() {
-            result.append(Row(nodes: [node], parallel: false, other: index == 0))
-        }
-        return result
-    }
-
     var body: some View {
-        let drawing = rows
+        let drawing = OMHGraphRow.rows(nodes, pairs: pairs)
         VStack(spacing: 0) {
             ForEach(drawing.indices, id: \.self) { index in
                 let row = drawing[index]
@@ -146,6 +156,10 @@ private struct OMHGraph: View {
                         .padding(.top, index > 0 ? 16 : 0)
                 } else if index > 0 {
                     OMHConnections(above: previous, below: links)
+                }
+                if row.showsParallelCaption {
+                    OMHHeading(title: String(omh: "In parallel"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack(spacing: 10) {
                     ForEach(Array(row.nodes.enumerated()), id: \.element.id) { target, node in
@@ -236,8 +250,7 @@ extension OMHNode {
             return nil
         }
         let end = last.ended ?? now
-        guard end >= start else { return nil }
-        return ChatWorkingElapsedFormatter.label(seconds: end - start)
+        return ChatWorkingElapsedFormatter.durationLabel(seconds: end - start)
     }
 }
 

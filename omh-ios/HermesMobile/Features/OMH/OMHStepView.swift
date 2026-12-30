@@ -11,7 +11,7 @@ struct OMHStepView: View {
     @Environment(\.markdownTableEdgeFadeColor) private var tableEdgeFadeColor
 
     var body: some View {
-        OMHList(model: model) { detail in
+        OMHList(model: model, profile: profile) { detail in
             if let node = detail.nodes.first(where: { $0.id == nodeID }) {
                 Section {
                     header(node)
@@ -19,7 +19,10 @@ struct OMHStepView: View {
                         OMHChatButton(server: server, profile: profile, session: session,
                                       title: String(omh: "Open worker chat"), openChat: chat?.openChat)
                     }
-                    if node.state == "failed", let prepare = chat?.prepare {
+                    if let instruction = detail.run.resumeInstruction {
+                        OMHNote(text: instruction)
+                    }
+                    if detail.run.canRetry(node), let prepare = chat?.prepare {
                         OMHFollowUpButton(title: String(omh: "Retry this step")) {
                             prepare(OMHFollowUp.retryStep(node.id, in: detail.run.run))
                         }
@@ -96,7 +99,7 @@ struct OMHStepView: View {
                 status.word(separator: separator).appendingMeta(node.duration(), separator: separator)
                     .appendingMeta(node.roleLabel, separator: separator)
             }
-            if let route = node.route?.nonEmpty {
+            if let route = node.displayRoute {
                 let model = node.model?.nonEmpty
                 Text((model.map { $0 + separator } ?? "") + route)
                     .foregroundStyle(.appSecondary)
@@ -129,6 +132,7 @@ struct OMHStepView: View {
             if let summary = attempt.summary?.nonEmpty {
                 Text(summary).font(AppFont.body())
             }
+            if let note = attempt.workspaceNote { OMHNote(text: note) }
             if showsParking, let parked = attempt.parked { parking(parked) }
         }
         .font(AppFont.subheadline().monospacedDigit())
@@ -170,6 +174,14 @@ struct OMHStepView: View {
         let date = Date(timeIntervalSince1970: seconds)
         return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
     }
+}
+
+extension OMHNode {
+    var displayRoute: String? { route?.nonEmpty ?? category?.nonEmpty }
+}
+
+extension OMHNode.Attempt {
+    var workspaceNote: String? { workspace?.nonEmpty }
 }
 
 private struct OMHRequestLink {

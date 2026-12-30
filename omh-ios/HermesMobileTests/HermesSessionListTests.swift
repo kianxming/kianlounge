@@ -1259,6 +1259,33 @@ import Observation
         XCTAssertEqual(chat.target, .new(profile: "default"))
     }
 
+    func testProfileReadFailureKeepsTheBoardDraftForRetry() async throws {
+        let entry = HermesSessionListEntry(server: server, connection: connection, profile: "research")
+        let share = SharedImportReservation(
+            itemID: "task", reservationID: "reservation", createdAt: Date(),
+            sharedImport: SharedImport(draft: OMHFollowUp.newTask, attachments: [],
+                                       shortcut: SharedShortcutDestination(server: server, profile: "research", origin: .omh))
+        )
+        var queue = SharedImportQueue()
+        queue.pending = share
+        var covers = HermesSessionListCovers()
+        covers.omhProfile = "research"
+        guard case .chat(let chat)? = covers.open(share, on: entry, listed: "research", isLive: true, keepBoard: true) else {
+            return XCTFail("Expected a prepared chat")
+        }
+        for profiles in [nil, []] as [[String]?] {
+            let result = await share.confirmingProfile(of: chat, readProfiles: { profiles })
+            XCTAssertEqual(result, .profileUnavailable)
+            XCTAssertEqual(covers.omhProfile, "research")
+            XCTAssertTrue(queue.claim(share))
+            queue.abandon(share)
+        }
+        let retry = try XCTUnwrap(queue.pending)
+        XCTAssertEqual(retry.sharedImport.draft, OMHFollowUp.newTask)
+        let result = await retry.confirmingProfile(of: chat, readProfiles: { ["research"] })
+        XCTAssertEqual(result, .chat(chat))
+    }
+
     func testAShortcutsProfileDeletedWhileAChatCoveredTheListIsReportedMissing() async {
         let wire = HermesSessionListWire()
         wire.pages["default"] = [0: page([HermesSessionRow(id: "a")])]

@@ -161,6 +161,15 @@ final class SidebarSectionVisibilityTests: XCTestCase {
         XCTAssertEqual(visibility.utilities.map(\.id), [.tasks, .kanban, .memory, .insights])
     }
 
+    func testOMHWaitsForTheProfileWithoutDisablingOtherUtilities() {
+        var visibility = SidebarSectionVisibility.showAll
+        visibility.omhReady = false
+        XCTAssertEqual(visibility.utilities.first { $0.id == .omh }?.isEnabled, false)
+        XCTAssertEqual(visibility.utilities.first { $0.id == .kanban }?.isEnabled, true)
+        visibility.omhReady = true
+        XCTAssertEqual(visibility.utilities.first { $0.id == .omh }?.isEnabled, true)
+    }
+
     func testUtilityLinkRowDropsOnlyWhenEveryLinkIsHidden() {
         var visibility = SidebarSectionVisibility.showAll
         visibility.omh = false

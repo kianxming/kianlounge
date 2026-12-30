@@ -41,6 +41,7 @@ struct SharedDraftPayload: Codable, Equatable {
 
 enum ImportedTextOrigin: String, Codable {
     case shortcut
+    case omh
     case troubleshooting
 }
 

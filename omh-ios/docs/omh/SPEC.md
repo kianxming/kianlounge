@@ -52,13 +52,15 @@ Hermes REST call. Real responses are in `HermesMobileTests/Fixtures/OMH/`.
 - 404 from `runs` means this server has no OMH board. Then read `hud` once: if
   that answers 200, OMH is installed but too old (say to run `omh update` on
   the computer); if it is 404 too, OMH is not installed or not enabled (say to
-  run `omh setup` on the computer). Any other failure is an ordinary error with
-  a retry.
+  run `omh setup` on the computer for the default profile). For a named profile,
+  show `omh apply --profile '<name>'` with shell quoting. This requires installed
+  OMH skills and respects an explicit opt-out. Other failures allow a retry.
 - Read the status with `HermesConnection.answer` before `accepted`, because
   `accepted` turns a 404 that has a `detail` into a refusal without a status.
 - Times are epoch seconds as numbers, or null.
 - Unknown states, roles and fields must never fail decoding. Skip a single
-  malformed row; do not lose the list.
+  malformed row without losing the list. Reject detail with a different key or
+  run, or without a nodes array. An empty array is valid.
 
 **Run**: `key`, `run`, `title`, `goal`, `state`, `counts {total, done, running,
 out, failed, parked, waiting}`, `started`, `updated`, `ended`, `session`, and
@@ -69,7 +71,7 @@ States: `running`, `done`, `paused`, `needs_repair`, `stopped`, `cancelled`,
 
 **Detail** adds `criteria [{id, text, verdict?: met|unmet|unobserved,
 evidence?}]` and `verdict_reasons`, strings such as `criteria_unmet:a,b`.
-Reasons are machine codes: do not print them raw.
+Explain known reasons in words and hide unknown codes.
 
 **Node**: `id`, `label`, `deps`, `layer` (int or null), `state`, `role`
 (`build`, `verify`, `review`, ...), `origin`, `category`, `model`, `provider`,
@@ -79,10 +81,10 @@ truncated}`, `links [{url, kind: pull_request|merge_request}]`, and `parked
 {handle, wake_at, wake_asked, parks_left}` when parked.
 States: `ready`, `waiting`, `held`, `handed_out`, `running`, `returned`,
 `accepted`, `carried`, `repaired`, `failed`, `blocked`, `parked`, `stopped`,
-`cancelled`, `superseded`.
+`cancelled`, `superseded`, `interrupted`. Attempts can also report `retry` or `escalated`.
 
 **Plan** (`hud.todo`): `status` (`absent`, `established`, `all_done`, `stale`),
-`title`, `own_record`, `counts {total, done, active, pending}`, `items [{text,
+`title`, `own_record`, `plan_stage`, `deferred_reason`, `counts {total, done, skipped, active, pending}`, `items [{text,
 state: pending|active|done, phase?, depth?, blocked_reason?}]`. Show it only
 when it has items, `own_record` is true and the status is not `absent`.
 
@@ -146,17 +148,28 @@ parked and when it wakes, the handoff rendered with the existing
   show one compact strip above the composer, in the same stack and style as
   `HermesPlanStrip`: title, state word and progress. When a run needs attention,
   show the attention word after progress in place of the state word.
-  Tapping opens a sheet with the run (screen 2) and the plan.
+  Prefer the newest run needing attention, then the newest running one.
+  The sheet lets the person switch between active runs and shows the own plan
+  even when finished. For matching plan items, show only OMH when it adds run,
+  phase, reason, state or status information. Otherwise keep the Hermes strip.
+  Use counts to decide whether work remains and flag shortened lists. A done
+  item with a blocked reason was skipped. Subtract skipped items from done
+  for progress. Show stale, deferred (with reason) and approval states.
 - Read `runs?session=` and `hud?session=` when the chat opens, when a turn
   starts or ends, and every 8 seconds only while a turn is active and the app
-  is in front. Stop for the rest of the connection's life after a 404.
+  is in front. Defer background reads into one on return. Keep only the failed
+  part of a refresh unchanged. A 404 stops reads for the answering profile on
+  this connection. Refresh once when detail finishes or disappears, or on
+  dismissal if the sheet hasn’t already triggered that refresh.
 - From this sheet a person can prepare a follow-up in the composer, never send
-  it: **Continue this run** for `paused`, `needs_repair` or `running`, and
-  **Retry this step** for a `failed` step. Texts:
+  it. Offer **Continue this run** for `needs_repair` or `running`, and
+  **Retry this step** for a `failed` step unless paused or cancelled.
+  To resume a paused run, press `r` on the run row in the OMH TUI.
   - `/dag-ulw Continue run <run>. First check omh_dag action=status run=<run>. Keep its goal, scopes and restrictions, and do not redefine the run.`
   - `/dag-ulw Retry <node> in <run>. First check omh_dag action=status run=<run>. If that node is still an open failure, use omh_dag action=repair with one new repair node and a changed strategy inside the original scope. Do not redefine the run or retry unrelated steps.`
-  Append to a non-empty draft rather than replacing it, as
-  `ChatView.reviewCommentHook` does.
+  Put the prepared command first, including for **New OMH task**. Keep the
+  previous draft after a blank line. Replace only a previously prepared OMH
+  command and keep the rest of the draft exactly once.
 
 ## Look
 

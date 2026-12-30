@@ -4,6 +4,7 @@ enum HermesOMHError: Error, Equatable {
     case tooOld
     case notInstalled
     case notFound
+    case mismatchedRun
     case server(String)
 }
 
@@ -11,10 +12,15 @@ enum HermesOMHError: Error, Equatable {
     let http: HermesConnection
     let profile: String
 
+    private func answer(_ rest: HermesREST) async throws -> (body: Data, status: Int) {
+        try Task.checkCancellation()
+        return try await http.answer(rest, validateDispatch: { try Task.checkCancellation() })
+    }
+
     func runs(limit: Int, session: String? = nil) async throws -> OMHRuns {
-        let reply = try await http.answer(.omhRuns(limit: limit, session: session, profile: profile))
+        let reply = try await answer(.omhRuns(limit: limit, session: session, profile: profile))
         if reply.status == 404 {
-            let probe = try await http.answer(.omhHUD(session: session, profile: profile))
+            let probe = try await answer(.omhHUD(session: session, profile: profile))
             if probe.status == 404 { throw HermesOMHError.notInstalled }
             _ = try checked(probe)
             throw HermesOMHError.tooOld
@@ -23,12 +29,14 @@ enum HermesOMHError: Error, Equatable {
     }
 
     func run(key: String, run: String) async throws -> OMHRunDetail {
-        let reply = try await http.answer(.omhRun(key: key, run: run, profile: profile))
-        return try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: checked(reply))
+        let reply = try await answer(.omhRun(key: key, run: run, profile: profile))
+        let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: checked(reply))
+        guard detail.run.key == key, detail.run.run == run else { throw HermesOMHError.mismatchedRun }
+        return detail
     }
 
     func hud(session: String? = nil) async throws -> OMHHUD {
-        let reply = try await http.answer(.omhHUD(session: session, profile: profile))
+        let reply = try await answer(.omhHUD(session: session, profile: profile))
         return try JSONDecoder.snakeCase.decode(OMHHUD.self, from: checked(reply))
     }
 

@@ -350,6 +350,12 @@ struct HermesSessionListView: View {
         .alert(failedShare?.share.sharedImport.shortcut.map(\.origin.cantOpenTitle) ?? Text("Couldn’t Add Shared Files"),
                isPresented: Binding(get: { failedShare != nil }, set: { if !$0 { queueFailedShareAgain() } }),
                presenting: failedShare) { failure in
+            if failure.canRetry {
+                Button("Try Again") {
+                    failedShare = nil
+                    didAbandonShare(failure.share)
+                }
+            }
             Button(failure.share.sharedImport.shortcut == nil ? "Discard Share" : "Discard", role: .destructive) {
                 failedShare = nil
                 didDiscardShare(failure.share)
@@ -383,7 +389,9 @@ struct HermesSessionListView: View {
             let rows = await ChatDraftStore.shared.hermesSessionDraftKeys(server: entry.server, connectionID: entry.connection.id)
             if !Task.isCancelled, draftRows != rows { draftRows = rows }
         }
-        .onChange(of: pendingLink, initial: true) { if pendingLink != nil { covers.accept(pendingLink, on: entry.server) } }
+        .onChange(of: pendingLink, initial: true) {
+            covers.accept(pendingLink, on: entry.server, resolvingInSplit: usesSplit)
+        }
         .task(id: pendingLink) { await openPendingLink() }
         .onChange(of: pendingUsage, initial: true) { if pendingUsage != nil { covers.bringForward() } }
         .task(id: UsageReadiness(link: pendingUsage, isLive: viewModel.isHermesLive)) { await openPendingUsage() }
@@ -614,7 +622,8 @@ struct HermesSessionListView: View {
     private var sectionVisibility: SidebarSectionVisibility {
         let isHome = home != nil && !isSearchExpanded
         return SidebarSectionVisibility(
-            omh: isHome && showsOMH, bots: false, tasks: isHome && showsTasks, kanban: isHome && showsKanban, skills: isHome && showsSkills,
+            omh: isHome && showsOMH, omhReady: profile != nil, bots: false, tasks: isHome && showsTasks,
+            kanban: isHome && showsKanban, skills: isHome && showsSkills,
             memory: isHome && showsMemory, insights: isHome && showsInsights, activeProfile: false,
             projects: showsProjects && !viewModel.hermesShowsAllProfiles && (!isSearchExpanded || selectedProjectID != nil)
         )
@@ -930,6 +939,11 @@ struct HermesSessionListView: View {
         )
     }
 
+    static func linkFailureNotice(_ error: Error) -> String? {
+        guard !(error is CancellationError), error as? BotFailure != .rejected(401) else { return nil }
+        return String(localized: "Couldn’t open the chat. Check your connection and try again.")
+    }
+
     private func openPendingLink() async {
         guard let link = pendingLink, link.server == entry.server else { return }
         let wire = BotClient(saved: entry.connection, server: entry.server)
@@ -939,7 +953,9 @@ struct HermesSessionListView: View {
             try await wire.connect()
             outcome = try await HermesSessionLookup.resolve(link, on: wire)
         } catch {
-            if !Task.isCancelled, error as? BotFailure != .rejected(401), pendingLink == link { pendingLink = nil }
+            guard !Task.isCancelled, pendingLink == link, let notice = Self.linkFailureNotice(error) else { return }
+            pendingLink = nil
+            showLinkNotice(notice)
             return
         }
         guard !Task.isCancelled, pendingLink == link else { return }
@@ -990,8 +1006,9 @@ struct HermesSessionListView: View {
     }
 
     private func openPendingShare() {
-        guard shareTransfer == nil, shareChoice == nil, home?.tab.wrappedValue != .bots, let share = pendingShare,
-              let opening = covers.open(share, on: entry, listed: profile, isLive: viewModel.isHermesLive) else {
+        guard shareTransfer == nil, failedShare == nil, shareChoice == nil, home?.tab.wrappedValue != .bots, let share = pendingShare,
+              let opening = covers.open(share, on: entry, listed: profile, isLive: viewModel.isHermesLive,
+                                        keepBoard: usesSplit) else {
             return
         }
         guard case .chat(let chat) = opening else { return didRouteShare(share) }
@@ -1005,15 +1022,20 @@ struct HermesSessionListView: View {
             guard !Task.isCancelled else { return }
             shareTransfer = nil
             switch confirmed {
-            case .chat?:
+            case .chat:
                 move(share, into: chat)
-            case .missingProfile(let name)?:
+            case .profileUnavailable:
+                guard claimShare(share) else { return }
+                failedShare = HermesShareFailure(
+                    share: share, reason: String(localized: "Couldn’t check the profile. Your draft is saved."), canRetry: true
+                )
+            case .missingProfile(let name):
                 guard claimShare(share) else { return }
                 let server = home?.title ?? entry.server.host ?? entry.server.absoluteString
                 failedShare = HermesShareFailure(
                     share: share, reason: String(localized: "The Profile “\(name)” no longer exists on \(server).")
                 )
-            case .nothing?, nil:
+            case .nothing:
                 didDeclineShare(share)
             }
         }
@@ -1175,6 +1197,7 @@ enum HermesShareOpening: Equatable {
     case chat(HermesSessionChat)
     case nothing
     case missingProfile(String)
+    case profileUnavailable
 }
 
 extension SharedImportReservation {
@@ -1193,9 +1216,9 @@ extension SharedImportReservation {
     }
 
     @MainActor func confirmingProfile(of chat: HermesSessionChat,
-                                      readProfiles: () async -> [String]?) async -> HermesShareOpening? {
+                                      readProfiles: () async -> [String]?) async -> HermesShareOpening {
         guard let named = sharedImport.shortcut?.profile else { return .chat(chat) }
-        guard let profiles = await readProfiles(), !profiles.isEmpty else { return nil }
+        guard let profiles = await readProfiles(), !profiles.isEmpty else { return .profileUnavailable }
         return profiles.contains(named) ? .chat(chat) : .missingProfile(named)
     }
 
@@ -1247,7 +1270,10 @@ struct HermesShareFailure {
     let share: SharedImportReservation
     let reason: String
 
-    init(share: SharedImportReservation, reason: String) {
+    var canRetry = false
+
+    init(share: SharedImportReservation, reason: String, canRetry: Bool = false) {
+        self.canRetry = canRetry
         self.share = share
         self.reason = reason
     }
@@ -1495,8 +1521,8 @@ struct HermesSessionListCovers {
 
     private(set) var generation = 0
 
-    mutating func accept(_ link: HermesSessionDestination?, on server: URL) {
-        guard link?.server == server else { return }
+    mutating func accept(_ link: HermesSessionDestination?, on server: URL, resolvingInSplit: Bool = false) {
+        guard link?.server == server, !resolvingInSplit else { return }
         bringForward()
     }
 
@@ -1510,8 +1536,8 @@ struct HermesSessionListCovers {
     }
 
     @MainActor mutating func open(_ share: SharedImportReservation, on entry: HermesSessionListEntry, listed: String?,
-                                  isLive: Bool) -> HermesShareOpening? {
-        bringForward()
+                                  isLive: Bool, keepBoard: Bool = false) -> HermesShareOpening? {
+        if !keepBoard || omhProfile == nil { bringForward() }
         return share.hermesOpening(on: entry, listed: listed, isLive: isLive)
     }
 

@@ -455,18 +455,23 @@ enum ChatWorkingElapsedFormatter {
     }
 
     static func label(seconds: TimeInterval) -> String {
-        Duration.seconds(wholeSeconds(seconds))
+        Duration.seconds(wholeSeconds(seconds) ?? 0)
             .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
     }
 
     static func spokenLabel(seconds: TimeInterval) -> String {
-        Duration.seconds(wholeSeconds(seconds))
+        Duration.seconds(wholeSeconds(seconds) ?? 0)
             .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
     }
 
-    private static func wholeSeconds(_ seconds: TimeInterval) -> Int {
-        guard seconds.isFinite else { return 0 }
-        return max(0, Int(seconds.rounded(.down)))
+    static func durationLabel(seconds: TimeInterval) -> String? {
+        guard let whole = wholeSeconds(seconds) else { return nil }
+        return Duration.seconds(whole).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
+    }
+
+    private static func wholeSeconds(_ seconds: TimeInterval) -> Int? {
+        guard seconds >= 0 else { return nil }
+        return Int(exactly: seconds.rounded(.down))
     }
 }
 

@@ -13,7 +13,7 @@ struct OMHBoard: OMHRefreshContent {
 
     init(_ response: OMHRuns) {
         let sections = response.sections
-        attention = sections.inProgress.filter { $0.state == "needs_repair" || $0.state == "paused" }
+        attention = sections.inProgress.filter(\.needsAttention)
         running = sections.inProgress.filter { $0.state == "running" }
         recent = sections.recent
         truncated = response.truncated
@@ -41,10 +41,12 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
     private(set) var issue: Issue?
     private(set) var canCreateTask = false
 
+    private let onFinished: (@MainActor () -> Void)?
     private let load: @MainActor () async throws -> Content
     private let skills: (@MainActor () async throws -> SkillsResponse)?
     private let sleep: @MainActor @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var request: Task<Void, Never>?
+    @ObservationIgnored private var skillRequest: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var owners: [UUID: Bool] = [:]
     @ObservationIgnored private var retrySkills = false
@@ -52,7 +54,9 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
 
     init(sleep: @escaping @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          skills: (@MainActor () async throws -> SkillsResponse)? = nil,
+         onFinished: (@MainActor () -> Void)? = nil,
          load: @escaping @MainActor () async throws -> Content) {
+        self.onFinished = onFinished
         self.sleep = sleep
         self.skills = skills
         self.load = load
@@ -81,6 +85,8 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
             timer?.cancel()
             timer = nil
             request?.cancel()
+            skillRequest?.cancel()
+            skillRequest = nil
         }
     }
 
@@ -128,11 +134,16 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
             let needsSkills = checkSkills || retrySkills || content == nil
             content = response
             issue = nil
-            if needsSkills, let skills {
-                let response = try? await skills()
-                try Task.checkCancellation()
-                retrySkills = response == nil
-                if let response { canCreateTask = OMHBoard.allowsNewTask(response) }
+            if !response.hasActiveRun { onFinished?() }
+            if needsSkills, let skills, skillRequest == nil {
+                skillRequest = Task { [weak self] in
+                    guard !Task.isCancelled else { return }
+                    let response = try? await skills()
+                    guard !Task.isCancelled, let self else { return }
+                    self.skillRequest = nil
+                    self.retrySkills = response == nil
+                    if let response { self.canCreateTask = OMHBoard.allowsNewTask(response) }
+                }
             }
         } catch is CancellationError {
             return
@@ -147,10 +158,13 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
                     return
                 }
                 issue = .disappeared
+                onFinished?()
             default:
                 issue = .failed
                 return
             }
+            skillRequest?.cancel()
+            skillRequest = nil
             content = nil
             canCreateTask = false
         }
