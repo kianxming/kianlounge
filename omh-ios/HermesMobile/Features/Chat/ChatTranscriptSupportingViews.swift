@@ -414,11 +414,7 @@ final class TranscriptWindow {
         case ample
 
         init(_ geometry: ScrollGeometry) {
-            self.init(offset: geometry.visibleRect.minY, height: geometry.containerSize.height)
-        }
-
-        init(offset: CGFloat, height: CGFloat) {
-            let screens = offset / max(1, height)
+            let screens = geometry.visibleRect.minY / max(1, geometry.containerSize.height)
             self = screens < 2 ? .short : screens < 6 ? .fair : .ample
         }
     }

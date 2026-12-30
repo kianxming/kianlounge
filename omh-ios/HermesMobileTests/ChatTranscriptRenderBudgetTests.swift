@@ -586,23 +586,35 @@ final class ChatTranscriptReflowTests: XCTestCase {
         await settle(window) { transcript() != nil }
         let compact = try XCTUnwrap(transcript())
 
-        func filled(_ scrollView: UIScrollView) -> Bool {
-            let rows = hosted.continuity.reader.window
-            let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-            return !rows.hidesRows || (!rows.needsRows && TranscriptWindow.Headroom(
-                offset: offset, height: scrollView.bounds.height
-            ) == .ample)
+        let rows = hosted.continuity.reader.window
+        func filled() -> Bool {
+            !rows.hidesRows || (!rows.needsRows && rows.headroom == .ample)
         }
+        var candidate: UIScrollView?
+        var settledRegular: UIScrollView?
         window.traitOverrides.horizontalSizeClass = .regular
         window.frame = CGRect(x: 0, y: 0, width: 932, height: 844)
         await settle(window) {
-            guard let scrollView = transcript(), scrollView !== compact else { return false }
-            return filled(scrollView) && self.distanceFromBottom(of: scrollView) <= 2
+            guard let scrollView = transcript(), scrollView !== compact,
+                  self.distanceFromBottom(of: scrollView) <= 2, filled() else {
+                candidate = nil
+                return false
+            }
+            guard candidate === scrollView else {
+                candidate = scrollView
+                return false
+            }
+            settledRegular = scrollView
+            return true
         }
 
         XCTAssertTrue(model.followLatch.isFollowing)
         let regular = try XCTUnwrap(transcript())
-        XCTAssertTrue(filled(regular), "Regular transcript was still filling")
+        XCTAssertTrue(
+            settledRegular === regular && filled(),
+            "Regular transcript was still filling. needsRows=\(rows.needsRows) hidesRows=\(rows.hidesRows) "
+                + "headroom=\(rows.headroom) \(readerState(in: window, isFollowing: model.followLatch.isFollowing))"
+        )
         XCTAssertFalse(regular === compact, "The chat wasn't rebuilt in the regular branch")
         XCTAssertEqual(distanceFromBottom(of: regular), 0, accuracy: 2, "The follower left the live edge")
 
