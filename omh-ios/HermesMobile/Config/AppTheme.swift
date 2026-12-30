@@ -308,6 +308,8 @@ enum ChatTranscriptDisplaySettings {
 }
 
 enum SectionVisibilitySettings {
+    static let omhKey = "sectionVisibility.omh"
+    static let omhDefault = true
     static let tasksKey = "sectionVisibility.tasks"
     static let kanbanKey = "sectionVisibility.kanban"
     static let skillsKey = "sectionVisibility.skills"

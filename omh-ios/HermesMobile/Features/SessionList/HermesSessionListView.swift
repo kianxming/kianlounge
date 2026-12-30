@@ -28,6 +28,7 @@ struct HermesSessionListView: View {
     private var scheduledSessionsAreExpanded = SessionSidebarDisclosureSettings.defaultScheduledSessionsAreExpanded
     @AppStorage(SessionSidebarDisclosureSettings.projectsAreExpandedKey)
     private var projectsAreExpanded = SessionSidebarDisclosureSettings.defaultProjectsAreExpanded
+    @AppStorage(SectionVisibilitySettings.omhKey) private var showsOMH = SectionVisibilitySettings.omhDefault
     @AppStorage(SectionVisibilitySettings.tasksKey) private var showsTasks = true
     @AppStorage(SectionVisibilitySettings.kanbanKey) private var showsKanban = true
     @AppStorage(SectionVisibilitySettings.skillsKey) private var showsSkills = true
@@ -562,6 +563,9 @@ struct HermesSessionListView: View {
                 ArchivedSessionsView(server: entry.server, hermes: .saved(entry.connection, server: entry.server, profile: profile))
             }
         }
+        .navigationDestination(item: $navigation.covers.omhProfile) { profile in
+            omhBoard(profile: profile)
+        }
         .navigationDestination(item: $navigation.covers.tasks) { entry in
             TasksView(server: entry.server, client: entry.client, newTaskProfile: entry.newTaskProfile,
                       changes: entry.connection)
@@ -610,6 +614,8 @@ struct HermesSessionListView: View {
             .overlay(alignment: .top) {
                 SessionNeedsYouBanner(session: viewModel.sessionNeedingYou(excluding: covers.building(chat).listedKeys), open: actions.open)
             }
+        } else if let profile = covers.omhProfile {
+            omhBoard(profile: profile)
         } else if let entry = covers.tasks {
             TasksView(server: entry.server, client: entry.client, newTaskProfile: entry.newTaskProfile,
                       changes: entry.connection).id(entry.id)
@@ -640,6 +646,12 @@ struct HermesSessionListView: View {
         }
     }
 
+    private func omhBoard(profile: String) -> some View {
+        let http = HermesConnections.shared.connection(for: entry.connection, server: entry.server)
+        return OMHBoardView(server: entry.server, client: HermesOMHClient(http: http, profile: profile))
+            .id(profile)
+    }
+
     private var scheduledSessions: some View {
         ScheduledSessionsView(viewModel: viewModel, showsCronSessions: showsCronSessions,
                               showsMessageCount: showsMessageCount, showsWorkspace: showsWorkspace,
@@ -653,7 +665,7 @@ struct HermesSessionListView: View {
     private var sectionVisibility: SidebarSectionVisibility {
         let isHome = home != nil && !isSearchExpanded
         return SidebarSectionVisibility(
-            bots: false, tasks: isHome && showsTasks, kanban: isHome && showsKanban, skills: isHome && showsSkills,
+            omh: isHome && showsOMH, bots: false, tasks: isHome && showsTasks, kanban: isHome && showsKanban, skills: isHome && showsSkills,
             memory: isHome && showsMemory, insights: isHome && showsInsights, activeProfile: false,
             projects: showsProjects && !viewModel.hermesShowsAllProfiles && (!isSearchExpanded || selectedProjectID != nil)
         )
@@ -665,6 +677,8 @@ struct HermesSessionListView: View {
         if destination == .kanban { covers.showingKanban = true; return }
         guard let profile else { return }
         switch destination {
+        case .omh:
+            covers.omhProfile = profile
         case .tasks:
             let http = HermesConnections.shared.connection(for: connection, server: server)
             covers.tasks = HermesTasksEntry(server: server, connection: http, client: HermesCronClient(http: http), newTaskProfile: profile)
@@ -1503,6 +1517,7 @@ struct HermesSessionListCovers {
     var deletingProject: ProjectSummary?
     var moving: HermesProjectMove?
     var movingAfterCreation: HermesProjectMove?
+    var omhProfile: String?
     var tasks: HermesTasksEntry?
     var skills: HermesSkillsEntry?
     var memory: HermesMemoryEntry?
@@ -1511,7 +1526,7 @@ struct HermesSessionListCovers {
     var showingPushSettings = false
 
     var isCoveredByScreen: Bool {
-        showingScheduled || showingArchived || showingKanban || tasks != nil || skills != nil || memory != nil || insights != nil
+        omhProfile != nil || showingScheduled || showingArchived || showingKanban || tasks != nil || skills != nil || memory != nil || insights != nil
     }
 
     func reopensOnForeground(usesSplit: Bool) -> Bool {
@@ -1527,6 +1542,7 @@ struct HermesSessionListCovers {
     }
 
     var detailIdentity: String {
+        if let omhProfile, chat == nil { return "\(generation)|omh|\(omhProfile)" }
         let destination = chat?.id.uuidString ?? tasks?.id.uuidString ?? skills?.id.uuidString
             ?? memory?.id.uuidString ?? insights?.id.uuidString
             ?? (showingKanban ? "kanban" : showingScheduled ? "scheduled" : showingArchived ? "archived" : "empty")

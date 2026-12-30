@@ -152,8 +152,18 @@ final class AvatarServerSwitcherModelTests: XCTestCase {
 }
 
 final class SidebarSectionVisibilityTests: XCTestCase {
+    func testOMHLeadsTheDefaultHermesUtilitiesAndCanBeHiddenIndependently() {
+        var visibility = SidebarSectionVisibility.showAll
+        visibility.bots = false
+        XCTAssertEqual(visibility.utilities.map(\.id), [.omh, .tasks, .kanban, .skills, .memory, .insights])
+        visibility.skills = false
+        visibility.omh = false
+        XCTAssertEqual(visibility.utilities.map(\.id), [.tasks, .kanban, .memory, .insights])
+    }
+
     func testUtilityLinkRowDropsOnlyWhenEveryLinkIsHidden() {
         var visibility = SidebarSectionVisibility.showAll
+        visibility.omh = false
         visibility.tasks = false
         visibility.kanban = false
         visibility.skills = false

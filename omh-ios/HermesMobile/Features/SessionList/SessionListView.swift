@@ -600,6 +600,8 @@ struct SessionListView: View {
                     server: server,
                     onDefaultProfileSelected: viewModel.adoptDefaultProfileSelection
                 )
+            case .omh:
+                EmptyView()
             case .notificationSettings:
                 SettingsNotificationsPage(server: server)
             case .bots:
@@ -816,6 +818,7 @@ struct SessionListView: View {
 
     private var sidebarSectionVisibility: SidebarSectionVisibility {
         SidebarSectionVisibility(
+            omh: false,
             bots: isBotModeEnabled,
             tasks: showsTasksSection,
             kanban: showsKanbanSection,
@@ -1599,6 +1602,7 @@ struct PendingNewChatRoute: Identifiable, Hashable {
 }
 
 enum SessionListUtilityDestination: Hashable {
+    case omh
     case settings
     case notificationSettings
     case bots

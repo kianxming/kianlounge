@@ -618,6 +618,7 @@ struct SessionsHeader: View {
 }
 
 struct SidebarSectionVisibility: Equatable {
+    var omh: Bool = SectionVisibilitySettings.omhDefault
     var bots: Bool
     var tasks: Bool
     var kanban: Bool
@@ -638,8 +639,26 @@ struct SidebarSectionVisibility: Equatable {
         projects: true
     )
 
+    struct Utility: Identifiable {
+        let id: SessionListUtilityDestination
+        let title: String
+        let asset: String?
+    }
+
+    var utilities: [Utility] {
+        var links: [Utility] = []
+        if omh { links.append(Utility(id: .omh, title: String(omh: "OMH"), asset: nil)) }
+        if bots { links.append(Utility(id: .bots, title: String(localized: "Bots"), asset: "LucideBot")) }
+        if tasks { links.append(Utility(id: .tasks, title: String(localized: "Tasks"), asset: "LucideCalendarClock")) }
+        if kanban { links.append(Utility(id: .kanban, title: String(localized: "Kanban"), asset: "LucideColumns3")) }
+        if skills { links.append(Utility(id: .skills, title: String(localized: "Skills"), asset: "LucideHammer")) }
+        if memory { links.append(Utility(id: .memory, title: String(localized: "Memory"), asset: "LucideBrain")) }
+        if insights { links.append(Utility(id: .insights, title: String(localized: "Usage"), asset: "LucideChartColumnIncreasing")) }
+        return links
+    }
+
     var showsAnyUtilityLink: Bool {
-        bots || tasks || kanban || skills || memory || insights
+        omh || bots || tasks || kanban || skills || memory || insights
     }
 }
 
@@ -782,40 +801,10 @@ struct SessionSidebarUtilityRows: View {
             .padding(.horizontal, 20)
     }
 
-    @ViewBuilder private func utilityButtons(_ layout: SessionUtilityLayout) -> some View {
-        if sectionVisibility.bots {
-            SidebarNavButton(layout: layout, title: String(localized: "Bots"), assetImage: "LucideBot") {
-                openDestination(.bots)
-            }
-        }
-
-        if sectionVisibility.tasks {
-            SidebarNavButton(layout: layout, title: String(localized: "Tasks"), assetImage: "LucideCalendarClock") {
-                openDestination(.tasks)
-            }
-        }
-
-        if sectionVisibility.kanban {
-            SidebarNavButton(layout: layout, title: String(localized: "Kanban"), assetImage: "LucideColumns3") {
-                openDestination(.kanban)
-            }
-        }
-
-        if sectionVisibility.skills {
-            SidebarNavButton(layout: layout, title: String(localized: "Skills"), assetImage: "LucideHammer") {
-                openDestination(.skills)
-            }
-        }
-
-        if sectionVisibility.memory {
-            SidebarNavButton(layout: layout, title: String(localized: "Memory"), assetImage: "LucideBrain") {
-                openDestination(.memory)
-            }
-        }
-
-        if sectionVisibility.insights {
-            SidebarNavButton(layout: layout, title: String(localized: "Usage"), assetImage: "LucideChartColumnIncreasing") {
-                openDestination(.insights)
+    private func utilityButtons(_ layout: SessionUtilityLayout) -> some View {
+        ForEach(sectionVisibility.utilities) { link in
+            SidebarNavButton(layout: layout, title: link.title, assetImage: link.asset) {
+                openDestination(link.id)
             }
         }
     }
@@ -2048,15 +2037,27 @@ struct SessionListFloatingChatButtonStyle: ButtonStyle {
 private struct SidebarNavButton: View {
     let layout: SessionUtilityLayout
     let title: String
-    let assetImage: String
+    let assetImage: String?
     let action: () -> Void
+
+    @ViewBuilder private var icon: some View {
+        if let assetImage {
+            SidebarUtilityIcon(assetImage: assetImage)
+        } else {
+            Image(systemName: "arrow.triangle.branch")
+                .font(AppFont.title3())
+                .foregroundStyle(.appPrimary)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+        }
+    }
 
     var body: some View {
         switch layout {
         case .icons:
             HapticButton(action: action) {
                 VStack(spacing: 5) {
-                    SidebarUtilityIcon(assetImage: assetImage)
+                    icon
                         .frame(width: 44, height: 42)
                         .background(Color(.appSurface), in: .rect(cornerRadius: 14))
                     Text(verbatim: title)
@@ -2071,7 +2072,7 @@ private struct SidebarNavButton: View {
         case .rows:
             HapticButton(action: action) {
                 HStack(spacing: 10) {
-                    SidebarUtilityIcon(assetImage: assetImage)
+                    icon
                     Text(verbatim: title)
                         .font(AppFont.body(weight: .medium))
                         .foregroundStyle(.appPrimary)

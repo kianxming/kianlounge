@@ -252,10 +252,16 @@ private struct HeaderLogoColorPresetButton: View {
 }
 
 struct MainPageSettingsSection: View {
+    @AppStorage(SectionVisibilitySettings.omhKey) private var showsOMH = SectionVisibilitySettings.omhDefault
     let includesWebuiEntries: Bool
 
     var body: some View {
         Section {
+            if !includesWebuiEntries {
+                Toggle(isOn: $showsOMH) {
+                    SettingsLabel(title: String(omh: "OMH"), systemImage: "arrow.triangle.branch")
+                }
+            }
             SettingsToggle(SectionVisibilitySettings.tasksKey, default: true, "Tasks", systemImage: "calendar.badge.clock")
             SettingsToggle(SectionVisibilitySettings.kanbanKey, default: true, "Kanban", systemImage: "rectangle.split.3x1")
             SettingsToggle(SectionVisibilitySettings.skillsKey, default: true, "Skills", systemImage: "hammer")

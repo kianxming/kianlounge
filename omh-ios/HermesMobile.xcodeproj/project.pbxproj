@@ -784,6 +784,13 @@
 		3DD902F61016D96B67BD6AA4 /* String+NonEmpty.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74A6BD53ADB712CBBFA838EC /* String+NonEmpty.swift */; };
 		917DE9B360A2FC130EFBAFBC /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDC1E4311F5A4A19277F4B8 /* AppGroup.swift */; };
 		41BF68361A49503469783EC1 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDC1E4311F5A4A19277F4B8 /* AppGroup.swift */; };
+		33A30C27617B4B589E7B7580 /* OMHBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 866C10393A6C458E80B44204 /* OMHBoardView.swift */; };
+		ABA50A8700F34134A97393E0 /* OMHPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B7FB4A68E184A4DA4BCCB72 /* OMHPresentation.swift */; };
+		72CAE1D675F348B19C3BDAA7 /* OMHRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32B50B40E7949A39B080A95 /* OMHRunView.swift */; };
+		CE65767DDC604DB791C7F678 /* OMHScreenModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 027F6D0309AB4722A1FA3F48 /* OMHScreenModel.swift */; };
+		E7479F4C0FAA48E7BC9A2288 /* OMHStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88DD89D93A674179AB315FD4 /* OMHStepView.swift */; };
+		30549F809F8C42A691D863EB /* OMH.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 9956D90A1491415388C54A72 /* OMH.xcstrings */; };
+		288669F057B44A7EAB85FB13 /* OMHScreenModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1601,6 +1608,13 @@
 		28ED07BACC5D9828A7439134 /* ScreenControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Screen/ScreenControl.swift"; sourceTree = "<group>"; };
 		3E2900E77AEE7D9DEBC0288D /* ScreenInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Screen/ScreenInput.swift"; sourceTree = "<group>"; };
 		CE62D4ED7F12CB894C054390 /* ScreenCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Screen/ScreenCanvas.swift"; sourceTree = "<group>"; };
+		866C10393A6C458E80B44204 /* OMHBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHBoardView.swift; sourceTree = "<group>"; };
+		5B7FB4A68E184A4DA4BCCB72 /* OMHPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHPresentation.swift; sourceTree = "<group>"; };
+		A32B50B40E7949A39B080A95 /* OMHRunView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHRunView.swift; sourceTree = "<group>"; };
+		027F6D0309AB4722A1FA3F48 /* OMHScreenModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHScreenModel.swift; sourceTree = "<group>"; };
+		88DD89D93A674179AB315FD4 /* OMHStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHStepView.swift; sourceTree = "<group>"; };
+		9956D90A1491415388C54A72 /* OMH.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = OMH.xcstrings; sourceTree = "<group>"; };
+		B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHScreenModelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1711,6 +1725,7 @@
 				A15740000000000000000001 /* AppIcon.icon */,
 				1A2B3C4D5E6F700000000014 /* Assets.xcassets */,
 				C040F000000000000000004 /* ProviderLogos.bundle */,
+				9956D90A1491415388C54A72 /* OMH.xcstrings */,
 				10CA110C0DE000000000B002 /* Localizable.xcstrings */,
 				10CA110C0DE000000000B005 /* AppShortcuts.xcstrings */,
 				1A2B3C4D5E6F700000000013 /* Info.plist */,
@@ -1755,6 +1770,7 @@
 				E1075000000000000000A00A /* HermesUpdateClientTests.swift */,
 				E1075000000000000000A008 /* HermesUpdateMachineTests.swift */,
 				E1074000000000000000A004 /* HermesInsightsClientTests.swift */,
+				B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */,
 				801360CFB2DF443682522DD9 /* OMHModelsTests.swift */,
 				CE08113B8A654733AFD52C9B /* HermesOMHClientTests.swift */,
 				C8250A000000000000000004 /* HermesGatewayTests.swift */,
@@ -2185,6 +2201,7 @@
 				3F91D2A54B9A4F66A2C01020 /* Tasks */,
 				1A2B3C4D5E6F70000000216 /* Skills */,
 				1A2B3C4D5E6F70000000206 /* Memory */,
+				91BB6BBFFBEC450D83D30EF9 /* OMH */,
 				B50E1CE3A8912B92B1924714 /* Insights */,
 				C1490000000000000000000D /* Kanban */,
 			);
@@ -2693,6 +2710,18 @@
 			path = Insights;
 			sourceTree = "<group>";
 		};
+		91BB6BBFFBEC450D83D30EF9 /* OMH */ = {
+			isa = PBXGroup;
+			children = (
+				866C10393A6C458E80B44204 /* OMHBoardView.swift */,
+				5B7FB4A68E184A4DA4BCCB72 /* OMHPresentation.swift */,
+				A32B50B40E7949A39B080A95 /* OMHRunView.swift */,
+				027F6D0309AB4722A1FA3F48 /* OMHScreenModel.swift */,
+				88DD89D93A674179AB315FD4 /* OMHStepView.swift */,
+			);
+			path = OMH;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -2879,6 +2908,7 @@
 				A15740000000000000000002 /* AppIcon.icon in Resources */,
 				1A2B3C4D5E6F700000000003 /* Assets.xcassets in Resources */,
 				C040F000000000000000003 /* ProviderLogos.bundle in Resources */,
+				30549F809F8C42A691D863EB /* OMH.xcstrings in Resources */,
 				10CA110C0DE000000000B001 /* Localizable.xcstrings in Resources */,
 				10CA110C0DE000000000B004 /* AppShortcuts.xcstrings in Resources */,
 				1A2B3C4D5E6F70000000300 /* PrivacyInfo.xcprivacy in Resources */,
@@ -3121,6 +3151,11 @@
 				1A2B3C4D5E6F7000000000A4 /* ServerInfo.swift in Sources */,
 				1A2B3C4D5E6F7000000000AB /* Session.swift in Sources */,
 				1A2B3C4D5E6F7000000000AA /* ChatMessage.swift in Sources */,
+				33A30C27617B4B589E7B7580 /* OMHBoardView.swift in Sources */,
+				ABA50A8700F34134A97393E0 /* OMHPresentation.swift in Sources */,
+				72CAE1D675F348B19C3BDAA7 /* OMHRunView.swift in Sources */,
+				CE65767DDC604DB791C7F678 /* OMHScreenModel.swift in Sources */,
+				E7479F4C0FAA48E7BC9A2288 /* OMHStepView.swift in Sources */,
 				AF10A9A61FB54E7B99C3F0CA /* OMHModels.swift in Sources */,
 				1A2B3C4D5E6F7000000000AD /* Workspace.swift in Sources */,
 				1A2B3C4D5E6F7000000000AE /* ServerCatalog.swift in Sources */,
@@ -3445,6 +3480,7 @@
 				E1075000000000000000A009 /* HermesUpdateClientTests.swift in Sources */,
 				E1075000000000000000A007 /* HermesUpdateMachineTests.swift in Sources */,
 				E1074000000000000000A003 /* HermesInsightsClientTests.swift in Sources */,
+				288669F057B44A7EAB85FB13 /* OMHScreenModelTests.swift in Sources */,
 				037C5736CE67433FA86F10CA /* OMHModelsTests.swift in Sources */,
 				1A8F7A38765740609EF14E28 /* HermesOMHClientTests.swift in Sources */,
 				C8250A000000000000000003 /* HermesGatewayTests.swift in Sources */,
