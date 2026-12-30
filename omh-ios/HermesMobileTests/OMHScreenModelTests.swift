@@ -109,8 +109,10 @@ import XCTest
         let clock = OMHTestClock()
         let gate = OMHRequestGate()
         var loads = 0
+        var reads = 0
         let model = OMHScreenModel<OMHBoard>(sleep: clock.sleep, skills: {
-            await gate.enter()
+            reads += 1
+            if reads == 1 { await gate.enter() }
             let skill = SkillSummary(name: "dag-ulw", category: nil, description: nil, path: nil, disabled: false)
             return SkillsResponse(skills: [skill])
         }) {
@@ -132,9 +134,11 @@ import XCTest
         }
         await awaitSignal(pulled, timeout: 5)
         XCTAssertEqual(loads, 3)
-        XCTAssertEqual(gate.calls, 1)
+        let scheduled = model.skillRequest
         gate.release()
         await pull.value
+        await scheduled?.value
+        XCTAssertEqual(reads, 1)
         await waitUntil("button enabled") { model.canCreateTask }
     }
 
@@ -166,6 +170,7 @@ import XCTest
         XCTAssertFalse(model.canCreateTask)
         clock.advance()
         await waitUntil("regular tick") { clock.intervals.count == 4 }
+        await model.skillRequest?.value
         XCTAssertEqual(reads, 3)
     }
 

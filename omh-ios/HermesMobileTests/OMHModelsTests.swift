@@ -175,6 +175,8 @@ final class OMHModelsTests: XCTestCase {
         XCTAssertNotEqual(stale.items.first?.displayStatus.symbol, stale.items.last?.displayStatus.symbol)
         XCTAssertTrue(stale.progressText.contains("1"))
         XCTAssertFalse(stale.progressText.contains("2"))
+        XCTAssertTrue(summaries.allSatisfy { $0.spoken.contains(stale.progressText.omhSpokenMetadata) })
+        XCTAssertFalse(summaries.contains { $0.spoken.contains(" · ") })
     }
 
     func testFollowUpDraftsKeepTheRunAndStepInScope() {

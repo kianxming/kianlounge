@@ -960,9 +960,10 @@ final class SharedDraftStoreTests: XCTestCase {
         let router = AppIntentRouter.shared
         let previous = router.pendingDeepLink
         defer { router.pendingDeepLink = previous }
-        try router.openNewChat(prefilling: OMHFollowUp.newTask, server: hermes, profile: "default", inbox: inbox)
+        try router.openNewChat(prefilling: OMHFollowUp.newTask, server: hermes, profile: "default", origin: .omh, inbox: inbox)
         let run = try XCTUnwrap(try HermesShareDraft.reserveNextPendingImport(from: inbox))
         XCTAssertEqual(run.sharedImport.shortcut?.origin, .omh)
+        XCTAssertNil(run.sharedImport.shortcut?.origin.noticeOrigin)
         let (chat, key) = newSession()
         let store = drafts(BotMemoryDrafts(), BotAttachmentCopies())
         store.setDraft("Read the report", for: key)
@@ -974,9 +975,9 @@ final class SharedDraftStoreTests: XCTestCase {
         let shortcutInbox = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: shortcutInbox) }
         try router.openNewChat(prefilling: OMHFollowUp.newTask, server: hermes, profile: "default",
-                               origin: .shortcut, inbox: shortcutInbox)
+                               inbox: shortcutInbox)
         let shortcut = try XCTUnwrap(try HermesShareDraft.reserveNextPendingImport(from: shortcutInbox))
-        XCTAssertEqual(shortcut.sharedImport.shortcut?.origin, .shortcut)
+        XCTAssertEqual(shortcut.sharedImport.shortcut?.origin.noticeOrigin, .shortcut)
     }
 
     @MainActor

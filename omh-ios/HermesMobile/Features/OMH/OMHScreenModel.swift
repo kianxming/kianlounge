@@ -46,7 +46,7 @@ final class OMHScreenModel<Content: OMHRefreshContent> {
     private let skills: (@MainActor () async throws -> SkillsResponse)?
     private let sleep: @MainActor @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var request: Task<Void, Never>?
-    @ObservationIgnored private var skillRequest: Task<Void, Never>?
+    @ObservationIgnored private(set) var skillRequest: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var owners: [UUID: Bool] = [:]
     @ObservationIgnored private var retrySkills = false

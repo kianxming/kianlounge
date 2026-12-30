@@ -508,7 +508,7 @@ import UserNotifications
             if let target = listing.updateTarget { return .newer(loaded: loaded, target: target) }
             return .upToDate(loaded)
         }
-        if let installed = try? await client.installedPluginVersion(), installed >= minimumPlugin {
+        if let installed = try await client.installedPluginVersion(), installed >= minimumPlugin {
             return await restartNeeded(client, loaded: loaded)
         }
         return .available(loaded: loaded)

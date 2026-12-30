@@ -2159,9 +2159,9 @@ struct ChatView: View {
     private var showsHostNotice: Bool { viewModel.hermesHostNotices?.shown != nil }
 
     private var shownTextOrigin: ImportedTextOrigin? {
-        if let removed = textBeforeHiddenRemoval { return removed.origin }
+        if let removed = textBeforeHiddenRemoval { return removed.origin.noticeOrigin }
         guard let textOrigin, !draftMessage.isEmpty else { return nil }
-        return textOrigin
+        return textOrigin.noticeOrigin
     }
 
     private var showsShortcutProvenance: Bool { shownTextOrigin != nil }
@@ -3132,10 +3132,8 @@ struct ChatView: View {
         viewModel.clearSteerFailure()
         let submittedContent = ComposerDraftContent(text: draftMessage, quotes: draftQuotes)
         let submittedDraft = submittedContent.text
-        let outboundMessage = ComposerQuoteMessageFormatter.message(
-            text: submittedDraft,
-            quotes: submittedContent.quotes
-        )
+        let submission = OMHFollowUp.submission(submittedContent, isHermesSession: isHermesSession)
+        let outboundMessage = submission.message
         let submittedDraftRevision = draftRevision
         let shouldRestoreFocusAfterSend = composerIsFocused
         let submittedFocusRevision = composerFocusRevision
@@ -3150,7 +3148,7 @@ struct ChatView: View {
             }
         }
 
-        if isHermesSession, let command = OMHFollowUp.slashDraft(submittedContent),
+        if let command = submission.command,
            let result = await viewModel.runHermesSlashCommand(command, modelContext: modelContext) {
             let name = BotSlashCatalog.invocation(in: submittedDraft)?.name ?? ""
             handleSlashExecutionResult(
@@ -3334,7 +3332,7 @@ struct ChatView: View {
     private func offerNotificationsIfNeeded() {
         guard isOnScreen else { return }
         Task {
-            guard let offer = await NotificationOffer.claim(server: server, isCurrent: { isOnScreen }) else { return }
+            guard let offer = await NotificationOffer.claim(server: server, isHermesSession: isHermesSession, isCurrent: { isOnScreen }) else { return }
             setNotificationOffer(offer)
         }
     }

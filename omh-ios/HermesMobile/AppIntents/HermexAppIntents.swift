@@ -15,10 +15,9 @@ final class AppIntentRouter {
         pendingDeepLink = url
     }
 
-    func openNewChat(prefilling text: String, server: URL, profile: String?, origin: ImportedTextOrigin? = nil,
+    func openNewChat(prefilling text: String, server: URL, profile: String?, origin: ImportedTextOrigin = .shortcut,
                      inbox: URL? = HermesShareDraft.containerURL(), now: Date = Date()) throws {
         guard let inbox else { throw NewChatWithContentError.storage }
-        let origin = origin ?? (text == OMHFollowUp.newTask ? .omh : .shortcut)
         do {
             try HermesShareDraft.saveShortcutText(
                 text, for: SharedShortcutDestination(server: server, profile: profile, origin: origin), in: inbox, now: now

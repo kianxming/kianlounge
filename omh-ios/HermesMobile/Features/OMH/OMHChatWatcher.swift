@@ -45,6 +45,11 @@ final class OMHChatWatcher {
         return selection
     }
 
+    func plan(for selection: OMHChatPresentation) -> OMHPlan? {
+        guard sheetID == selection.id else { return nil }
+        return selection.runs.isEmpty ? plan : ownPlan
+    }
+
     func finishedRun(_ id: OMHRun.ID, in selection: OMHChatPresentation) {
         guard sheetID == selection.id, finished.insert(id).inserted else { return }
         refresh()

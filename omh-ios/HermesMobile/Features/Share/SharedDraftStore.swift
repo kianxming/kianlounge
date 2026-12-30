@@ -43,6 +43,8 @@ enum ImportedTextOrigin: String, Codable {
     case shortcut
     case omh
     case troubleshooting
+
+    var noticeOrigin: Self? { self == .omh ? nil : self }
 }
 
 struct SharedShortcutDestination: Equatable {

@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(AppTheme.storageKey) private var appTheme = AppTheme.system
     @State private var isPresentingAddServer = false
     @State private var isPushOn = false
+    @AppStorage(ResponseCompletionNotifications.isEnabledKey) private var localAlertsEnabled = false
     private let notificationCapabilities = NotificationCapabilities.current
     @State private var searchText = ""
     @State private var alarms = DeviceAlarmsModel()
@@ -37,7 +38,9 @@ struct SettingsView: View {
         }
         let addServer = query.isEmpty || String(localized: "Add Server").localizedStandardContains(query)
         let matches = SettingsSearchResult.matches(query, pages: preferences, includesHermes: authManager.activeServer?.kind == .hermes,
-                                                   notifications: notificationCapabilities)
+                                                   notifications: notificationCapabilities,
+                                                   showsLocalAlerts: NotificationCapabilities.showsLocalAlerts(
+                                                       servers: authManager.servers, enabled: localAlertsEnabled))
         AppList {
             if addServer || !visibleServers.isEmpty {
                 Section(String(localized: "Servers")) {
@@ -265,7 +268,7 @@ struct SettingsSearchResult: Identifiable, Hashable {
     var id: Self { self }
 
     @MainActor static func matches(_ query: String, pages: [SettingsPage], includesHermes: Bool,
-                                   notifications: NotificationCapabilities) -> [Self] {
+                                   notifications: NotificationCapabilities, showsLocalAlerts: Bool) -> [Self] {
         guard !query.isEmpty else { return [] }
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
@@ -312,7 +315,7 @@ struct SettingsSearchResult: Identifiable, Hashable {
                 String(localized: "Quiet the Open Chat"), String(localized: "Tasks and Kanban")
             ])
         }
-        index(.notifications, .alerts, "Response Complete Alerts")
+        if showsLocalAlerts { index(.notifications, .alerts, "Response Complete Alerts") }
         if notifications.liveActivities { index(.notifications, .alerts, "Live Activity Excerpts") }
         index(.general, .haptics, "Haptic Feedback")
         if UserDefaults.standard.object(forKey: AppHaptics.isEnabledKey) as? Bool ?? true {

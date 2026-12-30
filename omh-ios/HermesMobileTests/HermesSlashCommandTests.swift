@@ -103,6 +103,42 @@ import Observation
         XCTAssertEqual(chat.model.messages.map(\.content), ["/demo-skill do it"])
     }
 
+    func testSkillExpansionRefusesAnotherSendAndKeepsAllFilesIfOneIsAdded() async throws {
+        let chat = await openChat()
+        chat.receive(event(1, "message.start"))
+        let staged = await chat.model.uploadAttachment(data: Data("notes".utf8), filename: "notes.txt")
+        let first = try XCTUnwrap(staged)
+        let expanding = expectation(description: "Expanding queued skill")
+        chat.host.always("command.dispatch", .init(result: try Self.fixture("command.dispatch demo-skill")))
+        chat.host.withhold("command.dispatch")
+        chat.host.expect(expanding, onNext: "command.dispatch")
+        let send = Task { await chat.model.runHermesSlashCommand("/demo-skill do it") }
+        await fulfillment(of: [expanding], timeout: 5)
+        chat.host.allow("command.dispatch")
+        XCTAssertTrue(chat.model.stagedFilesAreSending)
+        let second = await chat.model.runHermesSlashCommand("/demo-skill again")
+        XCTAssertEqual(second, .notDelivered)
+        XCTAssertEqual(chat.writes("command.dispatch").count, 1)
+        let added = await chat.model.uploadAttachment(data: Data("more".utf8), filename: "more.txt")
+        chat.host.releaseWithheld("command.dispatch")
+        let result = await send.value
+        XCTAssertEqual(result, .notDelivered)
+        XCTAssertFalse(chat.model.stagedFilesAreSending)
+        XCTAssertTrue(chat.writes("file.attach").isEmpty)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+        XCTAssertEqual(chat.model.pendingAttachments, [first, try XCTUnwrap(added)])
+
+        chat.host.always("file.attach", .init(result: .object([
+            "attached": .bool(true), "path": .string("/work/notes.txt"), "ref_text": .string("@file:notes.txt")
+        ])))
+        chat.host.always("prompt.submit", .init(result: .object(["status": .string("queued")])))
+        let retry = await chat.model.runHermesSlashCommand("/demo-skill do it")
+        XCTAssertEqual(retry, .executed(message: nil))
+        XCTAssertEqual(chat.writes("file.attach").count, 2)
+        XCTAssertEqual(chat.writes("prompt.submit").count, 1)
+        XCTAssertTrue(chat.model.pendingAttachments.isEmpty)
+    }
+
     func testRemovingAFileDuringSkillExpansionStopsSubmission() async throws {
         let chat = await openChat()
         let staged = await chat.model.uploadAttachment(data: Data("notes".utf8), filename: "notes.txt")

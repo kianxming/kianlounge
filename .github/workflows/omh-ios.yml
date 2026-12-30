@@ -157,7 +157,7 @@ jobs:
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write "Apple Global Domain" AppleLocale -string ko_KR
           status=0
           python3 ci/run_ios_tests.py || status=$?
-          python3 - "$TEST_RUNNER_OMH_SCREENSHOTS" <<'PY'
+          python3 - "$TEST_RUNNER_OMH_SCREENSHOTS" "${CI_LOG_DIR}/screenshots.log" <<'PY'
           import sys
           from pathlib import Path
 
@@ -172,6 +172,10 @@ jobs:
               for name in sorted(actual - expected):
                   print(f"Unexpected: {name}")
               sys.exit(1)
+          log = Path(sys.argv[2]).read_text(encoding="utf-8", errors="replace")
+          for name in sorted(expected):
+              if f"Saved {name}" not in log:
+                  print(f"::warning::Missing xcodebuild progress for {name}")
           PY
           exit "$status"
 

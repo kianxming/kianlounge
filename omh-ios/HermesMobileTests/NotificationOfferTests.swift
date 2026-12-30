@@ -27,7 +27,7 @@ final class NotificationOfferTests: XCTestCase {
         }
     }
 
-    func testClaimDefaultsToLocalAlertsWithoutAKnownRelay() async throws {
+    func testHermesWithoutPushLeavesTheLocalOfferForWebui() async throws {
         let server = URL(string: "https://\(UUID().uuidString).example.com")!
         let store = BotConnectionStore(keychain: InMemoryKeychainStore())
         let connection = BotConnection(id: UUID(), name: "Test", address: server, username: "test", password: "")
@@ -36,12 +36,14 @@ final class NotificationOfferTests: XCTestCase {
         XCTAssertEqual(saved, connection)
 
         let offer = await NotificationOffer.claim(
-            server: saved.address,
+            server: saved.address, isHermesSession: true,
             defaults: defaults,
             isPushPaired: { _ in false },
             scheduler: SpyResponseCompletionNotificationScheduler(status: .authorized)
         )
-        XCTAssertEqual(offer, .localAlerts)
+        XCTAssertNil(offer)
+        let webui = await claim(scheduler: SpyResponseCompletionNotificationScheduler(status: .authorized))
+        XCTAssertEqual(webui, .localAlerts)
     }
 
     func testClaimMarksTheOfferMadeSoItIsAskedOnce() async {
@@ -70,7 +72,7 @@ final class NotificationOfferTests: XCTestCase {
         }
 
         let offer = await NotificationOffer.claim(
-            server: server,
+            server: server, isHermesSession: false,
             defaults: defaults,
             isCurrent: { isOnScreen },
             isPushPaired: { _ in false },
@@ -86,7 +88,7 @@ final class NotificationOfferTests: XCTestCase {
         var reads: [String] = []
         func claimCountingReads(status: UNAuthorizationStatus, isPaired: Bool) async -> NotificationOffer.Offer? {
             await NotificationOffer.claim(
-                server: server,
+                server: server, isHermesSession: false,
                 defaults: defaults,
                 isPushPaired: { _ in reads.append("pairing"); return isPaired },
                 canPair: { _ in reads.append("connection"); return true },
@@ -134,7 +136,7 @@ final class NotificationOfferTests: XCTestCase {
         canPair: Bool = false
     ) async -> NotificationOffer.Offer? {
         await NotificationOffer.claim(
-            server: server,
+            server: server, isHermesSession: false,
             defaults: defaults,
             isPushPaired: { _ in false },
             canPair: { _ in canPair },
@@ -145,6 +147,25 @@ final class NotificationOfferTests: XCTestCase {
 
 @MainActor
 final class OMHChatStripTests: XCTestCase {
+    func testSkippedCountGetsItsOwnLineInTheStripAndSheetAtAccessibilitySizes() throws {
+        @MainActor func heights(skipped: Int) throws -> (strip: CGFloat, sheet: CGFloat) {
+            let plan = try JSONDecoder.snakeCase.decode(OMHPlan.self, from: Data("""
+            {"status":"established","counts":{"done":2,"total":3,"skipped":\(skipped)}}
+            """.utf8))
+            let strip = OMHChatStrip(summary: OMHChatSummary(plan: plan), show: {})
+                .environment(\.dynamicTypeSize, .accessibility1)
+            let sheet = VStack { OMHPlanSection(plan: plan) }
+                .environment(\.dynamicTypeSize, .accessibility1)
+            let size = CGSize(width: 1200, height: 2000)
+            return (UIHostingController(rootView: strip).sizeThatFits(in: size).height,
+                    UIHostingController(rootView: sheet).sizeThatFits(in: size).height)
+        }
+        let plain = try heights(skipped: 0)
+        let skipped = try heights(skipped: 1)
+        XCTAssertGreaterThan(skipped.strip, plain.strip)
+        XCTAssertGreaterThan(skipped.sheet, plain.sheet)
+    }
+
     func testDeferredReasonUsesTwoLinesUnlessAccessibilityTextIsEnabled() throws {
         @MainActor func height(_ lines: Int, _ size: DynamicTypeSize) throws -> CGFloat {
             let reason = Array(repeating: "Wait", count: lines).joined(separator: "\\n")

@@ -23,6 +23,7 @@ enum NotificationOffer {
     @MainActor
     static func claim(
         server: URL,
+        isHermesSession: Bool,
         defaults: UserDefaults = .standard,
         isCurrent: @MainActor () -> Bool = { true },
         isPushPaired: @MainActor (URL) -> Bool = { @MainActor in PushRegistrar.shared?.pairing(for: $0) != nil },
@@ -39,7 +40,7 @@ enum NotificationOffer {
                 authorization: authorization,
                 isPaired: isPushPaired(server),
                 canPair: canPair(server)
-              ) else { return nil }
+              ), offer != .localAlerts || !isHermesSession else { return nil }
         defaults.set(true, forKey: hasOfferedKey)
         return offer
     }

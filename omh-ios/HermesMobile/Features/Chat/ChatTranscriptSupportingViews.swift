@@ -1529,6 +1529,10 @@ struct ShortcutTextNotice: View {
     private var isWarning: Bool { origin != nil && hasHiddenCharacters }
 
     var body: some View {
+        if origin != .omh { notice }
+    }
+
+    private var notice: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isWarning ? "exclamationmark.triangle.fill" : "info.circle.fill")
                 .font(.system(size: 17, weight: .semibold))

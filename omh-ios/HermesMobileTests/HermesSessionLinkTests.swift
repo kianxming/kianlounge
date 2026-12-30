@@ -134,7 +134,16 @@ import XCTest
         XCTAssertNil(HermesSessionListView.linkFailureNotice(BotFailure.rejected(401)))
         XCTAssertNil(HermesSessionListView.linkFailureNotice(CancellationError()))
         XCTAssertEqual(covers.omhProfile, "research")
-        covers.accept(link, on: hermes)
+        for outcome in [HermesSessionLookup.Outcome.gone, .ambiguous, .room] {
+            covers.accept(link, on: hermes, outcome: outcome)
+            XCTAssertEqual(covers.omhProfile, "research")
+        }
+        let bot = HermesSessionRow(id: "abc", title: HermesCall.botChatTitle, hidden: true).summary(in: "research")
+        covers.accept(link, on: hermes, outcome: .found(bot))
+        XCTAssertEqual(covers.omhProfile, "research")
+
+        let session = HermesSessionRow(id: "abc").summary(in: "research")
+        covers.accept(link, on: hermes, outcome: .found(session))
         XCTAssertNil(covers.omhProfile)
     }
 

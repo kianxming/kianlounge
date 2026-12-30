@@ -66,7 +66,9 @@ import Foundation
     }
 
     func installedPluginVersion() async throws -> HermexPluginVersion? {
-        HermexPushPlugin.installedVersion(hub: try await send(.pluginsHub))
+        let body = try await send(.pluginsHub)
+        guard body["plugins"].list != nil else { throw HermexPushFailure.unreadableResponse }
+        return HermexPushPlugin.installedVersion(hub: body)
     }
 
     func hostListing() async throws -> HermexPushHostListing? {
@@ -80,6 +82,7 @@ import Foundation
             if status == 404, let missing = HermexPushPlugin.missingRoute(body) { throw missing }
             throw BotFailure.rejected(status)
         }
+        guard body.fields != nil else { throw HermexPushFailure.unreadableResponse }
         return body
     }
 

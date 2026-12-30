@@ -1259,6 +1259,17 @@ import Observation
         XCTAssertEqual(chat.target, .new(profile: "default"))
     }
 
+    func testFailedShareDismissalDefersReleaseUntilAfterTheButtonAction() async {
+        let share = SharedImportReservation(itemID: "item", reservationID: "reservation", createdAt: Date(),
+                                            sharedImport: SharedImport(draft: "Review", attachments: []))
+        let failure = HermesShareFailure(share: share, reason: "Unavailable")
+        var released = false
+        let fallback = failure.deferRelease(current: { failure }, release: { released = true })
+        XCTAssertFalse(released)
+        await fallback.value
+        XCTAssertTrue(released)
+    }
+
     func testProfileReadFailureKeepsTheBoardDraftForRetry() async throws {
         let entry = HermesSessionListEntry(server: server, connection: connection, profile: "research")
         let share = SharedImportReservation(
@@ -1278,7 +1289,13 @@ import Observation
             XCTAssertEqual(result, .profileUnavailable)
             XCTAssertEqual(covers.omhProfile, "research")
             XCTAssertTrue(queue.claim(share))
+            let failure = HermesShareFailure(share: share, reason: "Unavailable", canRetry: true)
+            var presented: HermesShareFailure? = failure
+            let fallback = failure.deferRelease(current: { presented }, release: { queue.release(share, in: nil) })
+            presented = nil
             queue.abandon(share)
+            await fallback.value
+            XCTAssertEqual(queue.pending, share)
         }
         let retry = try XCTUnwrap(queue.pending)
         XCTAssertEqual(retry.sharedImport.draft, OMHFollowUp.newTask)

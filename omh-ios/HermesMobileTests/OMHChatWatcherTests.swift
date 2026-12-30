@@ -281,7 +281,9 @@ import XCTest
         let client = makeClient()
         let board = try recorded(OMHRuns.self, "runs")
         let empty = try decode(OMHRuns.self, #"{"runs":[]}"#)
-        let hud = try recorded(OMHHUD.self, "hud")
+        let hud = try decode(OMHHUD.self, """
+        {"todo":{"own_record":true,"status":"all_done","items":[{"text":"Ship","state":"done"}]}}
+        """)
         let key = try XCTUnwrap(board.runs.first?.key)
         let done = try decode(OMHRunDetail.self, """
         {"run":{"key":"\(key)","run":"mobile","state":"done"},"nodes":[]}
@@ -309,10 +311,13 @@ import XCTest
                 await waitUntil("terminal detail") { detail.issue == .disappeared || detail.content != nil }
                 await waitUntil("terminal refresh") { !watcher.isLoading }
                 XCTAssertNil(watcher.run)
+                XCTAssertNil(watcher.plan)
+                XCTAssertEqual(watcher.plan(for: sheet)?.status, "all_done")
                 await detail.refresh()
                 detail.disappear(owner)
             }
             watcher.dismissSheet()
+            XCTAssertNil(watcher.plan(for: sheet))
             await waitUntil("sheet closed") { !watcher.isLoading }
             XCTAssertEqual(calls, 2)
             XCTAssertNil(watcher.run)
@@ -380,6 +385,22 @@ import XCTest
         await waitUntil("updated plan") { !watcher.isLoading }
         XCTAssertEqual(watcher.run?.run, "mobile")
         XCTAssertEqual(watcher.plan?.status, "established")
+    }
+
+    func testQuotedTaskStaysFirstEvenBeforeTheSkillIsKnown() {
+        let quote = ComposerQuote(text: "Evidence")
+        for line in [OMHFollowUp.newTask + "Ship the board", OMHFollowUp.continueRun("task") + " Check first."] {
+            let draft = ComposerDraftContent(text: line, quotes: [quote])
+            let submission = OMHFollowUp.submission(draft, isHermesSession: true)
+            XCTAssertEqual(submission.command, line + "\n\n> Evidence")
+            XCTAssertEqual(submission.message, line + "\n\n> Evidence")
+            XCTAssertEqual(OMHFollowUp.submission(draft, isHermesSession: false).message, "> Evidence\n\n" + line)
+        }
+        for line in ["/help", "/dag-ulw-extra", "Notes\n/dag-ulw task"] {
+            let submission = OMHFollowUp.submission(ComposerDraftContent(text: line, quotes: [quote]), isHermesSession: true)
+            XCTAssertNil(submission.command)
+            XCTAssertEqual(submission.message, "> Evidence\n\n" + line)
+        }
     }
 
     func testPreparedCommandsDispatchWithTheOriginalDraftExactlyOnce() async throws {

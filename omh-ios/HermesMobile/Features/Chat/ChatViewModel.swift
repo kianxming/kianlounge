@@ -1699,7 +1699,8 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
     }
 
     private(set) var sendingAttachmentIDs: Set<UUID> = []
-    var stagedFilesAreSending: Bool { !sendingAttachmentIDs.isEmpty || isHermesSubmissionUncertain }
+    private var isExpandingSkill = false
+    var stagedFilesAreSending: Bool { isExpandingSkill || !sendingAttachmentIDs.isEmpty || isHermesSubmissionUncertain }
 
     func isStagedPasteLocked(_ id: UUID) -> Bool {
         if !sendingAttachmentIDs.isEmpty { return sendingAttachmentIDs.contains(id) }
@@ -4172,9 +4173,12 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             case .appOwned(let command):
                 return await executeSlashCommand(command, args: invocation.argument, modelContext: modelContext)
             case .skill(let skill):
+                guard !stagedFilesAreSending else { return .notDelivered }
+                isExpandingSkill = true
+                defer { isExpandingSkill = false }
                 skillFiles = pendingAttachments
                 reply = try await slash.expand(skill, argument: invocation.argument, typed: line)
-                guard skillFiles.allSatisfy({ pendingAttachments.contains($0) }) else {
+                guard pendingAttachments == skillFiles else {
                     return notDelivered(String(localized: "This step did not finish. Try again."))
                 }
             case .text where !followsAlias:

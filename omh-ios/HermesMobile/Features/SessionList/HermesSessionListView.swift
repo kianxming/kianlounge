@@ -348,7 +348,10 @@ struct HermesSessionListView: View {
             Text(verbatim: move.message)
         }
         .alert(failedShare?.share.sharedImport.shortcut.map(\.origin.cantOpenTitle) ?? Text("Couldn’t Add Shared Files"),
-               isPresented: Binding(get: { failedShare != nil }, set: { if !$0 { queueFailedShareAgain() } }),
+               isPresented: Binding(get: { failedShare != nil }, set: { presented in
+                   guard !presented, let failure = failedShare else { return }
+                   failure.deferRelease(current: { failedShare }, release: queueFailedShareAgain)
+               }),
                presenting: failedShare) { failure in
             if failure.canRetry {
                 Button("Try Again") {
@@ -959,7 +962,7 @@ struct HermesSessionListView: View {
             return
         }
         guard !Task.isCancelled, pendingLink == link else { return }
-        covers.accept(link, on: entry.server)
+        covers.accept(link, on: entry.server, outcome: outcome)
         pendingLink = nil
         switch outcome {
         case .found(let session):
@@ -1272,6 +1275,13 @@ struct HermesShareFailure {
 
     var canRetry = false
 
+    @MainActor @discardableResult
+    func deferRelease(current: @escaping @MainActor () -> Self?, release: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            if current()?.share.reservationID == share.reservationID { release() }
+        }
+    }
+
     init(share: SharedImportReservation, reason: String, canRetry: Bool = false) {
         self.canRetry = canRetry
         self.share = share
@@ -1521,8 +1531,13 @@ struct HermesSessionListCovers {
 
     private(set) var generation = 0
 
-    mutating func accept(_ link: HermesSessionDestination?, on server: URL, resolvingInSplit: Bool = false) {
+    mutating func accept(_ link: HermesSessionDestination?, on server: URL, resolvingInSplit: Bool = false,
+                         outcome: HermesSessionLookup.Outcome? = nil) {
         guard link?.server == server, !resolvingInSplit else { return }
+        if let outcome {
+            guard case .found(let session) = outcome, let profile = session.profile,
+                  session.hermes?.isBotChat != true, session.hermesTarget(listedIn: profile) != nil else { return }
+        }
         bringForward()
     }
 

@@ -922,6 +922,35 @@ let unusablePushRelayAddresses = [
         XCTAssertEqual(registrar.actions, [])
     }
 
+    func testUnreadableVersionChecksNeverOfferAnUpdate() async throws {
+        let registrar = try await pairedRegistrar(serverA)
+        let versionless = HermesHostFixture.Reply.json(200, .object([:]))
+        let cases: [(pairing: HermesHostFixture.Reply, hub: HermesHostFixture.Reply?)] = [
+            (.body(200, Data("<html>".utf8)), nil), (.body(200, Data("{".utf8)), nil),
+            (.json(200, .array([])), nil), (.json(200, .null), nil),
+            (versionless, .json(503, .null)), (versionless, .json(200, .array([]))),
+            (versionless, .json(200, .object(["error": .string("hub unavailable")])))
+        ]
+        for (pairing, hub) in cases {
+            PushHost.reset()
+            PushHost.handler = { request in
+                switch request.url?.path {
+                case "/api/plugins/hermex-push/pairing": return pairing
+                case "/api/dashboard/plugins/hub": return hub
+                default: return nil
+                }
+            }
+            let offers = HermexPushUpdateOffers(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+            let provisioner = makeProvisioner(server: serverA, registrar: registrar, offers: offers)
+            await provisioner.checkPlugin()
+            XCTAssertNil(provisioner.pluginCard)
+            await provisioner.checkPluginAgain()
+            XCTAssertNotNil(provisioner.failure)
+            XCTAssertNil(offers.offer(for: serverA))
+            XCTAssertEqual(PushHost.calls.contains { $0.contains("/plugins/hub") }, hub != nil)
+        }
+    }
+
     func testAHostOnTheNewestPluginIsReadOnceAndShowsNoCard() async throws {
         let registrar = try await pairedRegistrar(serverA)
         let newest = newest
@@ -1681,9 +1710,7 @@ let unusablePushRelayAddresses = [
                                  testSender: @escaping @MainActor (PushPairing) async -> PushRelayTestOutcome = { _ in .delivered },
                                  stillConnected: @escaping @MainActor () -> Bool = { true },
                                  newest: HermexPluginVersion = HermexPushPlugin.minimumVersion,
-                                 listing: @escaping @MainActor () throws -> HermexPushHostListing? = {
-                                     HermexPushHostListing(installed: HermexPushPlugin.minimumVersion, updateTarget: nil)
-                                 },
+                                 listing: (@MainActor () throws -> HermexPushHostListing?)? = nil,
                                  offers: HermexPushUpdateOffers? = nil,
                                  onSleep: @escaping @MainActor () -> Void = {}) -> HermexPushProvisioner {
         let connection = BotConnection(id: UUID(), name: "Host", address: URL(string: "https://a.example.com")!,
@@ -1698,7 +1725,10 @@ let unusablePushRelayAddresses = [
             retryDelays: [.zero, .zero, .zero],
             restartDelays: [.zero, .zero, .zero],
             minimumPlugin: newest,
-            hostListing: { _ in try listing() },
+            hostListing: { _ in
+                if let listing { return try listing() }
+                return HermexPushHostListing(installed: newest, updateTarget: nil)
+            },
             offers: offers ?? HermexPushUpdateOffers(defaults: UserDefaults(suiteName: UUID().uuidString)!),
             sleep: { _ in await onSleep() }
         )
@@ -1842,6 +1872,7 @@ private enum PushHost {
         switch path {
         case "/api/plugins/hermex-push/capabilities":
             return .json(200, .object(["routes": .array([.string("GET /capabilities"), .string("GET /pairing"), .string("POST /restart")])]))
+        case "/api/dashboard/plugins/hub": return .json(200, .object(["plugins": .array([])]))
         case "/api/plugins/hermex-push/pairing": return isSetUp ? .json(200, pairingBody(version: nil)) : pluginNotFound
         default: return nil
         }

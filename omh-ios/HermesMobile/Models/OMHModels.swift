@@ -289,8 +289,15 @@ enum OMHFollowUp {
 
     static func slashDraft(_ content: ComposerDraftContent) -> String? {
         if content.quotes.isEmpty { return content.text }
-        guard isPrepared(String(content.text.prefix { !$0.isNewline })) else { return nil }
-        return content.text + "\n\n" + ComposerQuoteMessageFormatter.message(text: "", quotes: content.quotes)
+        let firstLine = String(content.text.prefix { !$0.isNewline })
+        guard BotSlashCatalog.invocation(in: firstLine)?.name.lowercased() == "dag-ulw" else { return nil }
+        return content.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n"
+            + ComposerQuoteMessageFormatter.message(text: "", quotes: content.quotes)
+    }
+
+    static func submission(_ content: ComposerDraftContent, isHermesSession: Bool) -> (command: String?, message: String) {
+        let command = isHermesSession ? slashDraft(content) : nil
+        return (command, command ?? ComposerQuoteMessageFormatter.message(text: content.text, quotes: content.quotes))
     }
 
     private static func isPrepared(_ line: String) -> Bool {

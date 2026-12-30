@@ -75,7 +75,7 @@ struct OMHBoardView: View {
 
     private func newTask() {
         do {
-            try AppIntentRouter.shared.openNewChat(prefilling: OMHFollowUp.newTask, server: server, profile: client.profile)
+            try AppIntentRouter.shared.openNewChat(prefilling: OMHFollowUp.newTask, server: server, profile: client.profile, origin: .omh)
         } catch {
             draftFailed = true
         }

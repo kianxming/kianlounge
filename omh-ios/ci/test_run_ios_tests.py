@@ -39,6 +39,31 @@ class RunIOSTestsUnitTests(unittest.TestCase):
         hung = "The test runner hung before establishing connection.\n"
         self.assertIn("test runner hung", runner.infra_retry_reason(65, None, hung).lower())
 
+    def test_first_screenshot_run_requires_a_stopped_simulator(self):
+        for state, expected in [("Shutdown", 0), ("Booting", 1)]:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                env = {
+                    "SIMULATOR_UDID": "UDID-1",
+                    "DERIVED_DATA_PATH": directory,
+                    "CI_LOG_DIR": str(root / "logs"),
+                    "RESULT_BUNDLE_PATH": str(root / "Screenshots.xcresult"),
+                    "TEST_RUNNER_OMH_SCREENSHOTS": str(root / "omh-screenshots"),
+                }
+
+                def shutdown(command, log_path, timeout):
+                    log_path.write_text(f"Unable to shutdown device in current state: {state}\n", encoding="utf-8")
+                    return 149
+
+                with (
+                    patch.object(runner, "run_bounded", side_effect=shutdown),
+                    patch.object(runner, "boot_simulator", return_value=1) as boot,
+                    patch.object(runner, "run_attempt", return_value=runner.AttemptResult(0, None, 0, 0)) as run,
+                ):
+                    self.assertEqual(runner.main(env), expected)
+                    self.assertEqual(boot.called, state == "Shutdown")
+                    self.assertEqual(run.called, state == "Shutdown")
+
     def test_screenshots_restart_and_retry_only_infrastructure_failures(self):
         for output, exits in [
             ("Writing result bundle at path:\n", [124, 0]),
@@ -60,6 +85,7 @@ class RunIOSTestsUnitTests(unittest.TestCase):
                     "DERIVED_DATA_PATH": directory,
                     "CI_LOG_DIR": str(root / "logs"),
                     "RESULT_BUNDLE_PATH": str(bundle),
+                    "TEST_ALLOWANCE_SECONDS": "180",
                     "TEST_RUNNER_OMH_SCREENSHOTS": str(pictures),
                 }
                 events = []
@@ -73,12 +99,15 @@ class RunIOSTestsUnitTests(unittest.TestCase):
                     self.assertEqual(command[:2], ["xcrun", "simctl"])
                     self.assertEqual(command[3], env["SIMULATOR_UDID"])
                     events.append(command[2])
+                    if command[2] == "shutdown" and "run" in events:
+                        raise subprocess.TimeoutExpired(command, timeout)
                     return 0
 
                 def run(command, log, deadline, idle_timeout, env):
                     self.assertEqual(command[command.index("-xctestrun") + 1], str(korean))
                     self.assertIn("-only-testing:HermesMobileTests/OMHScreenshotTests", command)
                     self.assertIn(str(bundle), command)
+                    self.assertEqual(command[command.index("-default-test-execution-time-allowance") + 1], "600")
                     self.assertLess(idle_timeout, runner.IDLE_TIMEOUT)
                     self.assertFalse(bundle.exists())
                     self.assertEqual(list(pictures.iterdir()), [])
@@ -96,6 +125,7 @@ class RunIOSTestsUnitTests(unittest.TestCase):
                     self.assertEqual(runner.main(env), exits[-1])
                 self.assertEqual(events, ["shutdown", "bootstatus", "run"] * len(exits))
 
+    @unittest.skipUnless(os.name == "posix", "Uses select on subprocess pipes and POSIX process groups")
     def test_run_attempt_keeps_progressing_process_alive_and_logs_stall_to_report_log(self):
         with tempfile.TemporaryDirectory() as directory:
             logs = Path(directory)
@@ -149,6 +179,7 @@ class RunIOSTestsUnitTests(unittest.TestCase):
             )
             self.assertEqual((eof_stalled.exit_code, eof_stalled.stall), (124, "idle"))
 
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX process groups")
     def test_run_attempt_kills_process_group_on_descendant_and_output_error(self):
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
@@ -204,6 +235,7 @@ class RunIOSTestsUnitTests(unittest.TestCase):
             self.assertIn("-xctestrun", cmd)
             self.assertIn(str(xctestrun), cmd)
             self.assertIn("-enableCodeCoverage", cmd)
+            self.assertEqual(cmd[cmd.index("-default-test-execution-time-allowance") + 1], "180")
 
             attempts = [
                 runner.AttemptResult(124, "idle", 360, 0),

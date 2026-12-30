@@ -265,13 +265,15 @@ struct OMHCheckRow: View {
     let status: OMHStatus
     let text: String
     let note: String?
+    var isMetadata = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             OMHMark(status: status, relativeTo: .subheadline)
             VStack(alignment: .leading, spacing: 3) {
-                Text(text).appendingMeta(status.text, separator: typeSize.omhMetaSeparator)
+                let title = isMetadata ? Text.omhUnit(text, separator: typeSize.omhMetaSeparator) : Text(text)
+                title.appendingMeta(status.text, separator: typeSize.omhMetaSeparator)
                     .foregroundStyle(.appPrimary)
                 if let note = note?.nonEmpty {
                     Text(note).font(AppFont.footnote()).foregroundStyle(.appSecondary)

@@ -5,8 +5,16 @@ struct NotificationCapabilities {
     let push: Bool
     let liveActivities: Bool
 
+    static func showsLocalAlerts(servers: [ServerAccount], enabled: Bool) -> Bool {
+        enabled || servers.contains { $0.kind == .webui }
+    }
+
     @MainActor static var current: Self {
-        Self(push: PushRegistrar.shared != nil,
+        installed(hasRegistrar: PushRegistrar.shared != nil, identity: PushBuildIdentity())
+    }
+
+    static func installed(hasRegistrar: Bool, identity: PushBuildIdentity?) -> Self {
+        Self(push: hasRegistrar && identity != nil,
              liveActivities: Bundle.main.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool == true)
     }
 }
@@ -38,17 +46,21 @@ struct NotificationCapabilities {
     }
 
     private var localSettings: some View {
-        Section {
-            Toggle(isOn: responseCompletionNotificationBinding) {
-                SettingsLabel(title: String(localized: "Response Complete Alerts"), systemImage: "bell")
+        let showsAlerts = NotificationCapabilities.showsLocalAlerts(
+            servers: ServerRegistry.shared.servers, enabled: isResponseCompletionNotificationsEnabled)
+        return Section {
+            if showsAlerts {
+                Toggle(isOn: responseCompletionNotificationBinding) {
+                    SettingsLabel(title: String(localized: "Response Complete Alerts"), systemImage: "bell")
+                }
             }
             if capabilities.liveActivities {
                 SettingsToggle(AgentRunLiveActivityPrivacy.showsResponseExcerptsKey, default: false, "Live Activity Excerpts", systemImage: "lock")
             }
         } header: {
-            Text("On this iPhone · All servers")
+            if showsAlerts || capabilities.liveActivities { Text("On this iPhone · All servers") }
         } appFooter: {
-            if notificationPermissionStatus == .denied {
+            if showsAlerts, notificationPermissionStatus == .denied {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("iOS notifications disabled.")
                     if let settingsURL = URL(string: UIApplication.openNotificationSettingsURLString) {

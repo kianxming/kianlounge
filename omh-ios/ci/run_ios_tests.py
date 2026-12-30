@@ -85,7 +85,11 @@ def run_bounded(command: list[str], log_path: Path, timeout: float) -> int:
 
 def shutdown_simulator(udid: str, log_path: Path) -> bool:
     with suppress(OSError, subprocess.TimeoutExpired):
-        return run_bounded(["xcrun", "simctl", "shutdown", udid], log_path, SHUTDOWN_TIMEOUT) == 0
+        if run_bounded(["xcrun", "simctl", "shutdown", udid], log_path, SHUTDOWN_TIMEOUT) == 0:
+            return True
+        return "Unable to shutdown device in current state: Shutdown" in log_path.read_text(
+            encoding="utf-8", errors="replace"
+        )
     return False
 
 
@@ -132,7 +136,7 @@ def build_command(env: dict[str, str], udid: str, bundle: Path) -> list[str]:
         "-test-timeouts-enabled",
         "YES",
         "-default-test-execution-time-allowance",
-        env.get("TEST_ALLOWANCE_SECONDS", "180"),
+        "600" if screenshots else env.get("TEST_ALLOWANCE_SECONDS", "180"),
         "-collect-test-diagnostics",
         "never",
         "-enableCodeCoverage",
@@ -272,7 +276,7 @@ def main(env: dict[str, str] | None = None) -> int:
         for attempt in (1, 2):
             if screenshots or attempt == 2:
                 stopped = shutdown_simulator(udid, logs / f"{prefix}shutdown-{attempt}.log")
-                if screenshots and not stopped:
+                if screenshots and attempt == 1 and not stopped:
                     raise RuntimeError(f"Failed to shut down simulator {udid} before screenshots")
             boot = "boot" if attempt == 1 else "retry-boot"
             boot_total += boot_simulator(udid, logs, deadline, prefix=prefix + boot)

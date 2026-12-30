@@ -275,5 +275,6 @@ import XCTest
         }
         guard varied else { return XCTFail("Flat image for \(file.lastPathComponent)") }
         try XCTUnwrap(image.pngData()).write(to: file, options: .atomic)
+        FileHandle.standardError.write(Data("Saved \(file.lastPathComponent)\n".utf8))
     }
 }

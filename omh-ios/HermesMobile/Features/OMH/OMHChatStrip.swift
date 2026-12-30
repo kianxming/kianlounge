@@ -48,7 +48,7 @@ struct OMHChatSummary {
 
     var spoken: String {
         let warning = attention?.text == status.text ? nil : attention?.text
-        return [title, progress, status.text.omhSpokenMetadata, warning, note].compactMap { $0 }.joined(separator: ", ")
+        return [title, progress?.omhSpokenMetadata, status.text.omhSpokenMetadata, warning, note].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -99,7 +99,8 @@ struct OMHChatStrip: View {
                                 .layoutPriority(1)
                         }
                         if let progress = summary.progress {
-                            Text(progress).foregroundStyle(.appSecondary)
+                            Text.omhUnit(progress, separator: typeSize.omhMetaSeparator)
+                                .foregroundStyle(.appSecondary)
                         }
                         if let attention = summary.attention {
                             attention.word(separator: typeSize.omhMetaSeparator)
@@ -175,7 +176,7 @@ struct OMHChatModifier: ViewModifier {
             .sheet(item: $presentation, onDismiss: openPendingChat) { selection in
                 if let client = watcher.client, let link = input.link, watcher.session == link.key {
                     OMHChatSheet(server: link.server, client: client, session: link.key,
-                                 runs: selection.runs, plan: watcher.plan, prepare: prepareDraft,
+                                 runs: selection.runs, plan: watcher.plan(for: selection), prepare: prepareDraft,
                                  onFinished: { watcher.finishedRun($0, in: selection) }) { url in
                         pendingURL = url
                         presentation = nil

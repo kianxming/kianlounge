@@ -82,7 +82,7 @@ struct OMHPlanSection: View {
                     .foregroundStyle(.appPrimary)
                     .padding(.bottom, 8)
             }
-            OMHCheckRow(status: plan.displayStatus, text: plan.progressText, note: plan.deferredReason)
+            OMHCheckRow(status: plan.displayStatus, text: plan.progressText, note: plan.deferredReason, isMetadata: true)
                 .padding(.bottom, 4)
             if plan.shortened { OMHNote(text: String(omh: "Only part of the plan is shown.")) }
             ForEach(Array(plan.items.enumerated()), id: \.offset) { index, item in

@@ -169,7 +169,11 @@ parked and when it wakes, the handoff rendered with the existing
   - `/dag-ulw Retry <node> in <run>. First check omh_dag action=status run=<run>. If that node is still an open failure, use omh_dag action=repair with one new repair node and a changed strategy inside the original scope. Do not redefine the run or retry unrelated steps.`
   Put the prepared command first, including for **New OMH task**. Keep the
   previous draft after a blank line. Replace only a previously prepared OMH
-  command and keep the rest of the draft exactly once.
+  command and keep the rest of the draft exactly once. In Hermes, keep a
+  first-line `/dag-ulw` invocation ahead of quotes even after edits or before
+  the skill catalog loads. Other quoted commands keep the usual quote order.
+- Allow one skill expansion at a time. If the staged files change during
+  expansion, keep the draft and files for retry. Queue skills during a turn.
 
 ## Look
 
@@ -210,6 +214,8 @@ Animate state changes only, 140-180 ms. No animation with Reduce Motion.
   reports and their consent card and settings page; remove the tip, supporter,
   rating and star entries and cards; and the hosted push relay default. Point
   problem reports at nobody: keep only "copy support details".
+- Offer local reply alerts only in webui chats. Show the switch and its
+  search result when a webui server is saved or the switch is already on.
 - About page: say that OMH is an unofficial fork of Hermex by Uzair Ansar under
   the MIT licence, and that it is not made by the oh-my-hermes project. Keep
   `LICENSE` and all third-party notices.

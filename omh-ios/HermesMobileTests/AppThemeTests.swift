@@ -110,26 +110,34 @@ final class ResponseCompletionNotificationServiceTests: XCTestCase {
             for live in [false, true] {
                 let capabilities = NotificationCapabilities(push: push, liveActivities: live)
                 @MainActor func offers(_ title: String, target: SettingsTarget) -> Bool {
-                    SettingsSearchResult.matches(title, pages: [.notifications], includesHermes: true, notifications: capabilities)
+                    SettingsSearchResult.matches(title, pages: [.notifications], includesHermes: true,
+                                                 notifications: capabilities, showsLocalAlerts: false)
                         .contains { $0.page == .notifications && $0.target == target }
                 }
                 XCTAssertEqual(offers(String(localized: "Push notifications"), target: .push), push)
                 XCTAssertEqual(offers(String(localized: "Live Activity Excerpts"), target: .alerts), live)
-                XCTAssertTrue(offers(String(localized: "Response Complete Alerts"), target: .alerts))
+                XCTAssertFalse(offers(String(localized: "Response Complete Alerts"), target: .alerts))
             }
         }
     }
 
-    func testHermesLocalAlertsFollowTheSwitchWithoutPush() async {
-        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
-        for enabled in [true, false] {
-            let scheduled = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
-                .completed, sessionID: "tip", hermesProfile: "research", title: "Notes", server: serverA,
-                preferenceEnabled: enabled, sceneIsActive: false, isPushPaired: { _ in false }, scheduler: scheduler
-            )
-            XCTAssertEqual(scheduled, enabled)
+    func testPushNeedsBothARegistrarAndASupportedBuild() {
+        let identity = PushBuildIdentity(bundleID: "com.kianlounge.omh", environment: .sandbox)
+        XCTAssertFalse(NotificationCapabilities.installed(hasRegistrar: true, identity: nil).push)
+        XCTAssertFalse(NotificationCapabilities.installed(hasRegistrar: false, identity: identity).push)
+        XCTAssertTrue(NotificationCapabilities.installed(hasRegistrar: true, identity: identity).push)
+    }
+
+    func testLocalAlertSettingAndSearchNeedWebuiOrAnEnabledSwitch() {
+        let hermes = account(serverA, .hermes)
+        let webui = account(serverB, .webui)
+        for (servers, enabled, visible) in [([hermes], false, false), ([hermes], true, true), ([hermes, webui], false, true)] {
+            let shows = NotificationCapabilities.showsLocalAlerts(servers: servers, enabled: enabled)
+            XCTAssertEqual(shows, visible)
+            let results = SettingsSearchResult.matches(String(localized: "Response Complete Alerts"), pages: [.notifications],
+                                                       includesHermes: true, notifications: .current, showsLocalAlerts: shows)
+            XCTAssertEqual(results.contains { $0.page == .notifications && $0.target == .alerts }, visible)
         }
-        XCTAssertEqual(scheduler.scheduledRequests.map(\.hermesProfile), ["research"])
     }
 
     func testSchedulesAFailedRunInTheBackground() async {
