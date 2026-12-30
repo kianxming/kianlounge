@@ -873,25 +873,28 @@ struct HermesLostTurn: Equatable {
     func compress(focus: String?) async throws -> Compression {
         let runtime = try await attachForWrite()
         let attempt = engine.generation
-        let reply: BotJSON
+        let outcome: CompressionOutcome
         do {
-            reply = isCanonical
+            let reply = isCanonical
                 ? try await mutateOnce(.compress(focus: focus), runtime: runtime)
                 : try await writeOnce(.sessionCompress(runtime: runtime, focus: focus, profile: engine.target.profile),
                                       runtime: runtime)
+            outcome = handleCompressionReply(reply)
         } catch {
             if !(error is NotSent || error is BotSettingFailure || error is HermesFenceRefusal) { forgetHistoryUntilRebuild() }
             throw error
         }
-        if isCanonical {
-            let summary = reply["summary"]
-            switch reply["status"].text {
-            case "noop": return .unchanged([summary["headline"], summary["note"]].lazy.compactMap(Self.words).first)
-            case "preview": return .unchanged(Self.words(.string((reply["lines"].list ?? []).compactMap(\.text).joined(separator: "\n"))))
-            default:
-                guard reply["revision"].integer != nil else { forgetHistoryUntilRebuild(); throw BotFailure.unsupported }
-            }
-            let compacted = Compression.compacted(headline: Self.words(summary["headline"]), tokenLine: Self.words(summary["token_line"]))
+        switch outcome {
+        case .unchanged(let reason):
+            return .unchanged(reason)
+        case .pending(let reason):
+            compactionPending = true
+            return .unchanged(reason)
+        case .unsupported:
+            forgetHistoryUntilRebuild()
+            throw BotFailure.unsupported
+        case .compacted(let headline, let tokenLine):
+            let compacted = Compression.compacted(headline: headline, tokenLine: tokenLine)
             guard attempt == engine.generation else { return compacted }
             compactionPending = false
             historyRefresh?.cancel()
@@ -899,31 +902,45 @@ struct HermesLostTurn: Equatable {
             await showCompactedHistory(attempt: attempt)
             return compacted
         }
-        engine.adoptStoredKey(reply["info"]["stored_session_id"].text)
-        syncLiveActivityPushKey()
+    }
+
+    private enum CompressionOutcome {
+        case unchanged(String?)
+        case pending(String?)
+        case compacted(headline: String?, tokenLine: String?)
+        case unsupported
+    }
+
+    private static func compressionOutcome(_ reply: BotJSON, canonical: Bool) -> CompressionOutcome {
+        let status = reply["status"].text
         let summary = reply["summary"]
-        let reason = [reply["message"], summary["note"], summary["headline"]].lazy.compactMap(Self.words).first
-        switch reply["status"].text {
-        case "compressed" where reply["removed"].integer != 0:
-            break
-        case "compressed", "aborted":
-            return .unchanged(reason)
-        case "pending":
-            compactionPending = true
-            return .unchanged(reason)
-        case nil where reply["lock_held"].flag == true:
-            return .unchanged(reason)
-        default:
-            forgetHistoryUntilRebuild()
-            throw BotFailure.unsupported
+        if canonical {
+            if status == "noop" {
+                return .unchanged(words(summary["headline"]) ?? words(summary["note"]))
+            }
+            if status == "preview" {
+                let lines = (reply["lines"].list ?? []).compactMap(\.text).joined(separator: "\n")
+                return .unchanged(words(.string(lines)))
+            }
+            guard reply["revision"].integer != nil else { return .unsupported }
+        } else {
+            let reason = words(reply["message"]) ?? words(summary["note"]) ?? words(summary["headline"])
+            if status == "pending" { return .pending(reason) }
+            if status == "aborted" || (status == nil && reply["lock_held"].flag == true) { return .unchanged(reason) }
+            guard status == "compressed" else { return .unsupported }
+            if reply["removed"].integer == 0 { return .unchanged(reason) }
         }
-        let compacted = Compression.compacted(headline: Self.words(summary["headline"]), tokenLine: Self.words(summary["token_line"]))
-        guard attempt == engine.generation else { return compacted }
-        compactionPending = false
-        historyRefresh?.cancel()
-        history = HermesTranscriptHistory()
-        await showCompactedHistory(attempt: attempt)
-        return compacted
+        return .compacted(headline: words(summary["headline"]), tokenLine: words(summary["token_line"]))
+    }
+
+    private func handleCompressionReply(_ reply: BotJSON) -> CompressionOutcome {
+        let canonical = isCanonical
+        let outcome = Self.compressionOutcome(reply, canonical: canonical)
+        if !canonical {
+            engine.adoptStoredKey(reply["info"]["stored_session_id"].text)
+            syncLiveActivityPushKey()
+        }
+        return outcome
     }
 
     private func showCompactedHistory(attempt: Int) async {

@@ -1150,12 +1150,71 @@ import SwiftUI
         XCTAssertEqual(chat.writes("session.compress"), [])
     }
 
+    func testCanonicalCompressionPreviewAndNoopKeepHistory() async throws {
+        let chat = await openChat(runtime: "tip", history: [userRow("First")], snapshot: canonicalSnapshot(), canonical: true)
+        serveHistory([userRow("Later", id: 2)])
+        chat.host.next("session.mutate", .init(result: .object([
+            "status": .string("preview"), "lines": .array([.string("First line"), .null, .string("Second line")])
+        ])))
+        let preview = try await chat.turn.compress(focus: nil)
+        XCTAssertEqual(preview, .unchanged("First line\nSecond line"))
+
+        chat.host.next("session.mutate", .init(result: .object([
+            "status": .string("noop"), "summary": .object(["headline": .string(" "), "note": .string("Kept")])
+        ])))
+        let noop = try await chat.turn.compress(focus: nil)
+        XCTAssertEqual(noop, .unchanged("Kept"))
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1])
+    }
+
+    func testCanonicalCompressionWithARevisionReloadsHistory() async throws {
+        let chat = await openChat(runtime: "tip", history: [userRow("First")], snapshot: canonicalSnapshot(), canonical: true)
+        chat.host.next("session.mutate", .init(result: .object([
+            "revision": .number(3), "summary": .object(["headline": .string("Shorter"), "token_line": .string("400 tokens")])
+        ])))
+        serveHistory([userRow("Later", id: 2)])
+
+        let result = try await chat.turn.compress(focus: "API")
+
+        XCTAssertEqual(result, .compacted(headline: "Shorter", tokenLine: "400 tokens"))
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [2])
+        let sent = try XCTUnwrap(chat.writes("session.mutate").first)
+        XCTAssertEqual(sent["payload"]?["focus"], .string("API"))
+    }
+
+    func testCanonicalCompressionRefusedBeforeDispatchKeepsHistory() async throws {
+        let snapshot = canonicalSnapshot().replacing("revision", with: .null)
+        let chat = await openChat(runtime: "tip", history: [userRow("First")], snapshot: snapshot, canonical: true)
+        do {
+            _ = try await chat.turn.compress(focus: nil)
+            XCTFail("Expected a missing revision to prevent dispatch")
+        } catch let refusal as HermesChatTurnCoordinator.NotSent {
+            XCTAssertEqual(refusal.underlying as? BotFailure, .stale)
+        }
+        XCTAssertEqual(chat.writes("session.mutate"), [])
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, 1)
+    }
+
+    func testCanonicalCompressionFenceRefusalKeepsHistory() async throws {
+        let chat = await openChat(runtime: "tip", history: [userRow("First")], snapshot: canonicalSnapshot(), canonical: true)
+        let conflict = try canonical("canonical-mutations")["revision_conflict"]["error"]
+        chat.host.next("session.mutate", .init(error: conflict["code"].integer, data: conflict["data"]))
+        do {
+            _ = try await chat.turn.compress(focus: nil)
+            XCTFail("Expected a revision conflict")
+        } catch let refusal as HermesFenceRefusal {
+            XCTAssertEqual(refusal.reason, .revision)
+        }
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, 1)
+    }
+
     func testACanonicalCompressReplyWithoutARevisionFails() async throws {
-        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(), canonical: true)
+        let chat = await openChat(runtime: "tip", history: [userRow("First")], snapshot: canonicalSnapshot(), canonical: true)
         chat.host.always("session.mutate", .init(result: .object(["session_id": .string("tip"), "operation": .string("compress"),
                                                                   "status": .string("unexpected")])))
         do { _ = try await chat.turn.compress(focus: nil); XCTFail("an unreadable compaction reply was refused") }
         catch { XCTAssertEqual(error as? BotFailure, .unsupported) }
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, 0)
     }
 
     func testARefusedSignInIsNeverSentAgainUnasked() async {

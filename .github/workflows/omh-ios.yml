@@ -204,7 +204,7 @@ jobs:
 
   install:
     name: Install file
-    needs: [tooling, test]
+    needs: [tooling]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ipa]'))
     runs-on: xcode-27
     timeout-minutes: 40

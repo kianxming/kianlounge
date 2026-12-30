@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import HermesMobile
 
@@ -57,6 +58,7 @@ import XCTest
             XCTAssertEqual(chat.writes("session.compress").count, attempt + 1, name)
         }
         XCTAssertEqual(chat.pages.reads, reads, "nothing was compacted, so nothing is read")
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, threeTurns.count)
         XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1, 2, 3, 4, 5, 6])
     }
 
@@ -71,6 +73,60 @@ import XCTest
         XCTAssertEqual(result, .notDelivered)
         XCTAssertEqual(chat.model.sendErrorMessage, "Wait for the current reply to finish.")
         XCTAssertEqual(chat.writes("session.compress"), [])
+    }
+
+    func testCompressionOfAReplacedChatIsNotSent() async throws {
+        let chat = await openChat(threeTurns)
+        chat.turn.noteReplacedChat()
+        do {
+            _ = try await chat.turn.compress(focus: nil)
+            XCTFail("Expected the replaced chat to block compression")
+        } catch let refusal as HermesChatTurnCoordinator.NotSent {
+            XCTAssertTrue(refusal.followedReplacedChat)
+        }
+        XCTAssertEqual(chat.writes("session.compress"), [])
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, threeTurns.count)
+    }
+
+    func testAnUnknownCompressionStatusAdoptsTheKeyAndInvalidatesHistoryEvenWithALock() async {
+        let chat = await openChat(threeTurns)
+        chat.host.next("session.compress", .init(result: .object([
+            "status": .string("unexpected"), "lock_held": .bool(true),
+            "info": .object(["stored_session_id": .string("tip-2")])
+        ])))
+
+        await XCTAssertThrowsErrorAsync(try await chat.turn.compress(focus: nil), BotFailure.unsupported)
+
+        XCTAssertEqual(chat.turn.engine.storedKey, "tip-2")
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, 0)
+    }
+
+    func testCompressionWithoutARemovalCountReloadsHistory() async throws {
+        let chat = await openChat(threeTurns)
+        chat.host.next("session.compress", .init(result: .object(["status": .string("compressed")])))
+        chat.pages["tip"] = compactedTurns
+
+        let result = try await chat.turn.compress(focus: nil)
+
+        XCTAssertEqual(result, .compacted(headline: nil, tokenLine: nil))
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [7, 8, 3, 4, 10, 11])
+    }
+
+    func testCompressionThatLosesItsGenerationDuringKeyAdoptionKeepsHistory() async throws {
+        let chat = await openChat(threeTurns)
+        let engine = chat.turn.engine
+        let attempt = engine.generation
+        let reply = compressed(removed: 4, storedKey: "tip-2")
+        chat.host.next("session.compress", .init(result: reply))
+        withObservationTracking { _ = engine.storedKey } onChange: {
+            MainActor.assumeIsolated { engine.suspend() }
+        }
+
+        let result = try await chat.turn.compress(focus: nil)
+
+        XCTAssertNotEqual(engine.generation, attempt)
+        XCTAssertEqual(result, .compacted(headline: reply["summary"]["headline"].text, tokenLine: reply["summary"]["token_line"].text))
+        XCTAssertEqual(chat.turn.earlierHistoryOffset, threeTurns.count)
     }
 
     func testACompactionWhoseAnswerWasLostIsReadOnReturn() async {
