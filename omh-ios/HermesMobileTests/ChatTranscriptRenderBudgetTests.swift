@@ -600,17 +600,21 @@ final class ChatTranscriptReflowTests: XCTestCase {
 
         model.followLatch.isFollowing = false
         try await parkReader(in: window, onReply: "Answer 12.")
+        let parked = readerState(in: window, isFollowing: model.followLatch.isFollowing)
+        XCTAssertEqual(replyAtReadingLine(in: window)?.hasPrefix("Answer 12."), true, "Regular reader missed Answer 12. \(parked)")
+        XCTAssertFalse(model.followLatch.isFollowing, "Regular transcript re-armed follow. \(parked)")
         window.traitOverrides.horizontalSizeClass = .compact
         window.frame = CGRect(x: 0, y: 0, width: 430, height: 844)
         await settle(window) {
             self.transcriptScrollView(in: window) !== regular
                 && self.replyAtReadingLine(in: window)?.hasPrefix("Answer 12.") == true
         }
+        let rebuilt = readerState(in: window, isFollowing: model.followLatch.isFollowing)
         XCTAssertFalse(transcriptScrollView(in: window) === regular, "The chat wasn't rebuilt in the compact branch")
-        XCTAssertEqual(replyAtReadingLine(in: window)?.hasPrefix("Answer 12."), true, "The crossing moved the reader")
+        XCTAssertEqual(replyAtReadingLine(in: window)?.hasPrefix("Answer 12."), true, "The crossing moved the reader. \(rebuilt)")
         XCTAssertTrue(hosted.continuity.model === model, "The rebuilt chat made a new model")
         XCTAssertEqual(model.messages.count, loaded, "Crossing the width class dropped loaded history")
-        XCTAssertFalse(model.followLatch.isFollowing, "The rebuilt transcript's bottom re-armed follow")
+        XCTAssertFalse(model.followLatch.isFollowing, "The rebuilt transcript's bottom re-armed follow. \(rebuilt)")
     }
 
     func testEmptyChatOpeningKeepsTheActiveCommandSearch() async throws {
@@ -695,6 +699,15 @@ final class ChatTranscriptReflowTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: root.modelContainer(container).environment(auth))
         window.makeKeyAndVisible()
         return (window, continuity)
+    }
+
+    private func readerState(in window: UIWindow, isFollowing: Bool) -> String {
+        let prefix = replyAtReadingLine(in: window).map { String($0.prefix(32)) } ?? "nil"
+        let state = "readingLine=\(prefix), isFollowing=\(isFollowing)"
+        guard let scrollView = transcriptScrollView(in: window) else { return "\(state), scrollView=nil" }
+        return "\(state), contentOffset=\(scrollView.contentOffset), contentHeight=\(scrollView.contentSize.height)"
+            + ", boundsHeight=\(scrollView.bounds.height), adjustedInsets=\(scrollView.adjustedContentInset)"
+            + ", distanceFromBottom=\(distanceFromBottom(of: scrollView))"
     }
 
     private func parkReader(in window: UIWindow, onReply prefix: String) async throws {
