@@ -203,3 +203,40 @@ jobs:
             omh-ios/ci-logs
             omh-ios/TestResults.xcresult
           if-no-files-found: ignore
+
+  install:
+    name: Install file
+    needs: [tooling, test]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ipa]'))
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build unsigned iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild build -project HermesMobile.xcodeproj -scheme HermesMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO KEYCHAIN_ACCESS_GROUP= 2>&1 | tee install-build.log
+
+      - name: Package and check main app
+        run: python3 ci/package_ipa.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omh-iphone-app
+          path: omh-ios/OMH.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload install build log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: omh-install-log
+          path: omh-ios/install-build.log
+          retention-days: 5
