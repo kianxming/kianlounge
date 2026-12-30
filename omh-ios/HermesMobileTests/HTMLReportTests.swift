@@ -145,7 +145,7 @@ final class HTMLReportTests: XCTestCase {
     }
 
     func testTheTopFrameNeverNavigatesAndTappedLinksGoToTheRouter() throws {
-        let link = try XCTUnwrap(URL(string: "https://github.com/uzairansaruzi/hermex/issues/1623"))
+        let link = try XCTUnwrap(URL(string: "https://example.com"))
         let blank = try XCTUnwrap(URL(string: "about:blank"))
 
         XCTAssertEqual(HTMLReportNavigation.decision(for: blank, isMainFrame: true, isLinkTap: false, hasLoaded: false), .allow)

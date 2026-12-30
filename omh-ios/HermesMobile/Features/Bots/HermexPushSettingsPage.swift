@@ -5,6 +5,7 @@ import SwiftUI
     let offersPluginUpdate: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var provisioner: HermexPushProvisioner
+    @State private var relayAddress = ""
     @State private var isConfirmingEnable = false
     @State private var isConfirmingDisable = false
     @State private var isConfirmingUpdate = false
@@ -27,6 +28,8 @@ import SwiftUI
                 pushSettings
             } header: {
                 Text("Push · Current server")
+            } appFooter: {
+                Text(String(omh: "Push notifications require your own relay."))
             }
 
             sharedSections
@@ -52,9 +55,9 @@ import SwiftUI
             provisioner.leaveSettings()
         }
         .confirmationDialog("Set this Hermes host up for push?", isPresented: $isConfirmingEnable, titleVisibility: .visible) {
-            Button("Set up push") { Task { await provisioner.enable() } }
+            Button("Set up push") { Task { await provisioner.enable(relayAddress: relayAddress) } }
         } message: {
-            Text("If this host is not set up yet, Hermex installs the hermex-push plugin on it and restarts its gateway, interrupting work running there. A host that is already set up is only paired. Nothing happens until you tap this.")
+            Text("If this host is not set up yet, OMH installs the hermex-push plugin on it and restarts its gateway, interrupting work running there. A host that is already set up is only paired. Nothing happens until you tap this.")
         }
         .confirmationDialog("Turn off notifications for this server?", isPresented: $isConfirmingDisable, titleVisibility: .visible) {
             Button("Turn off notifications", role: .destructive) { Task { await provisioner.disable() } }
@@ -73,7 +76,7 @@ import SwiftUI
         .confirmationDialog("Restart Hermes?", isPresented: $isConfirmingRestart, titleVisibility: .visible) {
             Button("Restart", role: .destructive) { Task { await provisioner.restartHermes() } }
         } message: {
-            Text("Bot turns running on this host stop. Hermex reconnects when Hermes is back.")
+            Text("Bot turns running on this host stop. OMH reconnects when Hermes is back.")
         }
     }
 
@@ -112,16 +115,21 @@ import SwiftUI
                 .disabled(provisioner.isWorking)
                 .frame(minHeight: 44)
             if provisioner.notificationsOff {
-                notificationsOffRow(title: nil, message: String(localized: "Notifications are off for Hermex in iOS Settings."))
+                notificationsOffRow(title: nil, message: String(localized: "Notifications are off for OMH in iOS Settings."))
             }
         } else if provisioner.connection != nil {
+            TextField(String(omh: "Relay URL (if unset on the host)"), text: $relayAddress)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .disabled(provisioner.isWorking)
             Button(provisioner.isWorking ? String(localized: "Setting up…") : String(localized: "Turn on notifications…")) {
                 isConfirmingEnable = true
             }
             .disabled(provisioner.isWorking)
             .frame(minHeight: 44)
             if provisioner.notificationsOff {
-                notificationsOffRow(title: String(localized: "Notifications are off for Hermex"),
+                notificationsOffRow(title: String(localized: "Notifications are off for OMH"),
                                     message: String(localized: "Allow them in iOS Settings, then try again."))
             }
             if provisioner.showsSteps {
@@ -217,8 +225,8 @@ import SwiftUI
         switch card {
         case .status(.available(let loaded)):
             callout("arrow.up.circle.fill", tint: .blue, title: Text("Plugin update available"),
-                    message: loaded.map { Text("Your Hermes host has hermex-push \($0.description) loaded. This version of Hermex needs \(minimum) or newer.") }
-                        ?? Text("Your Hermes host has an older hermex-push. This version of Hermex needs \(minimum) or newer."),
+                    message: loaded.map { Text("Your Hermes host has hermex-push \($0.description) loaded. This version of OMH needs \(minimum) or newer.") }
+                        ?? Text("Your Hermes host has an older hermex-push. This version of OMH needs \(minimum) or newer."),
                     action: String(localized: "Update plugin…")) { isConfirmingUpdate = true }
         case .status(.newer(let loaded, _)):
             callout("arrow.up.circle", tint: .blue, title: Text("Plugin update available"),

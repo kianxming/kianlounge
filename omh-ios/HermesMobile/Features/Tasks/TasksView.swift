@@ -37,7 +37,6 @@ struct TasksView: View {
             .navigationTitle("Tasks")
             .editorNavigationBar()
             .preserveNavigationOnResize(while: viewModel.filter != .all || isShowingAllRecentRuns)
-            .onAppear { UsageReports.shared.record(.tasks) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {

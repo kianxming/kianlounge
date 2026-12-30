@@ -14,6 +14,41 @@ final class AppColorTests: XCTestCase {
         color.resolvedColor(with: traits(isDark: isDark))
     }
 
+    func testOMHIsFirstAndUsedForEachUnselectedMode() {
+        let defaults = UserDefaults.ephemeral()
+        XCTAssertEqual(ColorTheme.allCases.first, .omh)
+        let appearance = AppAppearanceSettings.stored(in: defaults)
+        XCTAssertEqual(appearance.lightTheme, .omh)
+        XCTAssertEqual(appearance.darkTheme, .omh)
+        XCTAssertEqual(appearance, AppAppearance.default)
+
+        defaults.set("default", forKey: AppAppearanceSettings.lightThemeKey)
+        XCTAssertEqual(AppAppearanceSettings.stored(in: defaults).darkTheme, .omh)
+        defaults.set("hermex", forKey: AppAppearanceSettings.darkThemeKey)
+        let stored = AppAppearanceSettings.stored(in: defaults)
+        XCTAssertEqual(stored.lightTheme, .default)
+        XCTAssertEqual(stored.darkTheme, .hermex)
+    }
+
+    func testOMHPaletteInBothAppearances() {
+        let light = ColorTheme.omh.palette(isDark: false)
+        XCTAssertEqual(light.canvas, UIColor(rgb: 0xFBF9FB))
+        XCTAssertEqual(light.surface, UIColor(rgb: 0xF2EDF1))
+        XCTAssertEqual(light.text, UIColor(rgb: 0x1D1A20))
+        XCTAssertEqual(light.textSecondary, UIColor(rgb: 0x69636E))
+        XCTAssertEqual(light.separator, UIColor(rgb: 0xE5DDE4))
+        XCTAssertEqual(light.accent, UIColor(rgb: 0xA83C80))
+        XCTAssertEqual(light.code, UIColor(rgb: 0xF2EDF1))
+        let dark = ColorTheme.omh.palette(isDark: true)
+        XCTAssertEqual(dark.canvas, UIColor(rgb: 0x0D0E11))
+        XCTAssertEqual(dark.surface, UIColor(rgb: 0x191B20))
+        XCTAssertEqual(dark.text, UIColor(rgb: 0xF3F4F6))
+        XCTAssertEqual(dark.textSecondary, UIColor(rgb: 0xA4A8B3))
+        XCTAssertEqual(dark.separator, UIColor(rgb: 0x2A2D35))
+        XCTAssertEqual(dark.accent, UIColor(rgb: 0xED8CCA))
+        XCTAssertEqual(dark.code, UIColor(rgb: 0x131418))
+    }
+
     func testEveryThemeMeetsTheContrastFloor() {
         for theme in themed {
             for isDark in [false, true] {

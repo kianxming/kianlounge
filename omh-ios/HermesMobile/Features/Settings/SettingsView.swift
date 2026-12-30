@@ -66,7 +66,7 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text(verbatim: "Hermex")
+                    Text(verbatim: "OMH")
                 }
 
                 Section {
@@ -212,7 +212,7 @@ private enum SettingsPage: Hashable {
         case .notifications: String(localized: "Notifications")
         case .general: String(localized: "General")
         case .alarms: String(localized: "Alarms and Timers")
-        case .about: String(localized: "About Hermex")
+        case .about: String(localized: "About OMH")
         case .server: String(localized: "Server")
         }
     }
@@ -236,7 +236,7 @@ enum SettingsTarget: Hashable {
     case thinking, messages, readingDirection, approvals
     case sending, dictation, controls
     case push, alerts, haptics, privacy
-    case version, diagnostics, support, acknowledgements
+    case version, diagnostics, acknowledgements
     case connection, hermes, sessions, mainPage, screen, offline, signOut, removeServer
 }
 
@@ -318,11 +318,9 @@ private struct SettingsSearchResult: Identifiable, Hashable {
         index(.general, .privacy, "Privacy")
         index(.general, .privacy, AppLock.shared.capability.method.settingsTitle, choices: [String(localized: "App lock"), String(localized: "Unlock")])
         index(.about, .version, "Version", "Build")
-        index(.about, .diagnostics, "Copy Support Details", "Diagnostics", "Report a Problem")
-        index(.about, .support, "Privacy Policy", "Usage Reports", "Support")
+        index(.about, .diagnostics, "Copy Support Details", "Diagnostics")
         index(.about, .acknowledgements, "Acknowledgements")
         if includesHermes {
-            index(.about, .diagnostics, "Troubleshoot with Hermes")
             index(.server, .connection, "Hermes connection", "URL")
             index(.server, .hermes, "Default Model", "Providers", "API Keys", "Plugins", "Connected Apps", "Device Access")
             index(.server, .sessions, "Archived Sessions", "Message Count", "Workspace", "Cron Sessions", "CLI and Messaging Sessions")

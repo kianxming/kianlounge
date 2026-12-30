@@ -78,7 +78,13 @@ struct PushPreferences: Codable, Equatable, Sendable {
 
     func pairing(for server: URL) throws -> PushPairing? {
         guard let value = try keychain.get(Self.key(for: server)) else { return nil }
-        return try? JSONDecoder().decode(PushPairing.self, from: Data(value.utf8))
+        return Self.decode(value)
+    }
+
+    private static func decode(_ value: String) -> PushPairing? {
+        guard let pairing = try? JSONDecoder().decode(PushPairing.self, from: Data(value.utf8)),
+              HermexPushPlugin.relayURL(pairing.relayURL.absoluteString) != nil else { return nil }
+        return pairing
     }
 
     func save(_ pairing: PushPairing, for server: URL) throws {
@@ -95,7 +101,7 @@ struct PushPreferences: Codable, Equatable, Sendable {
         for key in keychain.allKeys() {
             guard let scope = Self.scope(fromKey: key), let server = URL(string: scope),
                   let value = try keychain.get(key),
-                  let pairing = try? JSONDecoder().decode(PushPairing.self, from: Data(value.utf8))
+                  let pairing = Self.decode(value)
             else { continue }
             result[server] = pairing
         }

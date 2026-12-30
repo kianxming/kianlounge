@@ -152,11 +152,11 @@ enum KanbanDispatchAccessibility {
         switch state.phase {
         case .refused:
             parts.append(
-                String(localized: "The server refused this Dispatcher request. Hermex did not retry it.")
+                String(localized: "The server refused this Dispatcher request. OMH did not retry it.")
             )
         case .outcomeUncertain:
             parts.append(
-                String(localized: "Hermex refreshed the Board, but cannot prove whether workers started. Review the current Board before running Dispatcher again.")
+                String(localized: "OMH refreshed the Board, but cannot prove whether workers started. Review the current Board before running Dispatcher again.")
             )
         case .boardUnavailable:
             parts.append(String(localized: "This Board no longer exists. Choose another Board."))

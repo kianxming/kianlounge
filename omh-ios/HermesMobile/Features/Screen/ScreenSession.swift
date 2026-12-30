@@ -183,8 +183,6 @@ enum HermexScreenPlugin {
     static let name = "hermex-screen"
     static let installIdentifier = "uzairansaruzi/hermex-screen"
     static let pinnedCommit = "463935999b5bfa11e7a25585869a387f804625e7"
-    static let releaseURL = URL(string: "https://raw.githubusercontent.com/uzairansaruzi/hermex-screen/main/release.json")!
-    @MainActor static let latestRelease = HermexLatestRelease(url: releaseURL, parse: HermexScreenRelease.init(pointer:))
 
     enum State: Equatable {
         case live
@@ -206,19 +204,6 @@ enum HermexScreenPlugin {
             default: return nil
             }
         }
-    }
-}
-
-struct HermexScreenRelease: Equatable, Sendable {
-    let version: HermexPluginVersion
-    let commit: String
-
-    init?(pointer: Data) {
-        let body = (try? JSONDecoder().decode(BotJSON.self, from: pointer)) ?? .null
-        guard let version = body["version"].text.flatMap(HermexPluginVersion.init),
-              let commit = body["commit"].text, commit.count == 40, commit.allSatisfy(\.isHexDigit) else { return nil }
-        self.version = version
-        self.commit = commit
     }
 }
 
@@ -299,7 +284,6 @@ struct HermexScreenRelease: Equatable, Sendable {
         var removesFromItsProfile = false
         var lockPoll: Duration = .seconds(20)
         var takesOverWhenLive = false
-        var latestRelease: @MainActor () async -> HermexScreenRelease? = { await HermexScreenPlugin.latestRelease.latest() }
     }
 
     let profile: String
@@ -312,7 +296,6 @@ struct HermexScreenRelease: Equatable, Sendable {
     var notice: Notice?
     private(set) var isAskingStillThere = false
     private(set) var latchedModifiers: Set<ScreenKey> = []
-    private(set) var pluginUpdate: HermexScreenRelease?
     @ObservationIgnored let frames = ScreenFrameStore()
 
     @ObservationIgnored private let server: URL
@@ -505,7 +488,7 @@ struct HermexScreenRelease: Equatable, Sendable {
         }
         guard owner == generation else { throw CancellationError() }
         if state != .live { settleBlockedControl(stock.lease) }
-        offerUpdate(over: state == .live ? loaded : nil, owner)
+        checkForPendingRestart(over: state == .live ? loaded : nil, owner)
         switch state {
         case .live: break
         case .notInstalled:
@@ -561,23 +544,15 @@ struct HermexScreenRelease: Equatable, Sendable {
         return .pluginNeedsRestart(canRestart: routes?.routes.contains("POST /restart") == true && !client.http.servesWebapp)
     }
 
-    private func offerUpdate(over loaded: HermexPluginVersion?, _ owner: Int) {
+    private func checkForPendingRestart(over loaded: HermexPluginVersion?, _ owner: Int) {
         updateCheck?.cancel()
-        if let offer = pluginUpdate, loaded.map({ offer.version > $0 }) != true { pluginUpdate = nil }
         guard let loaded else { return }
-        let latest = options.latestRelease
         updateCheck = Task { [weak self] in
-            let release = await latest()
-            guard !Task.isCancelled, let self else { return }
-            let offer = release.flatMap { $0.version > loaded ? $0 : nil }
-            let installed = offer == nil ? nil : await installedPluginVersion()
-            guard !Task.isCancelled, owner == generation else { return }
-            if installed.map({ $0 > loaded }) == true {
-                pluginUpdate = nil
+            guard let self, let installed = await installedPluginVersion(),
+                  !Task.isCancelled, owner == generation else { return }
+            if installed > loaded {
                 await awaitRestart(owner)
-                return
             }
-            if pluginUpdate != offer { pluginUpdate = offer }
         }
     }
 
@@ -731,36 +706,15 @@ struct HermexScreenRelease: Equatable, Sendable {
     }
 
     func installPlugin() {
-        let latest = options.latestRelease
         runPluginAction { dashboard in
-            let commit = await latest()?.commit ?? HermexScreenPlugin.pinnedCommit
             try Task.checkCancellation()
-            try await dashboard.installPlugin(identifier: HermexScreenPlugin.installIdentifier, ref: commit)
-            return nil
-        }
-    }
-
-    func updatePlugin() {
-        guard let release = pluginUpdate else { return }
-        let hold = hold
-        runPluginAction { [self] dashboard in
-            try await handBackBeforeChangingPlugin(hold)
-            guard let loaded = try await pluginState().loaded, release.version > loaded else {
-                pluginUpdate = nil
-                return nil
-            }
-            if await installedPluginVersion().map({ $0 > loaded }) != true {
-                try await dashboard.installPlugin(identifier: HermexScreenPlugin.installIdentifier, ref: release.commit)
-            }
-            pluginUpdate = nil
-            return await restartPhase()
+            try await dashboard.installPlugin(identifier: HermexScreenPlugin.installIdentifier, ref: HermexScreenPlugin.pinnedCommit)
         }
     }
 
     func restartForPlugin() {
         runPluginAction { dashboard in
             try await dashboard.restartHermes()
-            return nil
         }
     }
 
@@ -773,7 +727,6 @@ struct HermexScreenRelease: Equatable, Sendable {
             } else {
                 try await dashboard.removePlugin(HermexScreenPlugin.name)
             }
-            return nil
         }
     }
 
@@ -785,7 +738,7 @@ struct HermexScreenRelease: Equatable, Sendable {
         options.holds.save(nil, server: server, profile: profile)
     }
 
-    private func runPluginAction(_ action: @escaping (BotDashboardClient) async throws -> Phase?) {
+    private func runPluginAction(_ action: @escaping (BotDashboardClient) async throws -> Void) {
         stopStream()
         updateCheck?.cancel()
         set(.pluginBusy)
@@ -794,9 +747,9 @@ struct HermexScreenRelease: Equatable, Sendable {
         stream = Task { [weak self] in
             guard let self else { return }
             do {
-                let settled = try await action(BotDashboardClient(http: self.client.http))
+                try await action(BotDashboardClient(http: self.client.http))
                 guard owner == self.generation else { return }
-                if let settled { self.set(settled) } else { self.open() }
+                self.open()
             } catch {
                 guard owner == self.generation else { return }
                 self.notice = .pluginActionFailed

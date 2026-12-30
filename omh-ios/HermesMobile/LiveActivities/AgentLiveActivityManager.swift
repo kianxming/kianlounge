@@ -771,7 +771,6 @@ final class AgentLiveActivityManager: AgentLiveActivityManaging {
                 pushType: wantsPushToken ? .token : nil
             )
             activity = requestedActivity
-            UsageReports.shared.record(.liveActivity)
             observePush(requestedActivity)
             if let latestState = currentState, latestState != state {
                 await requestedActivity.update(

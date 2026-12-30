@@ -33,8 +33,8 @@ final class AppIntentNewChatTests: XCTestCase {
         let plain = try XCTUnwrap(HermesDeepLink.newChatURL)
         let control = try XCTUnwrap(HermesDeepLink.fromControl(plain))
         XCTAssertTrue(HermesDeepLink.isNewChatURL(control))
-        XCTAssertTrue(HermesDeepLink.isFromControl(control))
-        XCTAssertFalse(HermesDeepLink.isFromControl(plain))
+        let items = try XCTUnwrap(URLComponents(url: control, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertTrue(items.contains(HermesDeepLink.controlSourceItem))
     }
 
     @MainActor

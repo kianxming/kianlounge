@@ -31,7 +31,7 @@ final class NetworkPathMonitor {
                 }
             }
         }
-        monitor.start(queue: DispatchQueue(label: "com.uzairansar.hermesmobile.network-path"))
+        monitor.start(queue: DispatchQueue(label: "com.kianlounge.omh.network-path"))
         self.monitor = monitor
     }
 

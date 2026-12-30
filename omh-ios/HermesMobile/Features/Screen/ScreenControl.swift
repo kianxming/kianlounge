@@ -164,7 +164,7 @@ enum ScreenIdleNotification {
         guard interval > 0 else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "You still hold \(title)'s screen")
-        content.body = String(localized: "The bot is paused. Open Hermex to hand control back.")
+        content.body = String(localized: "The bot is paused. Open OMH to hand control back.")
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: identifier(server: server, profile: profile), content: content, trigger: trigger))

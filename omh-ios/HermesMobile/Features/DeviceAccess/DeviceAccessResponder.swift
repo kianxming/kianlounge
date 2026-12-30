@@ -115,7 +115,7 @@ import Foundation
     private func answer(_ request: DeviceAccessRequest, in batch: Batch) async -> DeviceAccessAnswer? {
         let share = batch.standing.share
         guard let grant = Self.grants[request.operation], let area = grant.split(separator: ".").first.map(String.init).flatMap(DeviceAccessArea.init)
-        else { return .unavailable("Hermex cannot do this yet.") }
+        else { return .unavailable("OMH cannot do this yet.") }
         guard share.grants.contains(grant) else { return Self.notShared }
         if let earlier = earlierAnswer(to: request) { return earlier }
         guard access.sources[area].permission == .granted, let credential = access.credential(server: server) else { return Self.turnedOff }
@@ -144,7 +144,7 @@ import Foundation
     private func earlierAnswer(to request: DeviceAccessRequest) -> DeviceAccessAnswer? {
         switch access.write(request.id, server: server) {
         case .answered(let answer): answer
-        case .unfinished: .failed("Hermex may have already done this. Check before trying again.")
+        case .unfinished: .failed("OMH may have already done this. Check before trying again.")
         case .new: nil
         }
     }
@@ -156,7 +156,7 @@ import Foundation
         case .refused(let answer): return answer
         case .ready(let save):
             do { try access.startWrite(request.id, server: server) } catch {
-                return .failed("Hermex could not record this action, so it did nothing.")
+                return .failed("OMH could not record this action, so it did nothing.")
             }
             let answer = await save()
             access.finishWrite(request.id, with: answer, server: server)
@@ -164,8 +164,8 @@ import Foundation
         }
     }
 
-    private static let notShared = DeviceAccessAnswer.unavailable("This is not shared with this agent. The user can share it in Hermex under Settings, Device Access.")
-    private static let turnedOff = DeviceAccessAnswer.unavailable("Hermex does not have this permission in iOS Settings.")
+    private static let notShared = DeviceAccessAnswer.unavailable("This is not shared with this agent. The user can share it in OMH under Settings, Device Access.")
+    private static let turnedOff = DeviceAccessAnswer.unavailable("OMH does not have this permission in iOS Settings.")
 }
 
 extension DeviceAccess {

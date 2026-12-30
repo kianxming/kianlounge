@@ -119,7 +119,7 @@ final class ListenRemoteControlController: ListenRemoteControlControlling {
     func update(_ snapshot: ListenNowPlayingSnapshot) {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: snapshot.title,
-            MPMediaItemPropertyArtist: "Hermex",
+            MPMediaItemPropertyArtist: "OMH",
             MPMediaItemPropertyPlaybackDuration: max(0, snapshot.duration),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, snapshot.elapsedTime),
             MPNowPlayingInfoPropertyPlaybackRate: snapshot.isPlaying ? snapshot.speed.rawValue : 0,
@@ -675,7 +675,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
     private var activeListenPlayerID: ObjectIdentifier?
     @ObservationIgnored private(set) var listenPreparationTask: Task<Void, Never>?
     private var activeListenRequestID: UUID?
-    private var listenPlaybackTitle = String(localized: "Hermex response")
+    private var listenPlaybackTitle = String(localized: "OMH response")
     private(set) var listenPlaybackPhase: ListenPlaybackPhase = .idle
     private(set) var listenPlaybackElapsedTime: TimeInterval = 0
     private(set) var listenPlaybackDuration: TimeInterval = 0
@@ -4196,7 +4196,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         case .alias(let target):
             let line = invocation.argument.isEmpty ? "/\(target)" : "/\(target) \(invocation.argument)"
             guard !followsAlias, let next = BotSlashCatalog.invocation(in: line) else {
-                return notDelivered(String(localized: "/\(name) points to another alias, so Hermex didn't run it."))
+                return notDelivered(String(localized: "/\(name) points to another alias, so OMH didn't run it."))
             }
             return await runHermesSlashCommand(next, line: line, on: hermes, followsAlias: true, modelContext: modelContext)
         }
@@ -4523,7 +4523,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         }
         guard HermesModelCatalog.effortLevels.contains(level) else {
             if Self.hermesReasoningDisplayArgs.contains(level) {
-                return .unsupported(friendlyMessage: String(localized: "On a Hermes host, /reasoning \(level) changes display settings for every client, so Hermex doesn't send it."))
+                return .unsupported(friendlyMessage: String(localized: "On a Hermes host, /reasoning \(level) changes display settings for every client, so OMH doesn't send it."))
             }
             return .unsupported(friendlyMessage: String(localized: "Unknown reasoning level: \(level)."))
         }
@@ -7161,7 +7161,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
     }
 
     private func beginListenPlaybackPreparation(for context: MessageActionContext) {
-        listenPlaybackTitle = String(localized: "Hermex response \(context.visibleIndex + 1)")
+        listenPlaybackTitle = String(localized: "OMH response \(context.visibleIndex + 1)")
         listenPlaybackPhase = .loading
     }
 

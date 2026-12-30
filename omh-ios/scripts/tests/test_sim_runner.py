@@ -92,7 +92,7 @@ class SimulatorRunnerTests(unittest.TestCase):
             elif self.is_lost_launch():
                 summary = dict(passedTests=0, failedTests=1, skippedTests=0, testFailures=[
                     dict(failureText=runner.LAUNCH_FAILURE + ". (Underlying Error: Simulator device failed to launch "
-                                     "com.uzairansar.hermesmobile. No such process.)")])
+                                     "com.kianlounge.omh. No such process.)")])
             else:
                 summary = dict(passedTests=5, failedTests=self.failed,
                                skippedTests=1, testFailures=[])

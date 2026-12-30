@@ -746,25 +746,6 @@ import Observation
         XCTAssertTrue(list.providerMissing)
     }
 
-    func testHostIdleCheckReadsTheHostFresh() async {
-        let wire = HermesSessionListWire()
-        wire.pages["default"] = [0: page([HermesSessionRow(id: "a")])]
-        let list = makeList(wire)
-        let notLive = await list.hermesHostIsIdle()
-        XCTAssertNil(notLive)
-
-        await list.openHermes()
-        wire.active = [live("a", "idle")]
-        let idle = await list.hermesHostIsIdle()
-        XCTAssertEqual(idle, true)
-        wire.active = [live("elsewhere", "working")]
-        let busy = await list.hermesHostIsIdle()
-        XCTAssertEqual(busy, false)
-        wire.active = [live("a", "paused")]
-        let unknown = await list.hermesHostIsIdle()
-        XCTAssertEqual(unknown, false, "a status the app doesn't know is not idle")
-    }
-
     func testWaitingRowsLiftIntoNeedsYouUntilAnswered() async {
         let wire = HermesSessionListWire()
         wire.pages["default"] = [0: page([

@@ -134,7 +134,6 @@ final class ChatStreamCoordinator {
     private let client: APIClient
     private let streamClient: SSEStreamingClient
     private let liveActivityManager: any AgentLiveActivityManaging
-    private let ratingPromptState: RatingPromptState
     private let timing: ChatStreamCoordinatorTiming
     private let reconnectDelay: ChatStreamReconnectDelay
     private let isNetworkAvailable: @MainActor () -> Bool
@@ -188,7 +187,6 @@ final class ChatStreamCoordinator {
         liveActivityManager: any AgentLiveActivityManaging,
         showsLiveActivityResponseExcerpts: Bool,
         timing: ChatStreamCoordinatorTiming = .standard,
-        ratingPromptState: RatingPromptState? = nil,
         reconnectDelay: @escaping ChatStreamReconnectDelay = ChatStreamReconnectBackoff.standardDelay,
         isNetworkAvailable: @escaping @MainActor () -> Bool = { NetworkPathMonitor.shared.isSatisfied }
     ) {
@@ -199,8 +197,6 @@ final class ChatStreamCoordinator {
         self.timing = timing
         self.reconnectDelay = reconnectDelay
         self.isNetworkAvailable = isNetworkAvailable
-        self.ratingPromptState = ratingPromptState ?? .shared
-        self.ratingPromptState.register(self, server: client.baseURL)
     }
 
     func attach(delegate: any ChatStreamCoordinatorDelegate) {
@@ -955,9 +951,6 @@ final class ChatStreamCoordinator {
     }
 
     private func completeCurrentResponse(needsTranscriptRefresh: Bool, completedStreamID: String? = nil) {
-        if !hasCompletedCurrentResponse {
-            ratingPromptState.recordCompletedResponse()
-        }
         runGeneration &+= 1
         invalidateReconnectTask()
         liveActivityManager.end(status: .complete, activity: String(localized: "Response complete"), errorSummary: nil)

@@ -473,7 +473,7 @@ final class PluginsModel {
 
     private static func message(for error: Error) -> String {
         if case BotFailure.rejected(-32601) = error {
-            return String(localized: "This Hermes host can't manage plugins from Hermex. Update Hermes on the host, then try again.")
+            return String(localized: "This Hermes host can't manage plugins from OMH. Update Hermes on the host, then try again.")
         }
         return error.localizedDescription
     }

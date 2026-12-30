@@ -38,7 +38,7 @@ import SwiftUI
     func openRecoveryChat(blockers: [String], server: URL, inbox: URL? = HermesShareDraft.containerURL()) throws {
         let who = profile.map { "the \($0) Profile's chats" } ?? "chats on every Profile but \(Self.servedProfile)"
         let prompt = """
-        Hermex, the iPhone app I use to reach you, can't open \(who) on this host: its gateway \
+        OMH, the iPhone app I use to reach you, can't open \(who) on this host: its gateway \
         serves only one Profile. The host says:
 
         \(blockers.joined(separator: "\n\n"))
@@ -197,7 +197,7 @@ struct ServeEveryProfileView: View {
             Button("Cancel", role: .cancel) {}
             Button("Restart and Serve Every Profile", role: .destructive) { model.migrate() }
         } message: {
-            Text("Running work on every Profile stops, and bots go quiet until the gateway is back. Hermex reconnects when it is.")
+            Text("Running work on every Profile stops, and bots go quiet until the gateway is back. OMH reconnects when it is.")
         }
         .troubleshootingFailureAlert($recoveryFailure)
     }
@@ -219,7 +219,7 @@ struct ServeEveryProfileView: View {
             } header: {
                 Text("\(bot.platformName) bot")
             } footer: {
-                Text("\(bot.keeper) answers on \(bot.platformName) today. Hermex removes \(bot.keys.formatted(.list(type: .and))) from \(model.loser(of: bot)).")
+                Text("\(bot.keeper) answers on \(bot.platformName) today. OMH removes \(bot.keys.formatted(.list(type: .and))) from \(model.loser(of: bot)).")
             }
         }
         if !plan.duplicateBots.isEmpty {
@@ -247,7 +247,7 @@ struct ServeEveryProfileView: View {
             } header: {
                 Text("What blocks it")
             } footer: {
-                Text("Hermex can’t fix this from the phone. The agent on \(ServeEveryProfileModel.servedProfile) can explain it and propose commands for you to run on the host. Hermex asks it not to read secrets or restart the gateway. Then check again.")
+                Text("OMH can’t fix this from the phone. The agent on \(ServeEveryProfileModel.servedProfile) can explain it and propose commands for you to run on the host. OMH asks it not to read secrets or restart the gateway. Then check again.")
             }
         }
         if !plan.isBlocked {

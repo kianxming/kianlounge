@@ -17,7 +17,7 @@ struct DeviceHealthSections: View {
         }
         if isLogging, !model.refusedLogging.isEmpty {
             Section {
-                Text("Some categories are off for Hermex in Health")
+                Text("Some categories are off for OMH in Health")
                 if let url = URL(string: "x-apple-health://") { Link("Open Health", destination: url) }
             }
         }

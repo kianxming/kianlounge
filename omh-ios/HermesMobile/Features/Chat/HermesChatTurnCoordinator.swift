@@ -178,7 +178,6 @@ struct HermesLostTurn: Equatable {
     private let isNetworkAvailable: @MainActor () -> Bool
     @ObservationIgnored private let previewLimit: Int
     @ObservationIgnored private let liveActivities: (any AgentLiveActivityManaging)?
-    @ObservationIgnored private let ratingPromptState: RatingPromptState
     @ObservationIgnored private var liveActivity: (sessionID: String, turn: String, bot: AgentRunActivityBot?,
                                                    pushSessionID: String?)?
     @ObservationIgnored private let writeBotAvatar: (@MainActor (BotProfile, BotDestination) -> String?)?
@@ -194,11 +193,9 @@ struct HermesLostTurn: Equatable {
          writeBotAvatar: (@MainActor (BotProfile, BotDestination) -> String?)? = nil,
          isNetworkAvailable: @escaping @MainActor () -> Bool = { NetworkPathMonitor.shared.isSatisfied },
          previewLimit: Int = BotArtifactBuffer.maximumBytes,
-         ratingPromptState: RatingPromptState? = nil,
          noticeTimer: HermesHostNotices.Timer? = nil) {
         self.engine = engine
         self.previewLimit = previewLimit
-        self.ratingPromptState = ratingPromptState ?? .shared
         let policy = HermesChatPolicy(target: engine.target, botChatRoot: botChatRoot)
         self.policy = policy
         self.liveActivities = liveActivities
@@ -229,7 +226,6 @@ struct HermesLostTurn: Equatable {
         settings.onRosterRead = { [weak self] in self?.botRosterDidChange() }
         settings.onAvatarsChange = { [weak self] in self?.botPictureDidChange() }
         activity.delegatedWork.onWorkersChanged = { [weak self] in self?.syncBotWorkSummary() }
-        self.ratingPromptState.register(self, server: engine.server)
     }
 
     deinit {
@@ -1065,7 +1061,6 @@ struct HermesLostTurn: Equatable {
                                         endedWhileWatching: endedAt != nil)
         completionArrivedLive = endSeenAt != nil
         if ending == .completed {
-            ratingPromptState.recordCompletedResponse()
             successfulResponseCompletion = .init(streamID: streamID, needsTranscriptRefresh: false)
             delegate?.streamCoordinatorApplyDone(DoneStreamEvent())
         }

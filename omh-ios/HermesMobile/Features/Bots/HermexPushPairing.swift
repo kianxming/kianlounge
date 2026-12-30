@@ -1,26 +1,14 @@
+import CryptoKit
 import Foundation
 
 enum HermexPushPlugin {
     static let relayURLEnvironmentKey = "HERMEX_PUSH_RELAY_URL"
     static let name = "hermex-push"
     static let installIdentifier = "https://github.com/uzairansaruzi/hermex-push.git/plugin"
-    static let defaultRelayURL = URL(string: "https://hermex-relay.hermex-relay.workers.dev")!
-    static let releaseManifestURL = URL(string: "https://raw.githubusercontent.com/uzairansaruzi/hermex-push/main/plugin/plugin.yaml")!
     static let minimumVersion = HermexPluginVersion("0.8.2")!
-    @MainActor static let latestRelease = HermexLatestRelease(url: releaseManifestURL, parse: releasedVersion(manifest:))
 
     static func loadedVersion(_ body: BotJSON) -> HermexPluginVersion? {
         body["plugin_version"].text.flatMap(HermexPluginVersion.init)
-    }
-
-    static func releasedVersion(manifest: Data) -> HermexPluginVersion? {
-        String(decoding: manifest, as: UTF8.self).split(whereSeparator: \.isNewline).lazy
-            .compactMap { line -> HermexPluginVersion? in
-                guard line.hasPrefix("version:") else { return nil }
-                let value = line.dropFirst("version:".count).trimmingCharacters(in: .whitespaces)
-                return HermexPluginVersion(value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")))
-            }
-            .first
     }
 
     static func isOnDisk(hub body: BotJSON) -> Bool? {
@@ -43,19 +31,25 @@ enum HermexPushPlugin {
     }
 
     static func pairing(_ body: BotJSON) throws -> PushPairing {
+        guard let address = body["relay_url"].text, let url = relayURL(address) else { throw HermexPushFailure.relayRequired }
         guard let install = body["install_key"].text,
-              let preview = body["preview_key"].text, Data(base64Encoded: preview)?.count == 32,
-              let address = body["relay_url"].text, let url = relayURL(address)
+              let preview = body["preview_key"].text, Data(base64Encoded: preview)?.count == 32
         else { throw HermexPushFailure.unusablePairing }
         let pairing = PushPairing(relayURL: url, installKey: install, previewKey: preview)
         guard pairing.hasWellFormedInstallKey else { throw HermexPushFailure.unusablePairing }
         return pairing
     }
 
+    private static let retiredRelayHostSHA256 = "+JfMKfHbD/4XOxyJGCiIp+z+qErGAj+AlRyrSKv2/p8="
+
     static func relayURL(_ text: String) -> URL? {
         guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
+        else { return nil }
+        let normalizedHost = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !normalizedHost.isEmpty,
+              Data(SHA256.hash(data: Data(normalizedHost.utf8))).base64EncodedString() != retiredRelayHostSHA256
         else { return nil }
         let scheme = parts.scheme?.lowercased()
         let isLoopback = ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
@@ -68,14 +62,16 @@ enum HermexPushPlugin {
 }
 
 enum HermexPushFailure: Error, Equatable, LocalizedError {
-    case unusablePairing, pairingUnavailable, noConnection
+    case relayRequired, unusablePairing, pairingUnavailable, noConnection
     case pluginLeftOff
     var errorDescription: String? {
         switch self {
         case .pluginLeftOff:
             return String(localized: "Hermes still has the plugin turned off, so notifications stop when Hermes restarts. Try again to turn it back on.")
+        case .relayRequired:
+            return String(omh: "Push notifications require your own relay.")
         case .unusablePairing:
-            return String(localized: "This Hermes host returned pairing keys Hermex cannot use. Update the hermex-push plugin.")
+            return String(localized: "This Hermes host returned pairing keys OMH cannot use. Update the hermex-push plugin.")
         case .pairingUnavailable:
             return String(localized: "The plugin did not answer after the restart. Check that Hermes came back up, then try again.")
         case .noConnection:
@@ -109,41 +105,6 @@ struct HermexPushHostListing: Equatable, Sendable {
 }
 
 enum HermexPushRouteMissing: Error, Equatable { case pluginOff, notMounted }
-
-private let releaseSession: URLSession = {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.httpShouldSetCookies = false
-    configuration.urlCache = nil
-    configuration.timeoutIntervalForResource = 10
-    return URLSession(configuration: configuration)
-}()
-
-@MainActor final class HermexLatestRelease<Release: Sendable> {
-    private let url: URL
-    private let parse: (Data) -> Release?
-    private let download: @Sendable (URL) async -> Data?
-    private let now: @MainActor () -> ContinuousClock.Instant
-    private var checked: (release: Release, at: ContinuousClock.Instant)?
-
-    init(url: URL, parse: @escaping (Data) -> Release?, download: (@Sendable (URL) async -> Data?)? = nil,
-         now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
-        self.url = url
-        self.parse = parse
-        self.download = download ?? { url in
-            guard let (data, response) = try? await releaseSession.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return data
-        }
-        self.now = now
-    }
-
-    func latest() async -> Release? {
-        if let checked, now() - checked.at < HermexPushUpdateOffers.recheckInterval { return checked.release }
-        guard let read = await download(url).flatMap(parse) else { return checked?.release }
-        checked = (read, now())
-        return read
-    }
-}
 
 struct HermexPluginVersion: Comparable, Sendable, CustomStringConvertible {
     let description: String

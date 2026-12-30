@@ -202,7 +202,7 @@ struct HermesPluginStakes: Equatable, Sendable {
     func warning(for plugin: HermesPlugin, turningOn: Bool) -> String? {
         if plugin.category == "dashboard_auth" {
             if plugin.key == "dashboard_auth/basic", !turningOn {
-                return String(localized: "This is the password sign-in for this server. Hermex signs in with it, so turning it off can lock this iPhone out until you fix it on the host.")
+                return String(localized: "This is the password sign-in for this server. OMH signs in with it, so turning it off can lock this iPhone out until you fix it on the host.")
             }
             return String(localized: "This changes how people sign in to this server. It can lock this iPhone out until you fix it on the host.")
         }
@@ -213,7 +213,7 @@ struct HermesPluginStakes: Equatable, Sendable {
         }
         guard !turningOn else { return nil }
         if plugin.key == "hermex-push" {
-            return String(localized: "Hermex notifications from this Profile stop until you turn this back on.")
+            return String(localized: "OMH notifications from this Profile stop until you turn this back on.")
         }
         if plugin.category == "platforms" {
             guard let connectedPlatforms else {

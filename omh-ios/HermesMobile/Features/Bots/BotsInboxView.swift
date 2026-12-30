@@ -155,7 +155,6 @@ import SwiftUI
             updateSignIn()
         }
         .id(ObjectIdentifier(reader))
-        .onAppear { UsageReports.shared.record(.bots) }
         .onChange(of: inbox.selection.roomDraft, initial: true) { inbox.adoptRoomDraft(in: reader) }
     }
 
@@ -460,7 +459,7 @@ import SwiftUI
             }, continuity: inbox.selection.chatContinuity)
             .modifier(HermesUpdateSignInModifier { inbox.noteRejectedSignIn(connection); inbox.selection.profile = nil; updateSignIn() })
             .id(ChatIdentity(profile: profile.id, connection: connection.id, continuity: ObjectIdentifier(inbox.selection.chatContinuity)))
-            .onAppear { inbox.markSeen(profile); UsageReports.shared.record(.bots) }
+            .onAppear { inbox.markSeen(profile) }
             .onDisappear { inbox.noteReturn(from: profile) }
             .modifier(BotScreenOpenerModifier(isOffered: canOpenScreen) { takingOver in openScreen(profile, takingOver: takingOver) })
         }

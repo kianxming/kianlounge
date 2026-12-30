@@ -337,7 +337,7 @@ struct HermesDelegatedWorkInlineView: View, Equatable {
                     }
                 }
             } message: {
-                Text("This stops this delegated worker now. Hermex cannot resume it. The parent and sibling workers keep running.")
+                Text("This stops this delegated worker now. OMH cannot resume it. The parent and sibling workers keep running.")
             }
             .alert("Steer worker", isPresented: Binding(isPresenting: $steerAction), presenting: steerAction) { action in
                 TextField("Message", text: $steerText)

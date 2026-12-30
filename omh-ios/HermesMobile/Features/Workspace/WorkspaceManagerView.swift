@@ -59,7 +59,6 @@ struct WorkspaceManagerView: View {
             }
             .themedPageBackground()
             .navigationTitle("Manage Workspaces")
-            .onAppear { UsageReports.shared.record(.workspace) }
             .editorNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

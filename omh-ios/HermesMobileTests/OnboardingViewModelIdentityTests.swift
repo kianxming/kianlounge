@@ -393,7 +393,7 @@ final class OnboardingViewModelIdentityTests: XCTestCase {
             ("/auth/password-login", .json(401, .object(["error": .string("invalid_credentials")])),
              "Hermes didn't accept the username or password.", 1),
             ("/api/status", .json(200, oldStatus),
-             "This Hermes host runs 0.20.0. Hermex needs Hermes 0.21.3 or later. Update Hermes on the host, then try again.", 0),
+             "This Hermes host runs 0.20.0. OMH needs Hermes 0.21.3 or later. Update Hermes on the host, then try again.", 0),
             ("/api/status", .json(200, browserOnly),
              BotFailure.browserSignIn.localizedDescription, 0)
         ]

@@ -28,7 +28,6 @@ struct SkillsView: View {
             .adaptiveReadableScrollContent(maxWidth: AdaptiveReadableContentWidth.secondaryDestination)
             .profileTitle("Skills", profile: profile)
             .preserveNavigationOnResize(while: isSearching || !searchText.isEmpty || filter != .all || !collapsedCategories.isEmpty)
-            .onAppear { UsageReports.shared.record(.skills) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if filter != .all || viewModel.skills.contains(where: { $0.disabled != nil }) {

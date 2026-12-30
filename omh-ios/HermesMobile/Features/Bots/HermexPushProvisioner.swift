@@ -81,7 +81,6 @@ import UserNotifications
     private let restartDelays: [Duration]
     private let minimumPlugin: HermexPluginVersion
     private let hostListing: @MainActor (BotDashboardClient) async -> HermexPushHostListing?
-    private let latestRelease: @MainActor () async -> HermexPluginVersion?
     private let offers: HermexPushUpdateOffers
     private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -96,7 +95,6 @@ import UserNotifications
                                       .seconds(10), .seconds(10), .seconds(10), .seconds(10)],
          minimumPlugin: HermexPluginVersion = HermexPushPlugin.minimumVersion,
          hostListing: (@MainActor (BotDashboardClient) async -> HermexPushHostListing?)? = nil,
-         latestRelease: (@MainActor () async -> HermexPluginVersion?)? = nil,
          offers: HermexPushUpdateOffers? = nil,
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.server = server
@@ -110,7 +108,6 @@ import UserNotifications
         self.restartDelays = restartDelays
         self.minimumPlugin = minimumPlugin
         self.hostListing = hostListing ?? { try? await $0.hostListing() }
-        self.latestRelease = latestRelease ?? { await HermexPushPlugin.latestRelease.latest() }
         self.offers = offers ?? .shared
         self.sleep = sleep
         pairing = self.registrar?.pairing(for: server)
@@ -229,16 +226,25 @@ import UserNotifications
                        remedy: outcome == .unusablePairing ? .updatePlugin : .none)
     }
 
-    func enable() async { await setUp(mayInstall: true) }
+    func enable(relayAddress: String = "") async {
+        await setUp(mayInstall: true, relayURL: HermexPushPlugin.relayURL(relayAddress))
+    }
 
-    private func setUp(mayInstall: Bool) async {
+    private func checkPermission() async -> Bool {
+        phase = .checkingPermission
+        notificationsOff = !(await notificationsAllowed())
+        if notificationsOff { phase = .idle }
+        return !notificationsOff
+    }
+
+    private func setUp(mayInstall: Bool, relayURL: URL? = nil) async {
         guard !isWorking else { return }
         setupRanLast = true
         guard let connection else { return fail(Step.relayURL.title, HermexPushFailure.noConnection) }
         completed = []
-        phase = .checkingPermission
-        notificationsOff = !(await notificationsAllowed())
-        guard !notificationsOff else { phase = .idle; return }
+        if relayURL != nil {
+            guard await checkPermission() else { return }
+        }
         var step = Step.relayURL
         phase = .enabling(step)
         let client = dashboard(connection)
@@ -248,30 +254,32 @@ import UserNotifications
             do { state = try await hostState(client) } catch HermexPushRouteMissing.notMounted {
                 return awaitDashboardRestart()
             } catch { return fail(Step.pair.title, error) }
-            var paired: PushPairing
+            let paired: PushPairing
             switch state {
             case .paired(let configured):
+                if relayURL == nil {
+                    guard await checkPermission() else { return }
+                }
                 completed.formUnion([.relayURL, .install, .restart])
                 step = .pair
                 phase = .enabling(step)
                 paired = configured
-            case .relayUnset:
-                try await client.setEnvironmentValue(HermexPushPlugin.relayURLEnvironmentKey,
-                                                     HermexPushPlugin.defaultRelayURL.absoluteString)
-                completed.formUnion([.relayURL, .install, .restart])
-                step = .pair
-                phase = .enabling(step)
-                paired = try await pairAfterRestart(client)
             case .notInstalled where !mayInstall:
                 return fail(Step.pair.title, HermexPushFailure.pairingUnavailable)
-            case .notInstalled:
-                try await client.setEnvironmentValue(HermexPushPlugin.relayURLEnvironmentKey,
-                                                     HermexPushPlugin.defaultRelayURL.absoluteString)
-                step = advance(from: step, to: .install)
-                try await client.installPlugin(identifier: HermexPushPlugin.installIdentifier)
-                try await client.setPlugin(HermexPushPlugin.name, enabled: true)
-                step = advance(from: step, to: .restart)
-                try await client.restartGateway()
+            case .relayUnset, .notInstalled:
+                guard let relayURL else {
+                    return fail(step.title, HermexPushFailure.relayRequired)
+                }
+                try await client.setEnvironmentValue(HermexPushPlugin.relayURLEnvironmentKey, relayURL.absoluteString)
+                if case .notInstalled = state {
+                    step = advance(from: step, to: .install)
+                    try await client.installPlugin(identifier: HermexPushPlugin.installIdentifier)
+                    try await client.setPlugin(HermexPushPlugin.name, enabled: true)
+                    step = advance(from: step, to: .restart)
+                    try await client.restartGateway()
+                } else {
+                    completed.formUnion([.install, .restart])
+                }
                 step = advance(from: step, to: .pair)
                 paired = try await pairAfterRestart(client)
             }
@@ -475,9 +483,6 @@ import UserNotifications
             let listing = await hostListing(client)
             if let installed = listing?.installed, installed > loaded { return await restartNeeded(client, loaded: loaded) }
             if let target = listing?.updateTarget { return .newer(loaded: loaded, target: target) }
-            if registrar?.pairing(for: server) != nil, let released = await latestRelease(), released > loaded {
-                return .newer(loaded: loaded, target: released.description)
-            }
             return .upToDate(loaded)
         }
         if let installed = try? await client.installedPluginVersion(), installed >= minimumPlugin {
@@ -603,9 +608,9 @@ import UserNotifications
         case let failure as PushRegistrarError:
             switch failure {
             case .permissionDenied:
-                return String(localized: "Allow notifications for Hermex in iOS Settings, then turn this on again.")
+                return String(localized: "Allow notifications for OMH in iOS Settings, then turn this on again.")
             case .unsupportedBuild:
-                return String(localized: "This build of Hermex can’t receive push notifications.")
+                return String(localized: "This build of OMH can’t receive push notifications.")
             case .tokenUnavailable:
                 return String(localized: "iOS gave no notification token. Check this iPhone’s internet connection, then try again.")
             case .malformedPairing:

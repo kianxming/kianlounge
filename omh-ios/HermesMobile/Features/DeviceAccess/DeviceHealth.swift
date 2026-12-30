@@ -196,7 +196,7 @@ struct DeviceHealthAnswers: Sendable {
             var data = try await sections(metrics, in: range)
             let measured = data["metrics"]?.fields?.values.contains(.null) == true
             if measured || data.values.contains(.null) {
-                data["note"] = .string("null means there is no data, or the user does not let Hermex read that category in Health. iOS does not say which.")
+                data["note"] = .string("null means there is no data, or the user does not let OMH read that category in Health. iOS does not say which.")
             }
             let limits = await limits(metrics, in: range)
             if !limits.isEmpty { data["readable_since"] = .object(limits) }
@@ -229,7 +229,7 @@ struct DeviceHealthAnswers: Sendable {
                 return .refused(.failed("\(metric.rawValue) needs a value above 0\(metric.largestEntry.isFinite ? " and at most \(Int(metric.largestEntry))" : "")."))
             }
             guard await !health.refusesLogging(metric) else {
-                return .refused(.unavailable("The user does not let Hermex log \(metric.rawValue) in Health."))
+                return .refused(.unavailable("The user does not let OMH log \(metric.rawValue) in Health."))
             }
             entries.append(.init(metric: metric, value: value))
         }

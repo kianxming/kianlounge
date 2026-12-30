@@ -166,7 +166,7 @@ struct SharedImportReservation: Equatable, Identifiable {
 enum HermesShareDraft {
     static var appGroupIdentifier: String {
         Bundle.main.object(forInfoDictionaryKey: "HermesAppGroupIdentifier") as? String
-            ?? "group.com.uzairansar.hermesmobile"
+            ?? "group.com.kianlounge.omh"
     }
 
     static let inboxDirectoryName = "share-inbox-v1"

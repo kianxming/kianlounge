@@ -43,11 +43,11 @@ Do not use Cloudflare. Optimize for Tailscale on iOS and iPadOS.
 
         Propose the smallest changes and wait for my approval. Preserve unrelated settings and existing routes. Never disable sign-in, open router ports or enable Funnel. Never print config contents, passwords, tokens or one-use links. Have me enter any credentials privately. Ask before starting or restarting the gateway and wait for active chats to finish. Changing the bind address can restart the gateway.
 
-        Keep existing sign-in. For private access without sign-in, have me run `hermes webapp password` privately. If a new Webapp is needed, start it on loopback with `hermes webapp --no-open` after approval. Before publishing a route or binding to a LAN address, verify locally that /api/status reports auth_required as true and offers a sign-in method Hermex can use. If the check fails, stop before exposing the Webapp.
+        Keep existing sign-in. For private access without sign-in, have me run `hermes webapp password` privately. If a new Webapp is needed, start it on loopback with `hermes webapp --no-open` after approval. Before publishing a route or binding to a LAN address, verify locally that /api/status reports auth_required as true and offers a sign-in method OMH can use. If the check fails, stop before exposing the Webapp.
 
         \(instructions)
 
-        Verify /api/status locally and at the phone address where reachable. Confirm auth_required is true and a usable sign-in method is available. Give me the exact address to enter in Hermex, the sign-in method and any steps left on my phone. For password sign-in, include the username and explain where to find or set the password privately. For a service-token gate, tell me to enter the token privately in Connection Options and test from Hermex. Browser sign-in cannot send service-token headers, so it requires interactive access through the gate. If the gate accepts only tokens, check for Hermes password sign-in. Without a service-token gate, have me check the sign-in page in Safari. Do not claim phone access is working until I verify it.
+        Verify /api/status locally and at the phone address where reachable. Confirm auth_required is true and a usable sign-in method is available. Give me the exact address to enter in OMH, the sign-in method and any steps left on my phone. For password sign-in, include the username and explain where to find or set the password privately. For a service-token gate, tell me to enter the token privately in Connection Options and test from OMH. Browser sign-in cannot send service-token headers, so it requires interactive access through the gate. If the gate accepts only tokens, check for Hermes password sign-in. Without a service-token gate, have me check the sign-in page in Safari. Do not claim phone access is working until I verify it.
         """
     }
 }
@@ -82,15 +82,11 @@ enum OnboardingSetupPrompt: Hashable {
         }
     }
 
-    var guide: URL {
-        self == .webUI ? URL(staticString: "https://hermexapp.com/setup/webui") : URL(staticString: "https://hermexapp.com/setup#expose")
-    }
-
     var text: String {
         switch self {
         case .tailscale:
             OnboardingFlowPolicy.webappPrompt(
-                "Help me connect Hermex to the Hermes Webapp over Tailscale Serve. Check existing routes first.",
+                "Help me connect OMH to the Hermes Webapp over Tailscale Serve. Check existing routes first.",
                 instructions: """
                 Check `tailscale serve status`, `tailscale funnel status`, webapp.public_url and existing HTTPS proxies before making changes. Prefer a working private HTTPS address that already reaches this Webapp. Never replace a configured public URL. If it differs from the intended Tailscale origin, or if another client depends on a route or bind that would change, stop and explain the conflict.
 
@@ -99,7 +95,7 @@ enum OnboardingSetupPrompt: Hashable {
             )
         case .wifi:
             OnboardingFlowPolicy.webappPrompt(
-                "Help me connect Hermex to the Hermes Webapp over my home Wi-Fi. Check which address and port the gateway uses.",
+                "Help me connect OMH to the Hermes Webapp over my home Wi-Fi. Check which address and port the gateway uses.",
                 instructions: """
                 Plain HTTP sends passwords and chats in clear text. Confirm I trust this network and explicitly approve LAN access first. Identify this computer's specific LAN IPv4 address and port. Before changing the listener, record the previous bind and check webapp.public_url against the intended LAN origin. If it conflicts, stop and explain. Never bind to all interfaces, set up a tunnel or change an existing proxy.
 

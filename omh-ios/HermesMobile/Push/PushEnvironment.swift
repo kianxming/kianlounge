@@ -20,8 +20,8 @@ enum PushEnvironment: String, Codable, Equatable, Sendable {
 
 enum PushBundleIdentifier {
     static let supported: Set<String> = [
-        "com.uzairansar.hermesmobile",
-        "com.uzairansar.hermesmobile.branch"
+        "com.kianlounge.omh",
+        "com.kianlounge.omh.branch"
     ]
 
     static func current(bundle: Bundle = .main) -> String? {

@@ -166,7 +166,6 @@ final class ComposerAudioCaptureState {
         isCapturing = capturing
         if capturing {
             ChatAudioPlaybackCenter.shared.active?.interruptPlayback()
-            UsageReports.shared.record(.voiceInput)
         }
     }
 }

@@ -110,31 +110,31 @@
 		</dict>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Hermex connects to your Hermes backend on your local network to load bots and chat.</string>
+	<string>OMH connects to your Hermes backend on your local network to load bots and chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hermex needs microphone access to dictate text into the message composer.</string>
+	<string>OMH needs microphone access to dictate text into the message composer.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Hermex shares the calendars you choose with the Hermes agents you choose, and adds events they create for you.</string>
+	<string>OMH shares the calendars you choose with the Hermes agents you choose, and adds events they create for you.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Hermex shares your reminders with the Hermes agents you choose, and lets them create and change reminders for you.</string>
+	<string>OMH shares your reminders with the Hermes agents you choose, and lets them create and change reminders for you.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Hermex looks up people in your contacts for the Hermes agents you choose.</string>
+	<string>OMH looks up people in your contacts for the Hermes agents you choose.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Hermex sends your current location to the Hermes agents you choose when they ask for it.</string>
+	<string>OMH sends your current location to the Hermes agents you choose when they ask for it.</string>
 	<key>NSAlarmKitUsageDescription</key>
-	<string>Hermex sets alarms and timers for the Hermes agents you choose.</string>
+	<string>OMH sets alarms and timers for the Hermes agents you choose.</string>
 	<key>NSLocationDefaultAccuracyReduced</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Hermex needs camera access to capture and attach photos directly in chat.</string>
+	<string>OMH needs camera access to capture and attach photos directly in chat.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Hermex uses Face ID to unlock the app when the lock is on.</string>
+	<string>OMH uses Face ID to unlock the app when the lock is on.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Hermex shares the Health categories you choose with the Hermes agents you choose.</string>
+	<string>OMH shares the Health categories you choose with the Hermes agents you choose.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Hermex lets the Hermes agents you choose log entries such as water, meals and weight in Health for you.</string>
+	<string>OMH lets the Hermes agents you choose log entries such as water, meals and weight in Health for you.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Hermex needs permission to save exported workspace images to Photos.</string>
+	<string>OMH needs permission to save exported workspace images to Photos.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -144,7 +144,7 @@
 		<string>INSendMessageIntent</string>
 	</array>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Hermex uses speech recognition to turn dictated audio into editable draft text.</string>
+	<string>OMH uses speech recognition to turn dictated audio into editable draft text.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

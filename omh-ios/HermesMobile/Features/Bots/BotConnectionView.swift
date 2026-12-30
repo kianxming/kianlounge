@@ -125,7 +125,7 @@ import Observation
                 DisclosureGroup("Manual setup") {
                     Text("Keep Hermes Desktop running. In Settings → Advanced, enable Keep computer awake. The display may dim.")
                     Text("In Settings → Plugins, enable Bots for the intended Profile. Applies to selects the Profile configuration being edited.")
-                    Text("Desktop and Hermex must use the same password-protected backend. Remote gateway connects Desktop to a backend; it does not expose Desktop’s private local backend to your phone.")
+                    Text("Desktop and OMH must use the same password-protected backend. Remote gateway connects Desktop to a backend; it does not expose Desktop’s private local backend to your phone.")
                     Text("Open each bot’s Bot Chat in Desktop first. Do not start a second backend using the same Profile storage.")
                 }
             }
@@ -157,7 +157,7 @@ import Observation
             if setup.hostStatus == nil || setup.hostStatus == .checking { await setup.checkStatus() }
         }
         .onDisappear { operation?.cancel(); statusCheck?.cancel(); setup.cancel() }
-        .confirmationDialog("Remove this connection from Hermex?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+        .confirmationDialog("Remove this connection from OMH?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("Remove Hermes connection", role: .destructive) {
                 operation = Task { if await setup.remove(), !Task.isCancelled { dismiss() } }
             }
@@ -575,7 +575,7 @@ extension BotHostStatus {
             ? "Check which sign-in methods this host offers. Browser sign-in needs interactive access through any proxy."
             : "Hermes Web UI is separate. Do not reuse its address or credentials. This Bots connection needs Hermes username/password sign-in. Stop and explain if the host only offers browser sign-in."
         return """
-        Help me connect Hermex to my existing Hermes server for Bots and notifications. \(signIn)
+        Help me connect OMH to my existing Hermes server for Bots and notifications. \(signIn)
 
         Identify the backend and Profile storage used by my bots. Check Bot chat support, sign-in and the address reachable from my phone. Reuse a working Webapp or dashboard, even on older installations without the Webapp CLI. Do not migrate, reinstall, reset credentials or start another backend against the same storage.
 

@@ -1,7 +1,6 @@
 import SwiftUI
 import SwiftData
 import UIKit
-import StoreKit
 
 struct SessionListForegroundRefresh: Equatable {
     private(set) var isPending = false
@@ -77,11 +76,8 @@ struct SessionListView: View {
     @Binding private var pendingWebuiPush: WebuiPushDestination?
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.requestReview) private var requestReview
     @State private var wasBackgrounded = false
     @State private var foregroundRefresh = SessionListForegroundRefresh()
-    @State private var ratingRequestID: UUID?
-    @State private var ratingMoment: RatingPromptMoment = .coldLaunch
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.homeUsesSplit) private var usesSplit
@@ -193,26 +189,7 @@ struct SessionListView: View {
                     ) {
                         refreshAfterReturningIfNeeded()
                     }
-                    ratingMoment = .foreground
-                    ratingRequestID = UUID()
-                } else if phase != .active {
-                    ratingRequestID = nil
                 }
-            }
-            .task(id: ratingRequestID) {
-                guard ratingRequestID != nil else { return }
-                await RatingPromptState.shared.requestWhenQuiet(
-                    moment: ratingMoment,
-                    server: server,
-                    isSessionListVisible: {
-                        if let card = SessionListCard.current(pluginUpdateServer: nil, hasSharedImport: hasSharedImport), isQuietSessionListVisible {
-                            RatingPromptState.shared.recordCardShown(card)
-                        }
-                        return isQuietSessionListVisible
-                    },
-                    loadSessions: { try await APIClient(baseURL: server).sessions(includeArchived: true).sessions },
-                    request: { requestReview() }
-                )
             }
             .onChange(of: isBotModeEnabled) {
                 if !isBotModeEnabled, navigationState.destination == .utility(.bots) {
@@ -368,7 +345,6 @@ struct SessionListView: View {
                 refreshAfterReturningIfNeeded()
             }
             .onDisappear {
-                ratingRequestID = nil
                 reconnectAttempt?.cancel()
                 reconnectAttempt = nil
                 cancelSessionOpening()
@@ -403,11 +379,6 @@ struct SessionListView: View {
                 if case .session(let current)? = newValue {
                     viewModel.beginViewing(current)
                 }
-                ratingRequestID = nil
-                if oldValue != nil, newValue == nil {
-                    ratingMoment = .returnedToSessionList
-                    ratingRequestID = UUID()
-                }
                 SessionListDestinationReturn.run(
                     from: oldValue,
                     to: newValue,
@@ -433,22 +404,6 @@ struct SessionListView: View {
                 )
             )
             .focusedSceneValue(\.hermexSceneActions, sceneActions)
-    }
-
-    private var hasSharedImport: Bool { hasWaitingSharedImport || pendingSharedImport != nil }
-
-    private var isQuietSessionListVisible: Bool {
-        guard case .loggedIn(let activeServer) = authManager.state, activeServer == server else { return false }
-        return scenePhase == .active && didCompleteInitialLoad
-            && navigationState.destination == nil
-            && pendingDeepLinkedSessionID == nil && requestedNewChat == nil
-            && pendingSharedImport == nil && !hasWaitingSharedImport
-            && !isSearchingSessions && !viewModel.isViewingCachedData
-            && sessionExportShareItem == nil && sessionPendingRename == nil
-            && sessionPendingProjectCreation == nil && sessionPendingDeletion == nil
-            && projectPendingRename == nil && projectPendingDeletion == nil
-            && !isPresentingProjectCreation && !isPresentingAddServer
-            && !viewModel.isCreatingSession
     }
 
     private var waitingSharedImportBanner: some View {
@@ -655,8 +610,6 @@ struct SessionListView: View {
         return AppList(rows: .plain) {
             header
                 .sessionsTopChromeListRow()
-
-            SessionListCardSlot(hasSharedImport: hasSharedImport)
 
             MoveToHermesBanner(serverID: server.absoluteString)
 
@@ -1762,7 +1715,7 @@ private struct PendingNewChatView: View {
 
     private var pendingComposer: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            TextField("Message Hermex", text: persistedDraftBinding, axis: .vertical)
+            TextField("Message OMH", text: persistedDraftBinding, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .focused($composerIsFocused)

@@ -132,7 +132,7 @@ final class PushRegistrationTests: XCTestCase {
         harness.store.pairings[serverA] = try JSONDecoder().decode(PushPairing.self, from: JSONEncoder().encode(pending))
         let relaunched = PushRegistrar(store: harness.store, relay: harness.relay,
             remoteNotifications: harness.remoteNotifications, authorization: harness.authorization,
-            identity: PushBuildIdentity(bundleID: "com.uzairansar.hermesmobile", environment: .sandbox))
+            identity: PushBuildIdentity(bundleID: "com.kianlounge.omh", environment: .sandbox))
         harness.relay.registerError = PushRelayError.transport
         relaunched.refreshOnLaunch()
         relaunched.didRegisterForRemoteNotifications(deviceToken: Data(hex: "abcd"))
@@ -241,7 +241,7 @@ final class PushRegistrationTests: XCTestCase {
 
     func testEnvironmentFollowsTheSignedEntitlementNotTheBundleSuffix() {
         let branchProduction = TestBundle(
-            values: ["HermesAPSEnvironment": "production", "CFBundleIdentifier": "com.uzairansar.hermesmobile.branch"]
+            values: ["HermesAPSEnvironment": "production", "CFBundleIdentifier": "com.kianlounge.omh.branch"]
         )
         XCTAssertEqual(PushEnvironment.current(bundle: branchProduction), .production)
 
@@ -274,7 +274,7 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(registration.token, "0a1b")
         XCTAssertEqual(registration.installKey, installA)
         XCTAssertEqual(registration.environment, .sandbox)
-        XCTAssertEqual(registration.bundleID, "com.uzairansar.hermesmobile")
+        XCTAssertEqual(registration.bundleID, "com.kianlounge.omh")
         XCTAssertEqual(harness.store.pairings[serverA]?.registeredToken, "0a1b")
     }
 
@@ -685,7 +685,7 @@ final class PushRegistrationTests: XCTestCase {
         pairing.preferences = PushPreferences(replies: false, muteSubagents: false, previews: false)
         try await client.registerDevice(
             token: "0a1b",
-            identity: PushBuildIdentity(bundleID: "com.uzairansar.hermesmobile", environment: .sandbox),
+            identity: PushBuildIdentity(bundleID: "com.kianlounge.omh", environment: .sandbox),
             pairing: pairing
         )
 
@@ -697,7 +697,7 @@ final class PushRegistrationTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(Set(json.keys), ["device_token", "bundle_id", "environment", "prefs"])
         XCTAssertEqual(json["device_token"] as? String, "0a1b")
-        XCTAssertEqual(json["bundle_id"] as? String, "com.uzairansar.hermesmobile")
+        XCTAssertEqual(json["bundle_id"] as? String, "com.kianlounge.omh")
         XCTAssertEqual(json["environment"] as? String, "sandbox")
         XCTAssertEqual(json["prefs"] as? [String: Bool],
                        ["replies": false, "mute_subagents": false, "previews": false, "presence_suppression": true])
@@ -766,7 +766,7 @@ final class PushRegistrationTests: XCTestCase {
             }
             let sealed = try XCTUnwrap(json["sealed"] as? String)
             let keys = PushPreviewKeys(installKey: installA, previewKey: pairing.previewKey)
-            XCTAssertEqual(PushPreview.open(sealed: sealed, keys: keys)?.title, "Hermex test notification")
+            XCTAssertEqual(PushPreview.open(sealed: sealed, keys: keys)?.title, "OMH test notification")
             events.append(json)
         }
         XCTAssertNotEqual(events[0]["event_id"] as? String, events[1]["event_id"] as? String,
@@ -1199,7 +1199,7 @@ private final class Harness {
             relay: relay,
             remoteNotifications: remoteNotifications,
             authorization: authorization,
-            identity: PushBuildIdentity(bundleID: "com.uzairansar.hermesmobile", environment: .sandbox),
+            identity: PushBuildIdentity(bundleID: "com.kianlounge.omh", environment: .sandbox),
             avatars: avatars
         )
     }
@@ -1342,7 +1342,7 @@ private final class TestBundle: Bundle, @unchecked Sendable {
     required init?(coder: NSCoder) { fatalError("unused") }
 
     override func object(forInfoDictionaryKey key: String) -> Any? { values[key] }
-    override var bundleIdentifier: String? { values["CFBundleIdentifier"] ?? "com.uzairansar.hermesmobile" }
+    override var bundleIdentifier: String? { values["CFBundleIdentifier"] ?? "com.kianlounge.omh" }
 }
 
 private final class RecordedRequest: @unchecked Sendable {

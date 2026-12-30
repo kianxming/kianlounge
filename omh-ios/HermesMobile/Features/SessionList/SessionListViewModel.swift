@@ -2278,13 +2278,6 @@ final class SessionListViewModel {
         }
     }
 
-    func hermesHostIsIdle() async -> Bool? {
-        guard isHermesLive, let wire = hermesWire,
-              let reply = try? await wire.call(.sessionActiveList()),
-              let sessions = reply["sessions"].list else { return nil }
-        return sessions.allSatisfy { $0["status"].text == "idle" }
-    }
-
     private func startHermesStatusRead(_ wire: any BotTransport, after delay: Duration? = nil) {
         hermesStatusTask?.cancel(); hermesStatusTask = nil
         guard hermesReadsStatus, hermesIsListening || hermesCoveringChat != nil else { return }

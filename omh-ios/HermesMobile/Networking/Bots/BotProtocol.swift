@@ -37,7 +37,7 @@ enum BotFailure: Error, Equatable, LocalizedError {
         case .ticketRefused(nil): return String(localized: "The server rejected the request.")
         case .invalidAddress: return String(localized: "Enter a Hermes HTTP or HTTPS address without a path, credentials or query.")
         case .blocked: return String(localized: "A proxy such as Cloudflare Access requires sign-in. Add its service token under Connection Headers.")
-        case .browserSignIn: return String(localized: "This server’s browser sign-in is incompatible with Hermex. Enable password sign-in on the host.")
+        case .browserSignIn: return String(localized: "This server’s browser sign-in is incompatible with OMH. Enable password sign-in on the host.")
         case .signInExpired: return String(localized: "Your Hermes sign-in expired. Sign in again.")
         case .signInChanged: return String(localized: "This server’s sign-in changed. Sign in again to continue.")
         case .gatewayListener: return String(localized: "This Webapp needs sign-in. Enable it on your computer, then try again.")
@@ -51,7 +51,7 @@ enum BotFailure: Error, Equatable, LocalizedError {
         case .browserSignInFailed: return String(localized: "The browser sign-in didn't finish. Try again.")
         case .upgradeRefused: return String(localized: "Hermes accepted the sign-in, but the live connection was refused. If a proxy or tunnel sits in front of Hermes, turn on WebSocket support and let the Sec-WebSocket-Protocol header through.")
         case .outdated(let version):
-            return String(localized: "This Hermes host runs \(version). Hermex needs Hermes \(HermesCompatibility.minimumVersion) or later. Update Hermes on the host, then try again.")
+            return String(localized: "This Hermes host runs \(version). OMH needs Hermes \(HermesCompatibility.minimumVersion) or later. Update Hermes on the host, then try again.")
         default: return String(localized: "Connection lost. The bot may still be working. Reconnect to check its current conversation.")
         }
     }
@@ -162,7 +162,7 @@ struct HermesAttemptRecord: Equatable, Sendable {
 
     func report(app: String = Self.appVersion, system: String = Self.systemVersion) -> String {
         let lines = [
-            "Hermex connection details",
+            "OMH connection details",
             "App: \(app)",
             "iOS: \(system)",
             "Server kind: \(self[.status] == .passed ? "Hermes" : "unknown")",

@@ -27,7 +27,6 @@ struct ContentView: View {
                 didCheckInitialPendingShare = true
                 importPendingSharedDraftIfAvailable()
                 drainPendingIntentDeepLink()
-                await UsageReports.shared.appBecameActive()
             }
             .onChange(of: intentRouter.pendingDeepLink) {
                 drainPendingIntentDeepLink()
@@ -51,7 +50,7 @@ struct ContentView: View {
                 Button("Discard", role: .destructive) { consumePendingSharedImport(share) }
                 Button("Not Now", role: .cancel) { releasePendingSharedImport(share) }
             } message: { _ in
-                Text("The server for this text was removed from Hermex, so it can’t open.")
+                Text("The server for this text was removed from OMH, so it can’t open.")
             }
             .task {
                 await reconcileOrphanedLiveActivities(notifiesOnCompletion: true)
@@ -60,7 +59,6 @@ struct ContentView: View {
             .onChange(of: scenePhase) {
                 if scenePhase == .background { HermesConnections.shared.closeForBackground() }
                 guard scenePhase == .active else { return }
-                Task { await UsageReports.shared.appBecameActive() }
                 if case .loggedIn(let server) = authManager.state {
                     Task { await DeviceAccess.shared.answerPending(server: server) }
                 }
@@ -135,7 +133,6 @@ struct ContentView: View {
 
     private func handleOpenURL(_ url: URL) {
         Task { await AgentLiveActivityManager.shared.dismissFinishedActivity(from: url) }
-        if HermesDeepLink.isFromControl(url) { UsageReports.shared.record(.homeWidget) }
         pendingLinks = PendingLinks()
         if let destination = WebuiPushDestination(url: url) {
             switchServer(pendingLinks.open(destination, state: authManager.state, servers: authManager.servers))
@@ -178,14 +175,12 @@ struct ContentView: View {
         }
 
         if let destination = BotWidgetDestination(url: url) {
-            UsageReports.shared.record(.homeWidget)
             switchServer(pendingLinks.open(destination, state: authManager.state, servers: authManager.servers,
                                            isBotModeEnabled: isBotModeEnabled))
             return
         }
 
         if let usage = HermesUsageDestination(url: url) {
-            UsageReports.shared.record(.homeWidget)
             if usage.opens(state: authManager.state, servers: authManager.servers) { pendingLinks.hermesUsage = usage }
             return
         }
@@ -254,7 +249,6 @@ struct ContentView: View {
     }
 
     private func consumePendingSharedImport(_ reservation: SharedImportReservation) {
-        if reservation.sharedImport.shortcut == nil { UsageReports.shared.record(.shareExtension) }
         shares.consume(reservation, in: HermesShareDraft.containerURL(), active: authManager.state.server,
                        servers: authManager.servers)
     }
@@ -704,8 +698,7 @@ struct HermesServerHome: View {
                                           sharedRoom = key
                                           tab = .bots
                                       }),
-                                      shortcutReview: shortcutReview,
-                                      isCoveredByHome: { settings != nil || isPresentingAddServer })
+                                      shortcutReview: shortcutReview)
                     .id(sessions.entry.id)
             } else {
                 BotsInboxView(server: server, pendingDestination: $pendingBotDestination, home: home, inbox: inbox)

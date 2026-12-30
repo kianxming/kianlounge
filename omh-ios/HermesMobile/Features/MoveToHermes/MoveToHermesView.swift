@@ -999,7 +999,7 @@ private struct MoveToHermesQuestionSheet: View {
                 Text("Move \(source) to Hermes")
                     .font(AppFont.title3(weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Hermex now talks to Hermes directly. Your chats, titles, pins and drafts come with you.")
+                Text("OMH now talks to Hermes directly. Your chats, titles, pins and drafts come with you.")
                     .foregroundStyle(.appSecondary)
                 VStack(alignment: .leading, spacing: 8) {
                     point(String(localized: "Nothing is deleted. \(source) keeps working until you remove it."))
@@ -1060,7 +1060,7 @@ private struct MoveToHermesOfferSheet: View {
                 Text("Signed in to \(URL(string: offer.destinationID)?.host ?? offer.destinationID)")
                     .font(AppFont.title3(weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Bring your chats from \(source)? Hermex checks which ones Hermes already has, then shows you what it will copy before it starts.")
+                Text("Bring your chats from \(source)? OMH checks which ones Hermes already has, then shows you what it will copy before it starts.")
                     .foregroundStyle(.appSecondary)
                 VStack(spacing: 10) {
                     Button { isBringing = true } label: {

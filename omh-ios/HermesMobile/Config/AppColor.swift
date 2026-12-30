@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 enum ColorTheme: String, CaseIterable, Identifiable {
+    case omh
     case `default`
     case hermex
     case paper
@@ -15,8 +16,9 @@ enum ColorTheme: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .default: String(localized: "Default")
-        case .hermex: String(localized: "Hermex")
+        case .omh: String(omh: "OMH")
+        case .default: String(localized: "System")
+        case .hermex: String(localized: "Gold")
         case .paper: String(localized: "Paper")
         case .midnight: String(localized: "Midnight")
         case .grove: String(localized: "Grove")
@@ -32,6 +34,8 @@ enum ColorTheme: String, CaseIterable, Identifiable {
 
     func palette(isDark: Bool) -> ThemePalette {
         switch (self, isDark) {
+        case (.omh, false): ThemePalette.omhLight
+        case (.omh, true): ThemePalette.omhDark
         case (.default, _): ThemePalette.system
         case (.hermex, false): ThemePalette.hermexLight
         case (.hermex, true): ThemePalette.hermexDark
@@ -70,6 +74,8 @@ final class ThemePalette {
         userBubble: UIColor { $0.userInterfaceStyle == .dark ? .systemGray3 : .systemGray6 }
     )
 
+    static let omhLight = ThemePalette(isDark: false, canvas: 0xFBF9FB, surface: 0xF2EDF1, text: 0x1D1A20, muted: 0x69636E, border: 0xE5DDE4, accent: 0xA83C80, code: 0xF2EDF1)
+    static let omhDark = ThemePalette(isDark: true, canvas: 0x0D0E11, surface: 0x191B20, text: 0xF3F4F6, muted: 0xA4A8B3, border: 0x2A2D35, accent: 0xED8CCA, code: 0x131418)
     static let hermexLight = ThemePalette(isDark: false, canvas: 0xFFFEF8, surface: 0xF4F1E5, text: 0x1B1A16, muted: 0x686457, border: 0xDEDACA, accent: 0x805C00, code: 0xF4F1E5)
     static let hermexDark = ThemePalette(isDark: true, canvas: 0x101113, surface: 0x1D1F22, text: 0xF7F7F4, muted: 0xA5A7AE, border: 0x303237, accent: 0xFFDA33, code: 0x090A0D)
     static let paperLight = ThemePalette(isDark: false, canvas: 0xF8F4EC, surface: 0xEFE9DD, text: 0x2A2520, muted: 0x6F665B, border: 0xE2DACB, accent: 0x8F5213, code: 0xEFE9DD)
@@ -150,7 +156,7 @@ final class ThemePalette {
 }
 
 struct AppAppearance: Equatable {
-    static let `default` = AppAppearance(lightTheme: .default, darkTheme: .default, accentHex: nil)
+    static let `default` = AppAppearance(lightTheme: .omh, darkTheme: .omh, accentHex: nil)
 
     let lightTheme: ColorTheme
     let darkTheme: ColorTheme
@@ -183,7 +189,7 @@ struct AppAppearance: Equatable {
 struct AppAppearanceTrait: UITraitDefinition {
     static let defaultValue = AppAppearance.default
     static let affectsColorAppearance = true
-    static let identifier = "com.uzairansar.hermesmobile.appearance"
+    static let identifier = "com.kianlounge.omh.appearance"
 }
 
 private struct AppAppearanceKey: EnvironmentKey, UITraitBridgedEnvironmentKey {
@@ -213,9 +219,14 @@ enum AppAppearanceSettings {
     static let accentHexKey = "appearance.accentHex"
 
     static func stored(in defaults: UserDefaults = .standard) -> AppAppearance {
-        AppAppearance(
-            lightTheme: defaults.string(forKey: lightThemeKey).flatMap(ColorTheme.init(rawValue:)) ?? .default,
-            darkTheme: defaults.string(forKey: darkThemeKey).flatMap(ColorTheme.init(rawValue:)) ?? .default,
+        func theme(for key: String) -> ColorTheme {
+            guard let rawValue = defaults.string(forKey: key) else { return .omh }
+            return ColorTheme(rawValue: rawValue) ?? .default
+        }
+
+        return AppAppearance(
+            lightTheme: theme(for: lightThemeKey),
+            darkTheme: theme(for: darkThemeKey),
             accentHex: defaults.string(forKey: accentHexKey).flatMap(HeaderLogoColor.normalizedHex)
         )
     }

@@ -108,7 +108,7 @@ struct DeviceContactAnswers: Sendable {
         do {
             let found = try await contacts.contacts(matching: query, with: share.contactFields.intersection(asked ?? share.contactFields))
             var data: [String: BotJSON] = ["contacts": .array(found.prefix(limit).map(json)), "truncated": .bool(found.count > limit)]
-            if contacts.isLimited { data["note"] = .string("The user lets Hermex see only some contacts, so others may be missing.") }
+            if contacts.isLimited { data["note"] = .string("The user lets OMH see only some contacts, so others may be missing.") }
             return .succeeded(data)
         } catch {
             return .failed("iOS could not search contacts: \(error.localizedDescription)")

@@ -18,10 +18,10 @@ final class AuthManager {
     }
 
     nonisolated static let passkeyOnlyMessage =
-        String(localized: "This server signs in with passkeys, which Hermex doesn't support yet.")
+        String(localized: "This server signs in with passkeys, which OMH doesn't support yet.")
 
     nonisolated static let oidcOnlyMessage =
-        String(localized: "This server signs in with single sign-on, which Hermex doesn't support yet.")
+        String(localized: "This server signs in with single sign-on, which OMH doesn't support yet.")
 
     nonisolated static let trustedAuthNotSignedInMessage =
         String(localized: "This server signs in through an identity proxy, which didn't authorize this request. Open the server in a browser, or check the custom headers.")

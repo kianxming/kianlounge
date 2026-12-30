@@ -90,7 +90,7 @@ struct PluginInstallSheet: View {
 
     private var inputFooter: String {
         switch review {
-        case .invalid: String(localized: "Hermex can't read that as a repository or a plugin name.")
+        case .invalid: String(localized: "OMH can't read that as a repository or a plugin name.")
         case .notInCatalog(let name): String(localized: "The catalog has no plugin named \(name). Enter owner/repository to install from a repository.")
         case .catalogUnavailable(let message): message
         default: String(localized: "Also takes a catalog name, hermes plugins install name, or a hermes://plugin/install link.")

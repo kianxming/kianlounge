@@ -37,13 +37,12 @@ final class AppIntentRouter {
 
 struct NewChatIntent: AppIntent {
     static var title: LocalizedStringResource = "New Chat"
-    static var description = IntentDescription("Open Hermex on a new, empty chat.")
+    static var description = IntentDescription("Open OMH on a new, empty chat.")
 
     static var openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        UsageReports.shared.record(.appIntents)
         AppIntentRouter.shared.requestDeepLink(HermesDeepLink.newChatURL)
         return .result()
     }
@@ -51,13 +50,12 @@ struct NewChatIntent: AppIntent {
 
 struct NewChatVoiceIntent: AppIntent {
     static var title: LocalizedStringResource = "New Chat with Voice"
-    static var description = IntentDescription("Open Hermex on a new chat and start voice dictation.")
+    static var description = IntentDescription("Open OMH on a new chat and start voice dictation.")
 
     static var openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        UsageReports.shared.record(.appIntents)
         AppIntentRouter.shared.requestDeepLink(HermesDeepLink.newChatVoiceURL)
         return .result()
     }
@@ -65,7 +63,7 @@ struct NewChatVoiceIntent: AppIntent {
 
 struct NewChatInProfileIntent: AppIntent {
     static var title: LocalizedStringResource = "New Chat in Profile"
-    static var description = IntentDescription("Open Hermex on a new chat pinned to a specific profile.")
+    static var description = IntentDescription("Open OMH on a new chat pinned to a specific profile.")
 
     static var openAppWhenRun: Bool = true
 
@@ -78,7 +76,6 @@ struct NewChatInProfileIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        UsageReports.shared.record(.appIntents)
         let hermes = profile.hermesNewChat
         AppIntentRouter.shared.requestDeepLink(
             HermesDeepLink.newChatInProfileURL(profileName: hermes?.profile ?? profile.id, server: hermes?.server)
@@ -89,7 +86,7 @@ struct NewChatInProfileIntent: AppIntent {
 
 struct NewChatWithContentIntent: AppIntent {
     static var title: LocalizedStringResource = "New Chat with Content"
-    static var description = IntentDescription("Open Hermex on a new chat with this text in the composer. Nothing is sent until you send it.")
+    static var description = IntentDescription("Open OMH on a new chat with this text in the composer. Nothing is sent until you send it.")
 
     static var openAppWhenRun: Bool = true
 
@@ -107,7 +104,6 @@ struct NewChatWithContentIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        UsageReports.shared.record(.appIntents)
         let destination = try Self.destination(profile: profile, active: ProfileEntityProvider.savedServerURL(),
                                                servers: ServerRegistry.shared.servers)
         try AppIntentRouter.shared.openNewChat(prefilling: content, server: destination.server, profile: destination.profile)
@@ -138,9 +134,9 @@ enum NewChatWithContentError: Error, Equatable, CustomLocalizedStringResourceCon
         switch self {
         case .empty: "There’s no text to add to a new chat."
         case .tooLong: "That text is too long. A Shortcut can add up to 100 KB."
-        case .tooManyWaiting: "10 Shortcut texts are already waiting. Open Hermex to review them first."
-        case .noHermesServer: "Choose a Profile on a Hermes server, or make a Hermes server active in Hermex."
-        case .storage: "Hermex couldn’t save the text. Try again."
+        case .tooManyWaiting: "10 Shortcut texts are already waiting. Open OMH to review them first."
+        case .noHermesServer: "Choose a Profile on a Hermes server, or make a Hermes server active in OMH."
+        case .storage: "OMH couldn’t save the text. Try again."
         }
     }
 }

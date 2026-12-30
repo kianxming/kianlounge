@@ -21,7 +21,7 @@ import time
 
 
 # Same override as scripts/sim-login, for a Config/Local.xcconfig bundle ID.
-APP_BUNDLE_ID = os.environ.get("HERMEX_BUNDLE_ID", "com.uzairansar.hermesmobile")
+APP_BUNDLE_ID = os.environ.get("HERMEX_BUNDLE_ID", "com.kianlounge.omh")
 RUNNER_HANG = "The test runner hung before establishing connection"
 LAUNCH_FAILURE = "Failed to install or launch the test runner"
 # Build products live inside the checkout, one set per worktree.

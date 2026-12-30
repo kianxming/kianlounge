@@ -44,7 +44,7 @@ struct BotWidgetEntityQuery: EntityQuery {
 
 struct BotWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose Bot"
-    static let description = IntentDescription("Opens this bot's chat in Hermex.")
+    static let description = IntentDescription("Opens this bot's chat in OMH.")
     static let isDiscoverable = false
 
     @Parameter(title: "Bot")

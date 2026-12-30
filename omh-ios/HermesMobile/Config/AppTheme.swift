@@ -3,23 +3,6 @@ import SwiftUI
 import UserNotifications
 import UIKit
 
-enum TipJar {
-    static let dismissedReleaseKey = "tipJar.dismissedRelease"
-    static let linkOpenedKey = "tipJar.linkOpened"
-    static let completedResponseCountKey = "engagement.completedResponseCount"
-}
-
-enum GitHubStar {
-    static let dismissedReleaseKey = "githubStar.dismissedRelease"
-    static let linkOpenedKey = "githubStar.linkOpened"
-}
-
-enum RatingPromptSettings {
-    static let firstLaunchDateKey = "ratingPrompt.firstLaunchDate"
-    static let lastRequestDateKey = "ratingPrompt.lastRequestDate"
-    static let responseCountAtLastRequestKey = "ratingPrompt.responseCountAtLastRequest"
-}
-
 enum AppTheme: String, CaseIterable, Identifiable {
     case system
     case light

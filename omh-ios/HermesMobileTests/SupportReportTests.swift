@@ -7,7 +7,7 @@ import XCTest
     func testReportNamesTheTestedReleaseOnlyForHermes() {
         let hermes = SupportReport(server: account(server, .hermes, named: "Studio Mac", version: "0.21.4"))
         let hermesLines = hermes.text.components(separatedBy: "\n")
-        XCTAssertEqual(hermesLines.first, "Hermex support details")
+        XCTAssertEqual(hermesLines.first, "OMH support details")
         XCTAssertTrue(hermesLines.contains("Server kind: Hermes"))
         XCTAssertTrue(hermesLines.contains("Server release: 0.21.4"))
         XCTAssertTrue(hermesLines.contains("Tested Hermes release: \(HermesCompatibility.testedVersion)"))
@@ -22,28 +22,6 @@ import XCTest
             XCTAssertFalse(text.contains("example.com"), text)
             XCTAssertFalse(text.contains("Studio Mac"), text)
         }
-    }
-
-    func testIssueURLPrefillsTheThreeVersionInputs() throws {
-        let report = SupportReport(appVersion: "2.0.1", build: "412 & co", channel: .release, iOSVersion: "27.0",
-                                   device: "iPhone", serverKind: .hermes, serverRelease: "0.21.4+canary.ü")
-        let query = try XCTUnwrap(URLComponents(url: report.issueURL, resolvingAgainstBaseURL: false)?.percentEncodedQuery)
-        let fields = Dictionary(uniqueKeysWithValues: query.split(separator: "&").map { pair in
-            let parts = pair.split(separator: "=", maxSplits: 1).map {
-                $0.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? ""
-            }
-            return (parts[0], parts.count > 1 ? parts[1] : "")
-        })
-        XCTAssertEqual(fields, [
-            "template": "bug_report.yml",
-            "app-version": "2.0.1 (412 & co)",
-            "ios-version": "iOS 27.0 on iPhone",
-            "server-version": "Hermes 0.21.4+canary.ü",
-        ])
-
-        var unversioned = report
-        unversioned.build = nil
-        XCTAssertEqual(unversioned.issueURL, AppConfig.reportProblemURL)
     }
 
     func testReportCarriesOnlyTheActiveServersCurrentAttempt() async throws {
@@ -69,5 +47,36 @@ import XCTest
         connections.retire(server: server)
         let retired = SupportReport(server: account(server, .hermes, named: "Studio Mac"), connections: connections)
         XCTAssertFalse(retired.text.localizedCaseInsensitiveContains("attempt"), retired.text)
+    }
+}
+
+final class OMHServiceIsolationTests: XCTestCase {
+    func testAppAndExtensionsHaveNoUpstreamServiceAddresses() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let manager = FileManager.default
+        guard manager.isReadableFile(atPath: root.appendingPathComponent("HermesMobile/HermesMobileApp.swift").path) else {
+            throw XCTSkip("Source tree unavailable")
+        }
+        let forbidden = ["hermexapp.com", "uzairansar.com", "buymeacoffee.com", "hermex-relay", "workers.dev",
+                         "6767006319", "github.com/uzairansaruzi", "githubusercontent.com/uzairansaruzi"]
+        let pushIdentifier = #"static let installIdentifier = "https://github.com/uzairansaruzi/hermex-push.git/plugin""#
+        for target in ["HermesMobile", "HermesLiveActivityWidget", "HermesNotificationService", "HermesShareExtension"] {
+            let directory = root.appendingPathComponent(target)
+            let entries = try XCTUnwrap(manager.enumerator(at: directory, includingPropertiesForKeys: nil))
+            var scanned = 0
+            for case let file as URL in entries where file.pathExtension == "swift" {
+                scanned += 1
+                let source = try String(contentsOf: file, encoding: .utf8)
+                for (index, line) in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+                    let text = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if file.lastPathComponent == "HermexPushPairing.swift", text == pushIdentifier { continue }
+                    let lower = text.lowercased()
+                    for address in forbidden where lower.contains(address) {
+                        XCTFail("\(file.lastPathComponent):\(index + 1) references \(address)")
+                    }
+                }
+            }
+            XCTAssertGreaterThan(scanned, 0, target)
+        }
     }
 }

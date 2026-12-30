@@ -46,7 +46,7 @@ private struct DeviceAlarmTitle: View {
     let metadata: DeviceAlarmMetadata?
 
     var body: some View {
-        Label { Text(verbatim: metadata?.title ?? "Hermex") } icon: { DeviceAlarmSymbol(metadata: metadata) }
+        Label { Text(verbatim: metadata?.title ?? "OMH") } icon: { DeviceAlarmSymbol(metadata: metadata) }
     }
 }
 

@@ -207,7 +207,6 @@ struct BotAvatarMarkView: View {
     let appearance: BotProfileAppearance
     let size: CGFloat
     var pose: BotFacePose = .rest
-    var eyeLayout: BotAvatarEyeLayout?
 
     private var presentation: BotAvatarPresentation {
         BotAvatarPresentation(name: name, appearance: appearance)
@@ -218,7 +217,7 @@ struct BotAvatarMarkView: View {
             BotAvatarBody(shape: presentation.shape, generatedPath: presentation.generatedPath)
                 .fill(presentation.color)
             let geometry = BotAvatarExpression.resolve(appearance.expression).geometry
-            let layout = eyeLayout ?? presentation.eyeLayout
+            let layout = presentation.eyeLayout
             HStack(spacing: size * layout.gap * geometry.split / 15.46) {
                 eye(geometry.left, layout)
                 eye(geometry.right, layout)
@@ -345,10 +344,6 @@ struct BotAvatarEyeLayout: Equatable {
     let x: Double, y: Double, width: Double, height: Double, lean: Double, gap: Double, travel: Double
 
     static let classic = BotAvatarEyeLayout(x: 0.12, y: -0.08, width: 0.075, height: 0.22, lean: -18, gap: 0.1, travel: 1)
-
-    func centered(x: Double, y: Double) -> BotAvatarEyeLayout {
-        BotAvatarEyeLayout(x: x, y: y, width: width, height: height, lean: lean, gap: gap, travel: travel)
-    }
 
     init(_ eyes: BotAvatarEyes) {
         let width = 0.04 * eyes.scale

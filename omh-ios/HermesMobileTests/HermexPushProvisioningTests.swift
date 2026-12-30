@@ -11,12 +11,40 @@ import XCTest
         super.tearDown()
     }
 
+    func testFormerHostedRelayCannotBeUsedByAnExistingPairing() throws {
+        let url = try XCTUnwrap(URL(string: "https://hermex-relay.hermex-relay.workers.dev"))
+        let pairing = PushPairing(relayURL: url, installKey: PushHost.installKey, previewKey: PushHost.previewKey)
+        XCTAssertNil(HermexPushPlugin.relayURL(url.absoluteString))
+        XCTAssertNil(HermexPushPlugin.relayURL(url.absoluteString.uppercased() + "./"))
+        XCTAssertThrowsError(try PushRelayClient.devicesURL(pairing: pairing))
+    }
+
+    func testMissingRelayStopsBeforePermissionOrProvisioning() async {
+        for reply in [PushHost.pluginNotFound, .json(409, .null), .json(200, .object([:]))] {
+            PushHost.reset()
+            PushHost.handler = { request in
+                request.url?.path == "/api/plugins/hermex-push/pairing" ? reply : nil
+            }
+            let registrar = FakePushRegistrar()
+            let permission = FakeNotificationPermission(status: .notDetermined, grants: true)
+            let provisioner = makeProvisioner(server: serverA, registrar: registrar, notifications: permission)
+            await provisioner.enable()
+            XCTAssertEqual(provisioner.failure?.message, HermexPushFailure.relayRequired.errorDescription)
+            XCTAssertNil(provisioner.pairing)
+            XCTAssertEqual(permission.requests, 0)
+            XCTAssertTrue(registrar.actions.isEmpty)
+            XCTAssertFalse(PushHost.calls.contains {
+                $0.contains("/api/env") || $0.contains("agent-plugins") || $0.contains("/api/gateway/restart")
+            })
+        }
+    }
+
     func testEnableConfiguresTheHostThenPairsItThroughTheRegistrar() async throws {
         let registrar = FakePushRegistrar()
         PushHost.handler = { _ in nil }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.failure)
         XCTAssertEqual(PushHost.calls, [
@@ -32,7 +60,7 @@ import XCTest
         ])
         let env = PushHost.body(of: "PUT https://a.example.com/api/env")
         XCTAssertEqual(env["key"].text, "HERMEX_PUSH_RELAY_URL")
-        XCTAssertEqual(env["value"].text, HermexPushPlugin.defaultRelayURL.absoluteString)
+        XCTAssertEqual(env["value"].text, PushHost.relay.absoluteString)
         let install = PushHost.body(of: "POST https://a.example.com/api/dashboard/agent-plugins/install")
         XCTAssertEqual(install["identifier"].text, "https://github.com/uzairansaruzi/hermex-push.git/plugin")
         XCTAssertEqual(install["force"].flag, true, "A second run must reinstall rather than refuse")
@@ -40,7 +68,7 @@ import XCTest
         let paired = try XCTUnwrap(registrar.pairing(for: serverA))
         XCTAssertEqual(paired.installKey, PushHost.installKey)
         XCTAssertEqual(paired.previewKey, PushHost.previewKey)
-        XCTAssertEqual(paired.relayURL, HermexPushPlugin.defaultRelayURL)
+        XCTAssertEqual(paired.relayURL, PushHost.relay)
         XCTAssertEqual(registrar.actions, ["enable a.example.com"])
         XCTAssertNil(registrar.pairing(for: serverB), "A pairing belongs to the server it was made on")
     }
@@ -61,7 +89,7 @@ import XCTest
             let registrar = FakePushRegistrar()
             let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-            await provisioner.enable()
+            await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
             XCTAssertEqual(provisioner.failure?.title, step.title)
             XCTAssertNil(provisioner.pairing)
@@ -85,7 +113,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.failure)
         XCTAssertEqual(attempts, 4)
@@ -99,7 +127,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertEqual(provisioner.failure?.title, HermexPushProvisioner.Step.pair.title)
         XCTAssertEqual(provisioner.failure?.message, HermexPushFailure.pairingUnavailable.errorDescription)
@@ -111,12 +139,12 @@ import XCTest
         PushHost.isSetUp = true
         PushHost.handler = { request in
             guard request.url?.path == "/api/plugins/hermex-push/pairing" else { return nil }
-            return .json(200, .object(["relay_url": .string(HermexPushPlugin.defaultRelayURL.absoluteString),
+            return .json(200, .object(["relay_url": .string(PushHost.relay.absoluteString),
                                        "install_key": .string("abc"), "preview_key": .string(PushHost.previewKey)]))
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertEqual(provisioner.failure?.message, HermexPushFailure.unusablePairing.errorDescription)
         XCTAssertNil(registrar.pairing(for: serverA))
@@ -137,7 +165,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.failure)
         XCTAssertNotNil(registrar.pairing(for: serverA))
@@ -162,7 +190,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.failure, "A host that needs its dashboard restarted has not failed")
         XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
@@ -197,7 +225,7 @@ import XCTest
             let registrar = FakePushRegistrar()
             let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-            await provisioner.enable()
+            await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
             XCTAssertNil(provisioner.failure)
             XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
@@ -227,7 +255,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
         XCTAssertTrue(provisioner.servesWebapp)
@@ -245,7 +273,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.failure)
         XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
@@ -273,7 +301,7 @@ import XCTest
             }
             let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-            await provisioner.enable()
+            await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
             XCTAssertEqual(provisioner.failure?.title, HermexPushProvisioner.Step.pair.title, row.name)
             XCTAssertTrue(try XCTUnwrap(provisioner.failure?.message, row.name).contains(row.status), row.name)
@@ -308,7 +336,7 @@ import XCTest
         PushHost.handler = { _ in nil }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertTrue(provisioner.notificationsOff)
         XCTAssertNil(provisioner.failure, "Denied permission is not a host failure")
@@ -331,7 +359,7 @@ import XCTest
             let registrar = FakePushRegistrar()
             let provisioner = makeProvisioner(server: serverA, registrar: registrar, installID: saved)
 
-            await provisioner.enable()
+            await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
             if refused {
                 XCTAssertEqual(provisioner.failure?.message, BotFailure.differentHost.localizedDescription)
@@ -354,7 +382,7 @@ import XCTest
             let permission = FakeNotificationPermission(status: status, grants: grants)
             let provisioner = makeProvisioner(server: serverA, registrar: registrar, notifications: permission)
 
-            await provisioner.enable()
+            await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
             XCTAssertTrue(provisioner.notificationsOff, "\(status.rawValue)")
             XCTAssertEqual(provisioner.phase, .idle)
@@ -379,7 +407,7 @@ import XCTest
             stepsDuringPrompt = provisioner.showsSteps
         }
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertEqual(permission.hostCallsBeforeRequest, [0])
         XCTAssertEqual(phaseDuringPrompt, .checkingPermission, "The prompt claims no host step")
@@ -395,7 +423,7 @@ import XCTest
         PushHost.handler = { _ in nil }
         let permission = FakeNotificationPermission(status: .denied)
         let provisioner = makeProvisioner(server: serverA, registrar: registrar, notifications: permission)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         XCTAssertTrue(provisioner.notificationsOff)
 
         permission.status = .authorized
@@ -412,7 +440,7 @@ import XCTest
         PushHost.handler = { _ in nil }
         let permission = FakeNotificationPermission(status: .authorized)
         let paired = makeProvisioner(server: serverA, registrar: registrar, notifications: permission)
-        await paired.enable()
+        await paired.enable(relayAddress: PushHost.relay.absoluteString)
         let unpaired = makeProvisioner(server: serverB, registrar: registrar, notifications: permission)
 
         permission.status = .denied
@@ -429,7 +457,7 @@ import XCTest
     func testOnlyAnUnreachableHostAtSignInSaysItCouldNotBeReached() async throws {
         PushHost.isUnreachable = true
         let unreachable = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
-        await unreachable.enable()
+        await unreachable.enable(relayAddress: PushHost.relay.absoluteString)
         XCTAssertEqual(unreachable.failure, HermexPushProvisioner.Failure(
             title: "Sign in to Hermes",
             message: "Could not reach this Hermes host. Check the connection, then try again."))
@@ -439,7 +467,7 @@ import XCTest
             request.url?.path == "/api/status" ? .json(200, .object(["version": .string("0.21.5")])) : nil
         }
         let unknown = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
-        await unknown.enable()
+        await unknown.enable(relayAddress: PushHost.relay.absoluteString)
         XCTAssertEqual(unknown.failure, HermexPushProvisioner.Failure(
             title: "Sign in to Hermes",
             message: "This Hermes host doesn’t offer the password sign-in push setup needs."))
@@ -450,7 +478,7 @@ import XCTest
         let registrar = FakePushRegistrar()
         PushHost.handler = { _ in nil }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         PushHost.clearCalls()
         registrar.clearActions()
 
@@ -532,7 +560,7 @@ import XCTest
         let registrar = FakePushRegistrar()
         PushHost.handler = { _ in nil }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         registrar.disableError = PushRelayError.http(statusCode: 503)
 
         await provisioner.disable()
@@ -551,7 +579,7 @@ import XCTest
         }
         let provisioner = makeProvisioner(server: serverA, registrar: registrar, stillConnected: { isConnected })
 
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
 
         XCTAssertNil(provisioner.pairing)
         XCTAssertNil(registrar.pairing(for: serverA),
@@ -563,7 +591,7 @@ import XCTest
     func testSettingsShowsOnlyConfirmedPreferencesAndKeepsFailureRetryable() async throws {
         let registrar = FakePushRegistrar()
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         let original = try XCTUnwrap(provisioner.pairing)
         let entered = expectation(description: "preferences saving")
         var release: CheckedContinuation<Void, Never>?
@@ -590,7 +618,7 @@ import XCTest
     func testCancelledSettingsSaveDoesNotPublishBackIntoTheOldScreen() async throws {
         let registrar = FakePushRegistrar()
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         let original = try XCTUnwrap(provisioner.pairing)
         let entered = expectation(description: "preferences saving")
         var release: CheckedContinuation<Void, Never>?
@@ -611,7 +639,7 @@ import XCTest
     func testReopeningSettingsWaitsForThePreviousPreferenceTransaction() async throws {
         let registrar = FakePushRegistrar()
         let provisioner = makeProvisioner(server: serverA, registrar: registrar)
-        await provisioner.enable()
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
         let original = try XCTUnwrap(provisioner.pairing)
         let waiting = expectation(description: "return waits for pending registration")
         var release: CheckedContinuation<Void, Never>?
@@ -820,58 +848,13 @@ import XCTest
         XCTAssertNil(offers.offer(for: serverA))
     }
 
-    func testANewerReleaseOnGitHubIsOfferedUntilTheHostLoadsIt() async throws {
-        let registrar = try await pairedRegistrar(serverA)
-        let minimum = HermexPushPlugin.minimumVersion
-        let next = try XCTUnwrap(HermexPluginVersion("99.0.0"))
-        var loaded = minimum.description
-        PushHost.handler = { request in
-            request.url?.path == "/api/plugins/hermex-push/pairing" ? .json(200, PushHost.pairingBody(version: loaded)) : nil
-        }
-        let offers = HermexPushUpdateOffers(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
-        let provisioner = makeProvisioner(server: serverA, registrar: registrar, released: { next }, offers: offers)
-
-        await provisioner.checkPlugin()
-        XCTAssertEqual(provisioner.pluginCard, .status(.newer(loaded: minimum, target: next.description)))
-        XCTAssertEqual(offers.offer(for: serverA)?.kind, .newer(loaded: minimum))
-
-        loaded = next.description
-        await provisioner.checkPluginAgain()
-        XCTAssertEqual(provisioner.pluginCard, .status(.upToDate(next)))
-        XCTAssertNil(offers.offer(for: serverA))
-    }
-
-    func testTheLatestReleaseIsReadFromThePluginManifestOncePerHour() async throws {
-        let downloads = ManifestDownloads()
-        var now = ContinuousClock.now
-        downloads.manifest = Data("name: hermex-push\nversion: 0.9.1\ndescription: Push\n".utf8)
-        let release = HermexLatestRelease(url: HermexPushPlugin.releaseManifestURL, parse: HermexPushPlugin.releasedVersion(manifest:),
-                                          download: { await downloads.record($0) }, now: { now })
-
-        let first = await release.latest()
-        XCTAssertEqual(first?.description, "0.9.1")
-        _ = await release.latest()
-        XCTAssertEqual(downloads.urls, [HermexPushPlugin.releaseManifestURL])
-
-        now = now.advanced(by: HermexPushUpdateOffers.recheckInterval)
-        downloads.manifest = nil
-        let afterFailure = await release.latest()
-        XCTAssertEqual(downloads.urls.count, 2)
-        XCTAssertEqual(afterFailure?.description, "0.9.1", "A failed refresh keeps the last release it read")
-        _ = await release.latest()
-        XCTAssertEqual(downloads.urls.count, 3, "A failed or cancelled read doesn't hold off the next check")
-    }
-
-    func testAnUnpairedServerNeverAsksGitHub() async throws {
+    func testAnUnpairedServerCanCheckTheInstalledVersionAfterUpdating() async throws {
         let registrar = FakePushRegistrar()
         let minimum = HermexPushPlugin.minimumVersion
         PushHost.handler = { request in
             request.url?.path == "/api/plugins/hermex-push/pairing" ? .json(200, PushHost.pairingBody(version: minimum.description)) : nil
         }
-        let provisioner = makeProvisioner(server: serverA, registrar: registrar, released: {
-            XCTFail("Only a paired server reads the release from GitHub")
-            return HermexPluginVersion("99.0.0")
-        })
+        let provisioner = makeProvisioner(server: serverA, registrar: registrar)
 
         await provisioner.updatePlugin()
 
@@ -1149,7 +1132,7 @@ import XCTest
             case "/api/gateway/restart": restarted = true; return nil
             case "/api/plugins/hermex-push/pairing":
                 return .json(200, restarted ? PushHost.pairingBody(version: newest)
-                                  : .object(["relay_url": .string(HermexPushPlugin.defaultRelayURL.absoluteString),
+                                  : .object(["relay_url": .string(PushHost.relay.absoluteString),
                                              "install_key": .string("abc"), "preview_key": .string(PushHost.previewKey)]))
             default: return nil
             }
@@ -1158,7 +1141,7 @@ import XCTest
         await provisioner.enable()
         XCTAssertEqual(provisioner.failure, HermexPushProvisioner.Failure(
             title: HermexPushProvisioner.Step.pair.title,
-            message: "This Hermes host returned pairing keys Hermex cannot use. Update the hermex-push plugin.",
+            message: "This Hermes host returned pairing keys OMH cannot use. Update the hermex-push plugin.",
             remedy: .updatePlugin))
 
         await provisioner.updatePlugin()
@@ -1181,7 +1164,7 @@ import XCTest
             case "/api/dashboard/agent-plugins/install": return installFails ? .json(500, .null) : nil
             case "/api/plugins/hermex-push/pairing":
                 return pairingFails ? .json(500, .null)
-                    : .json(200, .object(["relay_url": .string(HermexPushPlugin.defaultRelayURL.absoluteString),
+                    : .json(200, .object(["relay_url": .string(PushHost.relay.absoluteString),
                                           "install_key": .string("abc"), "preview_key": .string(PushHost.previewKey)]))
             case "/api/dashboard/plugins/hub": return .json(200, PushHost.hubBody(version: newest))
             default: return nil
@@ -1551,7 +1534,7 @@ import XCTest
 
     private func pairedRegistrar(_ server: URL) async throws -> FakePushRegistrar {
         let registrar = FakePushRegistrar()
-        try await registrar.enable(PushPairing(relayURL: HermexPushPlugin.defaultRelayURL, installKey: PushHost.installKey,
+        try await registrar.enable(PushPairing(relayURL: PushHost.relay, installKey: PushHost.installKey,
                                                previewKey: PushHost.previewKey), for: server)
         registrar.clearActions()
         return registrar
@@ -1563,7 +1546,6 @@ import XCTest
                                  stillConnected: @escaping @MainActor () -> Bool = { true },
                                  newest: HermexPluginVersion = HermexPushPlugin.minimumVersion,
                                  listing: @escaping @MainActor () -> HermexPushHostListing? = { nil },
-                                 released: @escaping @MainActor () -> HermexPluginVersion? = { nil },
                                  offers: HermexPushUpdateOffers? = nil,
                                  onSleep: @escaping @MainActor () -> Void = {}) -> HermexPushProvisioner {
         let connection = BotConnection(id: UUID(), name: "Host", address: URL(string: "https://a.example.com")!,
@@ -1579,20 +1561,9 @@ import XCTest
             restartDelays: [.zero, .zero, .zero],
             minimumPlugin: newest,
             hostListing: { _ in listing() },
-            latestRelease: { released() },
             offers: offers ?? HermexPushUpdateOffers(defaults: UserDefaults(suiteName: UUID().uuidString)!),
             sleep: { _ in await onSleep() }
         )
-    }
-}
-
-@MainActor private final class ManifestDownloads {
-    var manifest: Data?
-    private(set) var urls: [URL] = []
-
-    func record(_ url: URL) -> Data? {
-        urls.append(url)
-        return manifest
     }
 }
 
@@ -1670,6 +1641,7 @@ private final class FakeNotificationPermission: ResponseCompletionNotificationSc
 }
 
 private enum PushHost {
+    static let relay = URL(string: "https://relay.example")!
     static let dropped = HermesHostFixture.Reply.fail(URLError(.networkConnectionLost))
     static let installKey = String(repeating: "0123456789abcdef", count: 4)
     static let previewKey = Data(repeating: 7, count: 32).base64EncodedString()
@@ -1709,7 +1681,7 @@ private enum PushHost {
         "Headless backend (hermes serve): web UI disabled — use `hermes dashboard` for the browser UI.")]))
 
     static func pairingBody(version: String?) -> BotJSON {
-        var body: [String: BotJSON] = ["relay_url": .string(HermexPushPlugin.defaultRelayURL.absoluteString),
+        var body: [String: BotJSON] = ["relay_url": .string(PushHost.relay.absoluteString),
                                        "install_key": .string(installKey), "preview_key": .string(previewKey),
                                        "platform": .string("hermex"), "payload_version": .number(1)]
         if let version { body["plugin_version"] = .string(version) }

@@ -106,7 +106,6 @@ struct HermesMobileApp: App {
         auth.clearCache = { try? CacheStore.clearCache(for: $0, in: container.mainContext) }
         _authManager = State(initialValue: auth)
         CacheContainer.purgeOldHistoryAfterLaunch(in: cacheContainer)
-        _ = RatingPromptState.shared
         ChatTranscriptDisplaySettings.migrateThinkingAndToolCards()
         CodeDisplaySettings.migrateWrapSetting()
         AppBarFont.applyAtLaunch()

@@ -59,7 +59,7 @@ struct SettingsDiagnosticsPage: View {
                             }
                     }
                 } appFooter: {
-                    Text("iOS delivers these reports. Hermex keeps up to 10 for 14 days, on this device only.")
+                    Text("iOS delivers these reports. OMH keeps up to 10 for 14 days, on this device only.")
                 }
             }
         }

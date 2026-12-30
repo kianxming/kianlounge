@@ -42,7 +42,7 @@ enum PushRegistrarError: Error, Equatable {
         return PushRegistrar(store: store)
     }()
 
-    private static let logger = Logger(subsystem: "com.uzairansar.hermesmobile", category: "push")
+    private static let logger = Logger(subsystem: "com.kianlounge.omh", category: "push")
 
     private let store: any PushPairingStoring
     private let relay: any PushRelayRegistering
@@ -92,7 +92,7 @@ enum PushRegistrarError: Error, Equatable {
 
     func enable(_ pairing: PushPairing, for server: URL) async throws {
         guard let identity else { throw PushRegistrarError.unsupportedBuild }
-        guard pairing.hasWellFormedInstallKey else { throw PushRegistrarError.malformedPairing }
+        guard pairing.hasWellFormedInstallKey, HermexPushPlugin.relayURL(pairing.relayURL.absoluteString) != nil else { throw PushRegistrarError.malformedPairing }
         guard await authorization.requestAuthorization() else { throw PushRegistrarError.permissionDenied }
 
         let token = try await deviceToken()

@@ -1,4 +1,3 @@
-import StoreKit
 import SwiftUI
 
 struct HermesSessionListEntry: Hashable, Identifiable {
@@ -17,7 +16,6 @@ struct HermesSessionListView: View {
 
     @Environment(\.homeUsesSplit) private var homeUsesSplit
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.requestReview) private var requestReview
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @AppStorage(SessionRowDisplaySettings.showMessageCountKey) private var showsMessageCount = true
@@ -49,7 +47,6 @@ struct HermesSessionListView: View {
     private let didAbandonShare: (SharedImportReservation) -> Void
     private let shareBots: HermesShareBots?
     private let shortcutReview: ShortcutTextReview
-    private let isCoveredByHome: () -> Bool
     @State private var shareTransfer: Task<Void, Never>?
     @State private var failedShare: HermesShareFailure?
     @State private var shareChoice: HermesShareChoice?
@@ -63,10 +60,7 @@ struct HermesSessionListView: View {
     @State private var carriesSidebarSearch = false
     @State private var searchRetry = 0
     @State private var draftRows: Set<ChatDraftStore.DraftRow> = []
-    @State private var wasBackgrounded = false
     @State private var showingProviders = false
-    @State private var ratingRequestID: UUID?
-    @State private var ratingMoment: RatingPromptMoment = .coldLaunch
 
     init(entry: HermesSessionListEntry) {
         self.init(entry: entry, model: Self.model(for: entry), home: nil)
@@ -84,8 +78,7 @@ struct HermesSessionListView: View {
          didDeclineShare: @escaping (SharedImportReservation) -> Void = { _ in },
          didAbandonShare: @escaping (SharedImportReservation) -> Void = { _ in },
          shareBots: HermesShareBots? = nil,
-         shortcutReview: ShortcutTextReview = ShortcutTextReview(),
-         isCoveredByHome: @escaping () -> Bool = { false }) {
+         shortcutReview: ShortcutTextReview = ShortcutTextReview()) {
         _navigation = State(initialValue: navigation ?? HermesSessionListNavigation(searchText: entry.query))
         self.entry = entry
         self.home = home
@@ -100,7 +93,6 @@ struct HermesSessionListView: View {
         self.didAbandonShare = didAbandonShare
         self.shareBots = shareBots
         self.shortcutReview = shortcutReview
-        self.isCoveredByHome = isCoveredByHome
         _viewModel = State(initialValue: model)
         _showsCliSessions = AppStorage(wrappedValue: true, SessionRowDisplaySettings.showCliSessionsKey(for: entry.server))
     }
@@ -364,8 +356,8 @@ struct HermesSessionListView: View {
             }
         } message: { failure in
             Text(verbatim: failure.reason + "\n\n" + (failure.share.sharedImport.shortcut == nil
-                ? String(localized: "Nothing was added. Discard deletes this saved share from Hermex.")
-                : String(localized: "Nothing was sent. Discard deletes this text from Hermex.")))
+                ? String(localized: "Nothing was added. Discard deletes this saved share from OMH.")
+                : String(localized: "Nothing was sent. Discard deletes this text from OMH.")))
         }
         .sheet(item: Binding(get: { shareChoice }, set: { if $0 == nil { discardShareChoice() } })) { choice in
             HermesShareDestinationSheet(share: choice.share.sharedImport,
@@ -403,7 +395,6 @@ struct HermesSessionListView: View {
         }
         .preserveNavigationOnResize(while: shareTransfer != nil || failedShare != nil)
         .onDisappear {
-            ratingRequestID = nil
             reconnectAttempt?.cancel()
             reconnectAttempt = nil
             shareTransfer?.cancel()
@@ -437,19 +428,10 @@ struct HermesSessionListView: View {
             if case .session(_, let key)? = old?.target, new?.id != old?.id { viewModel.noteHermesReturn(from: key) }
             if let new, new.id != old?.id { SessionOpenSignpost.begin(sessionID: new.id.uuidString) }
             if let old, new?.id != old.id { shortcutReview.end(old.id) }
-            ratingRequestID = nil
-            if old != nil, new == nil { requestRating(at: .returnedToSessionList) }
             if let new, viewModel.hermesCoveringChat != nil { viewModel.coverHermes(byChat: covers.building(new).listedKeys) }
         }
         .onChange(of: viewModel.sessions.count, initial: true) { LaunchSignpost.end(rows: viewModel.sessions.count) }
         .onChange(of: scenePhase) {
-            if scenePhase == .background { wasBackgrounded = true }
-            if scenePhase == .active, wasBackgrounded {
-                wasBackgrounded = false
-                requestRating(at: .foreground)
-            } else if scenePhase != .active {
-                ratingRequestID = nil
-            }
             switch scenePhase {
             case .background:
                 viewModel.listReaders.cancelOpening()
@@ -464,39 +446,6 @@ struct HermesSessionListView: View {
             }
         }
         .onChange(of: NetworkPathMonitor.shared.changeCount) { viewModel.networkPathDidChange() }
-        .task(id: RatingCheck(request: ratingRequestID, isLive: viewModel.isHermesLive)) {
-            guard ratingRequestID != nil, viewModel.isHermesLive else { return }
-            await RatingPromptState.shared.requestWhenQuiet(
-                moment: ratingMoment,
-                server: entry.server,
-                isSessionListVisible: {
-                    if let card = SessionListCard.current(pluginUpdateServer: entry.server, hasSharedImport: pendingShare != nil), isQuietSessionListVisible {
-                        RatingPromptState.shared.recordCardShown(card)
-                    }
-                    return isQuietSessionListVisible
-                },
-                loadSessions: { await viewModel.hermesHostIsIdle() == true ? [] : nil },
-                request: { requestReview() }
-            )
-            if !Task.isCancelled { ratingRequestID = nil }
-        }
-    }
-
-    private func requestRating(at moment: RatingPromptMoment) {
-        guard home != nil else { return }
-        ratingMoment = moment
-        ratingRequestID = UUID()
-    }
-
-    private var isQuietSessionListVisible: Bool {
-        home != nil && scenePhase == .active && viewModel.isHermesLive && !isCoveredByHome()
-            && covers.chat == nil && !covers.isCoveredByScreen
-            && pendingLink == nil && pendingNewChat == nil && pendingUsage == nil
-            && pendingShare == nil && shareTransfer == nil && failedShare == nil
-            && !isSearchExpanded && !isSearching && !viewModel.isCreatingSession
-            && covers.renaming == nil && covers.deleting == nil && covers.exported == nil
-            && covers.creatingProject == nil && covers.renamingProject == nil && covers.deletingProject == nil
-            && covers.moving == nil && !covers.showingPushSettings
     }
 
     private var usesSplit: Bool { home != nil && homeUsesSplit }
@@ -1311,7 +1260,7 @@ struct HermesShareFailure {
         case BotAttachmentFailure.unreadable:
             reason = String(localized: "One of the files couldn’t be read.")
         default:
-            reason = String(localized: "Hermex couldn’t save the files on this iPhone.")
+            reason = String(localized: "OMH couldn’t save the files on this iPhone.")
         }
     }
 }
@@ -1326,11 +1275,6 @@ private struct NewChatReadiness: Equatable {
 
 private struct UsageReadiness: Equatable {
     let link: HermesUsageDestination?
-    let isLive: Bool
-}
-
-private struct RatingCheck: Hashable {
-    let request: UUID?
     let isLive: Bool
 }
 

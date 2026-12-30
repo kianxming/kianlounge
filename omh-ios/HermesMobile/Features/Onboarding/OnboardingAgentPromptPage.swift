@@ -28,11 +28,6 @@ struct OnboardingAgentPromptPage: View {
             if route == .tailscale || route == .webUI {
                 OnboardingTailscaleLink()
             }
-            Link(destination: route.guide) {
-                Label("Manual setup", systemImage: "book")
-                    .font(AppFont.callout(weight: .medium))
-                    .frame(minHeight: 44)
-            }
         } footer: {
             Button("Add your server", action: addServer)
                 .buttonStyle(OnboardingPrimaryButtonStyle())

@@ -20,7 +20,6 @@ struct MemoryView: View {
     var body: some View {
         content
             .profileTitle("Memory", profile: profile)
-            .onAppear { UsageReports.shared.record(.memory) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

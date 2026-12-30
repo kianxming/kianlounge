@@ -519,20 +519,6 @@ import SwiftUI
         XCTAssertNil(chat.model.hermesTurnBase, "a turn this chat did not send has no base")
     }
 
-    func testOnlyACompletedTurnCountsAsACompletedReply() async throws {
-        let rating = isolatedRatingState()
-        let chat = await openChat(ratingPromptState: rating)
-        var seq = 0
-        for status in ["complete", "interrupted", "error", "complete"] {
-            chat.receive(event(seq + 1, "message.start"))
-            chat.receive(event(seq + 2, "message.complete", ["status": .string(status)]))
-            chat.receive(event(seq + 3, "session.info", ["running": .bool(false)]))
-            chat.receive(event(seq + 4, "session.info", ["running": .bool(false)]))
-            seq += 4
-        }
-        XCTAssertEqual(rating.policy.completedResponses, 2)
-    }
-
     func testOnlyALiveCompletionCapturesTheReplyToReadAloud() async throws {
         let turn = [
             event(1, "message.start"),
@@ -552,18 +538,6 @@ import SwiftUI
         await replayed.model.reconnectStreamIfNeeded()
         XCTAssertEqual(replayed.model.latestRunOutcome?.ending, .completed)
         XCTAssertNil(replayed.model.completedReply)
-    }
-
-    func testARunningTurnHoldsTheRatingRequestBack() async throws {
-        let rating = isolatedRatingState()
-        let chat = await openChat(ratingPromptState: rating)
-        let server = try XCTUnwrap(URL(string: "https://hermes.example"))
-        chat.receive(event(1, "message.start"))
-        XCTAssertTrue(rating.hasActiveStream(on: server))
-        XCTAssertFalse(rating.hasActiveStream(on: try XCTUnwrap(URL(string: "https://other.example"))))
-        chat.receive(event(2, "message.complete", ["status": .string("complete")]))
-        chat.receive(event(3, "session.info", ["running": .bool(false)]))
-        XCTAssertFalse(rating.hasActiveStream(on: server))
     }
 
     func testAFailedHeadReadStillSendsAndACancelledOneSendsNothing() async throws {
@@ -2102,7 +2076,7 @@ import SwiftUI
                           target: ConversationTarget? = nil, drafts: ChatDraftStore? = nil, lineageRoot: String? = nil,
                           history: [BotJSON] = [], snapshot: BotJSON? = nil, subagents: [BotJSON] = [],
                           rpcDeadline: Duration = .seconds(30), completionDeadline: Duration? = nil, canonical: Bool = false,
-                          botChatRoot: String? = nil, ratingPromptState: RatingPromptState? = nil,
+                          botChatRoot: String? = nil,
                           replay: BotJSON? = nil, noticeTimer: HermesHostNotices.Timer? = nil,
                           create: BotSocketHost.Reply? = nil, webapp: Bool = false) async -> Chat {
         let host = BotSocketHost()
@@ -2128,7 +2102,6 @@ import SwiftUI
                                         target: target ?? .session(profile: profile, key: key), wire: client)
         let turn = HermesChatTurnCoordinator(engine: engine, botChatRoot: botChatRoot, lineageRoot: lineageRoot,
                                              isNetworkAvailable: { true },
-                                             ratingPromptState: ratingPromptState ?? isolatedRatingState(),
                                              noticeTimer: noticeTimer)
         let model = ChatViewModel(
             session: SessionSummary(profile: profile), server: URL(string: "https://hermes.example")!,
@@ -2140,13 +2113,6 @@ import SwiftUI
         addTeardownBlock { @MainActor in model.suspendStreamForBackground() }
         if create == nil { XCTAssertEqual(engine.connectionState, .connected) }
         return Chat(model: model, turn: turn, host: host, client: client)
-    }
-
-    private func isolatedRatingState() -> RatingPromptState {
-        let suite = "HermesChatTurnTests.rating.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        return RatingPromptState(defaults: defaults)
     }
 
     private static let failedInflight: [String: BotJSON] = [

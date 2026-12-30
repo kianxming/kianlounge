@@ -19,7 +19,6 @@ struct InsightsView: View {
         content
             .profileTitle("Usage", profile: profile)
             .preserveNavigationOnResize()
-            .onAppear { UsageReports.shared.record(.insights) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

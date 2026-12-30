@@ -189,7 +189,7 @@ enum PhotoLibrarySaveError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notAuthorized:
-            String(localized: "Allow Photos access to save media from Hermex.")
+            String(localized: "Allow Photos access to save media from OMH.")
         case .notImage:
             String(localized: "This file is not an image that can be saved to Photos.")
         case .notPhotosMedia:

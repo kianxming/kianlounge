@@ -409,7 +409,7 @@ import XCTest
     }
 
     func testACrossOriginRedirectDropsTheHeadersBeforeTheRelay() async throws {
-        let relay = HermexPushPlugin.defaultRelayURL.appendingPathComponent("api/status")
+        let relay = try XCTUnwrap(URL(string: "https://relay.example/api/status"))
         var saved = record
         saved.headers = [cloudflare, access]
         let http = HermesConnection(connection: saved, configuration: HermesHostFixture.configuration { request in

@@ -16,7 +16,7 @@ struct SupportReport {
 
     var text: String {
         var lines = [
-            "Hermex support details",
+            "OMH support details",
             "App version: \(appVersion ?? "unknown") (\(build ?? "unknown"))",
             "Channel: \(channel.rawValue)",
             "iOS: \(iOSVersion)",
@@ -34,32 +34,6 @@ struct SupportReport {
             }
         }
         return lines.joined(separator: "\n")
-    }
-
-    var troubleshootingPrompt: String {
-        """
-        I'm having a problem with Hermex, the iPhone app I use to reach you. Fetch
-        \(AppConfig.triagePlaybookURL.absoluteString)
-        and follow it to help me triage it.
-
-        \(text)
-        """
-    }
-
-    var issueURL: URL {
-        guard let appVersion, let build,
-              var components = URLComponents(url: AppConfig.bugReportURL, resolvingAgainstBaseURL: false) else {
-            return AppConfig.reportProblemURL
-        }
-        let fields: [(String, String?)] = [
-            ("app-version", "\(appVersion) (\(build))"),
-            ("ios-version", "iOS \(iOSVersion) on \(device)"),
-            ("server-version", serverKindName.flatMap { kind in serverRelease.map { "\(kind) \($0)" } }),
-        ]
-        components.queryItems = (components.queryItems ?? [])
-            + fields.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return components.url ?? AppConfig.reportProblemURL
     }
 
     private var serverKindName: String? {

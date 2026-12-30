@@ -71,7 +71,6 @@ struct SettingsExternalLink: View {
     let title: String
     let systemImage: String
     let destination: URL
-    var accessibilityLabel: String?
 
     var body: some View {
         Link(destination: destination) {
@@ -84,7 +83,7 @@ struct SettingsExternalLink: View {
             }
         }
         .foregroundStyle(.appPrimary)
-        .accessibilityLabel(accessibilityLabel ?? title)
+        .accessibilityLabel(title)
     }
 }
 

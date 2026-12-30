@@ -1414,6 +1414,54 @@
           }
         }
       }
+    },
+    "OMH is an unofficial fork of Hermex by Uzair Ansar under the MIT licence. It is not made by the oh-my-hermes project." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OMH is an unofficial fork of Hermex by Uzair Ansar under the MIT licence. It is not made by the oh-my-hermes project."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OMH는 Uzair Ansar가 만든 Hermex를 MIT 라이선스에 따라 수정한 비공식 포크예요. oh-my-hermes 프로젝트에서 만든 앱은 아니에요."
+          }
+        }
+      }
+    },
+    "Push notifications require your own relay." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push notifications require your own relay."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "푸시 알림을 받으려면 직접 운영하는 릴레이가 필요해요."
+          }
+        }
+      }
+    },
+    "Relay URL (if unset on the host)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relay URL (if unset on the host)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이 주소(호스트에 없을 때만 입력해요)"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

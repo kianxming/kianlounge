@@ -269,12 +269,12 @@ struct BotCredentialRequest: Equatable {
     var handling: String? {
         switch kind {
         case .sudo:
-            return String(localized: "Sent to the host to run this command. Hermex never saves it.")
+            return String(localized: "Sent to the host to run this command. OMH never saves it.")
         case .secret:
             guard let envVar else {
-                return String(localized: "Saved on the host. Hermex never saves it.")
+                return String(localized: "Saved on the host. OMH never saves it.")
             }
-            return String(localized: "Saved on the host as \(envVar). Hermex never saves it.")
+            return String(localized: "Saved on the host as \(envVar). OMH never saves it.")
         case .vaultUnlock, .vaultSaveLogin, .vaultCode:
             return nil
         }

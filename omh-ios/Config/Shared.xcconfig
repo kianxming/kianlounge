@@ -5,10 +5,10 @@
 // Apple team. Create Config/Local.xcconfig (gitignored) instead — see
 // CONTRIBUTING.md ("Code signing for contributors").
 
-DEVELOPMENT_TEAM = 6GYD9C9N6R
+DEVELOPMENT_TEAM =
 APP_IDENTIFIER_SUFFIX =
-APP_BUNDLE_IDENTIFIER = com.uzairansar.hermesmobile$(APP_IDENTIFIER_SUFFIX)
-APP_GROUP_IDENTIFIER = group.com.uzairansar.hermesmobile$(APP_IDENTIFIER_SUFFIX)
+APP_BUNDLE_IDENTIFIER = com.kianlounge.omh$(APP_IDENTIFIER_SUFFIX)
+APP_GROUP_IDENTIFIER = group.com.kianlounge.omh$(APP_IDENTIFIER_SUFFIX)
 
 // Keychain access groups. The first entry of the entitlement's array is the
 // app's *default* group, so KEYCHAIN_DEFAULT_ACCESS_GROUP must stay first and
@@ -16,8 +16,10 @@ APP_GROUP_IDENTIFIER = group.com.uzairansar.hermesmobile$(APP_IDENTIFIER_SUFFIX)
 // there, and moving it would sign users out. KEYCHAIN_ACCESS_GROUP is the
 // shared group the Notification Service Extension also joins, holding only the
 // per-server push pairing keys.
-KEYCHAIN_DEFAULT_ACCESS_GROUP = $(DEVELOPMENT_TEAM).$(APP_BUNDLE_IDENTIFIER)
-KEYCHAIN_ACCESS_GROUP = $(DEVELOPMENT_TEAM).$(APP_BUNDLE_IDENTIFIER).push
+KEYCHAIN_TEAM = $(DEVELOPMENT_TEAM)
+KEYCHAIN_TEAM[sdk=iphonesimulator*] = $(DEVELOPMENT_TEAM:default=SIMULATOR0)
+KEYCHAIN_DEFAULT_ACCESS_GROUP = $(KEYCHAIN_TEAM).$(APP_BUNDLE_IDENTIFIER)
+KEYCHAIN_ACCESS_GROUP = $(KEYCHAIN_TEAM).$(APP_BUNDLE_IDENTIFIER).push
 
 // Optional per-machine overrides. This include must stay last: later
 // assignments win, so Local.xcconfig values override the defaults above.

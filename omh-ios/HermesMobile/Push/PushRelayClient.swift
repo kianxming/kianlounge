@@ -26,7 +26,7 @@ enum PushRelayTestOutcome: Equatable {
 }
 
 @MainActor struct PushRelayClient: PushRelayRegistering, PushActivityRelaying {
-    private static let logger = Logger(subsystem: "com.uzairansar.hermesmobile", category: "push")
+    private static let logger = Logger(subsystem: "com.kianlounge.omh", category: "push")
 
     private let session: URLSession
 
@@ -67,7 +67,7 @@ enum PushRelayTestOutcome: Equatable {
 
     func sendTestNotification(pairing: PushPairing) async -> PushRelayTestOutcome {
         let keys = PushPreviewKeys(installKey: pairing.installKey, previewKey: pairing.previewKey)
-        let preview = PushPreview(title: String(localized: "Hermex test notification"),
+        let preview = PushPreview(title: String(localized: "OMH test notification"),
                                   body: String(localized: "Push through this server’s relay reached this iPhone."))
         guard let url = try? Self.installURL(pairing: pairing).appending(path: "notify"),
               let sealed = PushPreview.seal(preview, keys: keys),
@@ -80,7 +80,7 @@ enum PushRelayTestOutcome: Equatable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: BotArtifactRedirectGuard())
         } catch {
             Self.logger.error("Push relay test failed in transport")
             return .unreachable
@@ -107,7 +107,7 @@ enum PushRelayTestOutcome: Equatable {
     private func send(_ request: URLRequest, describedAs action: String) async throws {
         let response: URLResponse
         do {
-            (_, response) = try await session.data(for: request)
+            (_, response) = try await session.data(for: request, delegate: BotArtifactRedirectGuard())
         } catch {
             Self.logger.error("Push relay \(action, privacy: .public) failed in transport")
             throw PushRelayError.transport
@@ -125,6 +125,7 @@ enum PushRelayTestOutcome: Equatable {
 
     private static func installURL(pairing: PushPairing) throws -> URL {
         guard pairing.hasWellFormedInstallKey else { throw PushRelayError.malformedInstallKey }
+        guard HermexPushPlugin.relayURL(pairing.relayURL.absoluteString) != nil else { throw PushRelayError.transport }
         return pairing.relayURL.appending(path: "installs/\(pairing.installKey)")
     }
 

@@ -215,12 +215,12 @@ private extension DeviceAccessArea {
 
     var offTitle: LocalizedStringKey {
         switch self {
-        case .calendar: "Calendar is off for Hermex"
-        case .reminders: "Reminders are off for Hermex"
-        case .contacts: "Contacts are off for Hermex"
-        case .location: "Location is off for Hermex"
-        case .alarms: "Alarms are off for Hermex"
-        case .health: "Some categories are off for Hermex in Health"
+        case .calendar: "Calendar is off for OMH"
+        case .reminders: "Reminders are off for OMH"
+        case .contacts: "Contacts are off for OMH"
+        case .location: "Location is off for OMH"
+        case .alarms: "Alarms are off for OMH"
+        case .health: "Some categories are off for OMH in Health"
         }
     }
 

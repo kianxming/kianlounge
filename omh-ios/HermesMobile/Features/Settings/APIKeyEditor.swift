@@ -40,7 +40,7 @@ struct APIKeyForm: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } appFooter: {
-                Text("Saved on the server in Profile “\(profile)”. Hermex doesn't keep a copy.")
+                Text("Saved on the server in Profile “\(profile)”. OMH doesn't keep a copy.")
             }
 
             if let page = key?.page {

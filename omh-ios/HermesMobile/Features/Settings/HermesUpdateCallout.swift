@@ -20,9 +20,9 @@ import UIKit
             case (true, true): Text("Hermes moves back to an older release and restarts once running work finishes.")
             case (false, true): Text("Hermes restarts once running work finishes. This can’t be undone.")
             case (true, false):
-                Text("Hermes moves back to an older release. Running turns on this host stop and Hermes restarts. Hermex reconnects when it’s back.")
+                Text("Hermes moves back to an older release. Running turns on this host stop and Hermes restarts. OMH reconnects when it’s back.")
             case (false, false):
-                Text("Running turns on this host stop and Hermes restarts. Hermex reconnects when it’s back. This can’t be undone.")
+                Text("Running turns on this host stop and Hermes restarts. OMH reconnects when it’s back. This can’t be undone.")
             }
         }
         .sheet(isPresented: $isShowingWork) { HermesUpdateWaitSheet(model: model) }
@@ -127,7 +127,7 @@ import UIKit
             if check.updateAvailable {
                 let behind = check.behind.flatMap { $0 > 0 ? String(localized: "\($0) commits behind.") : nil }
                 guard check.canApply else {
-                    let message = [behind, String(localized: "This install updates on your host, not from Hermex. Run:")]
+                    let message = [behind, String(localized: "This install updates on your host, not from OMH. Run:")]
                         .compactMap { $0 }
                         .joined(separator: " ")
                     return Card(symbol: "arrow.up.circle.fill", tint: .blue, title: String(localized: "Update available"),
