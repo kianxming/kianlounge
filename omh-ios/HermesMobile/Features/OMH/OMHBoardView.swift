@@ -27,7 +27,10 @@ struct OMHBoardView: View {
                     if model.canCreateTask {
                         Text(omh: String(omh: "Start a run by sending a task with /dag-ulw in chat."), code: "/dag-ulw")
                             .foregroundStyle(.appSecondary)
-                        newTask
+                        Button(action: newTask) {
+                            OMHActionLabel(title: String(omh: "New OMH task"), systemImage: "plus")
+                        }
+                        .buttonStyle(.plain)
                     } else {
                         Text(String(omh: "Runs appear here when you start an OMH task in chat."))
                             .foregroundStyle(.appSecondary)
@@ -35,27 +38,8 @@ struct OMHBoardView: View {
                 }
                 .padding(.vertical, 8)
             } else {
-                let attention = board.inProgress.filter { $0.state == "paused" || $0.state == "needs_repair" }
-                if let newest = attention.first {
-                    Button {
-                        selectedRun = newest.id
-                    } label: {
-                        let warning = OMHStatus(String(omh: "\(attention.count) need attention"), "circle", .waiting)
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            OMHMark(status: warning, run: true, relativeTo: .subheadline)
-                            Text(warning.text).font(AppFont.subheadline(weight: .semibold))
-                                .appendingMeta(newest.displayTitle)
-                                .foregroundStyle(.appPrimary)
-                        }
-                        .font(AppFont.subheadline().monospacedDigit())
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(Color(.appWarning).opacity(0.12), in: .rect(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                }
-                runs(board.inProgress, title: String(omh: "In progress"))
+                runs(board.attention, title: String(omh: "Needs attention"))
+                runs(board.running, title: String(omh: "In progress"))
                 runs(board.recent, title: String(omh: "Recent"))
             }
             if board.truncated {
@@ -73,7 +57,11 @@ struct OMHBoardView: View {
             }
             if model.canCreateTask, model.content?.isEmpty == false {
                 ToolbarItem(placement: .topBarTrailing) {
-                    newTask.labelStyle(.iconOnly)
+                    Button(action: newTask) {
+                        Label(String(omh: "New OMH task"), systemImage: "plus")
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    }
+                    .labelStyle(.iconOnly)
                 }
             }
         }
@@ -85,16 +73,11 @@ struct OMHBoardView: View {
         }
     }
 
-    private var newTask: some View {
-        Button {
-            do {
-                try AppIntentRouter.shared.openNewChat(prefilling: "/dag-ulw ", server: server, profile: client.profile)
-            } catch {
-                draftFailed = true
-            }
-        } label: {
-            Label(String(omh: "New OMH task"), systemImage: "plus")
-                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+    private func newTask() {
+        do {
+            try AppIntentRouter.shared.openNewChat(prefilling: "/dag-ulw ", server: server, profile: client.profile)
+        } catch {
+            draftFailed = true
         }
     }
 
@@ -137,7 +120,6 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
     var body: some View {
         AppList(rows: .plain) {
             Group {
-                if let plan { OMHPlanSection(plan: plan) }
                 if let content = model.content {
                     if model.issue == .failed {
                         OMHNote(text: String(omh: "Couldn’t refresh. Showing the last update."))
@@ -148,10 +130,12 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
                         switch issue {
                         case .notInstalled:
                             Label(String(omh: "OMH isn’t installed or enabled"), systemImage: "puzzlepiece.extension")
-                            Text(omh: String(omh: "Run omh setup on your computer."), code: "omh setup")
+                                .font(AppFont.headline())
+                            instructions("omh setup")
                         case .tooOld:
                             Label(String(omh: "OMH needs an update"), systemImage: "arrow.down.circle")
-                            Text(omh: String(omh: "Run omh update on your computer."), code: "omh update")
+                                .font(AppFont.headline())
+                            instructions("omh update")
                         case .disappeared:
                             Label(String(omh: "This run is no longer available."), systemImage: "tray")
                         case .failed:
@@ -161,10 +145,9 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
                             Button {
                                 Task { await model.refresh() }
                             } label: {
-                                Label(String(omh: "Retry"), systemImage: "arrow.clockwise")
-                                    .frame(minWidth: 44, minHeight: 44)
+                                OMHActionLabel(title: String(omh: "Retry"), systemImage: "arrow.clockwise")
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.vertical, 8)
@@ -173,6 +156,7 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
                         .frame(maxWidth: .infinity)
                         .padding()
                 }
+                if let plan { OMHPlanSection(plan: plan) }
             }
             .listSectionSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -186,6 +170,17 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
         .onAppear { model.appear(owner, active: scenePhase == .active) }
         .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active, for: owner) }
         .onDisappear { model.disappear(owner) }
+    }
+
+    @ViewBuilder private func instructions(_ command: String) -> some View {
+        Text(String(omh: "Run this command in your computer’s terminal."))
+            .foregroundStyle(.appSecondary)
+        Text(command)
+            .font(AppFont.body().monospaced())
+            .textSelection(.enabled)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Color(.appInlineCode), in: .rect(cornerRadius: 4))
     }
 }
 

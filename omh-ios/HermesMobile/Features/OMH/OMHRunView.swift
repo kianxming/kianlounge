@@ -25,7 +25,8 @@ struct OMHRunView: View {
         OMHList(model: model, plan: plan) { detail in
             Section {
                 OMHRunSummary(run: detail.run, detail: true)
-                if let session = detail.run.session?.nonEmpty, session != chat?.session {
+                let session = detail.run.session?.nonEmpty
+                if let session, session != chat?.session {
                     OMHChatButton(server: server, profile: client.profile, session: session,
                                   title: String(omh: "Open chat"), openChat: chat?.openChat)
                 }
@@ -33,6 +34,7 @@ struct OMHRunView: View {
                     OMHFollowUpButton(title: String(omh: "Continue this run")) {
                         prepare(OMHFollowUp.continueRun(detail.run.run))
                     }
+                    .padding(.top, session != nil && session != chat?.session ? 8 : 0)
                 }
             }
             if !detail.run.criteria.isEmpty {
@@ -84,6 +86,16 @@ struct OMHRunView: View {
     }
 }
 
+func omhDrawnDependencies(above: [String], below: [[String]]) -> [[String]] {
+    let links = below.map { $0.filter(above.contains) }
+    guard above.count == 2, links.count == 2,
+          links[0].contains(above[1]), links[1].contains(above[0]),
+          !links[0].contains(above[0]) || !links[1].contains(above[1]) else { return links }
+    return links.enumerated().map { index, parents in
+        parents.filter { $0 == above[index] }
+    }
+}
+
 private struct OMHGraph: View {
     let nodes: [OMHNode]
     let labels: [String: String]
@@ -120,20 +132,21 @@ private struct OMHGraph: View {
                 let row = drawing[index]
                 let above: [OMHNode] = index > 0 ? drawing[index - 1].nodes : []
                 let sameLayer = above.first?.layer == row.nodes.first?.layer
-                let previous: [OMHNode] = sameLayer || row.other ? [] : above
+                let previous = sameLayer || row.other ? [] : above.map(\.id)
+                let links = omhDrawnDependencies(above: previous, below: row.nodes.map(\.deps))
                 if row.other {
                     OMHHeading(title: String(omh: "Other steps"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 8)
+                        .padding(.top, index > 0 ? 16 : 0)
                 } else if index > 0 {
-                    OMHConnections(above: previous, below: row.nodes)
+                    OMHConnections(above: previous, below: links)
                 }
                 HStack(spacing: 10) {
-                    ForEach(row.nodes) { node in
+                    ForEach(Array(row.nodes.enumerated()), id: \.element.id) { target, node in
                         Button {
                             select(node.id)
                         } label: {
-                            OMHStepRow(node: node, labels: labels, connected: previous.map(\.id), parallel: row.parallel)
+                            OMHStepRow(node: node, labels: labels, connected: links[target], parallel: row.parallel)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -158,23 +171,23 @@ private struct OMHGraph: View {
 }
 
 private struct OMHConnections: View {
-    let above: [OMHNode]
-    let below: [OMHNode]
+    let above: [String]
+    let below: [[String]]
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
-        let linked = below.contains { node in above.contains { node.deps.contains($0.id) } }
+        let linked = below.contains { !$0.isEmpty }
         Canvas { context, size in
             func center(_ index: Int, _ count: Int) -> CGFloat {
                 guard count == 2 else { return size.width / 2 }
                 let left = (index == 0) == (direction == .leftToRight)
                 return left ? (size.width - 10) / 4 : (3 * size.width + 10) / 4
             }
-            let ink = GraphicsContext.Shading.color(Color(.appSeparatorStrong))
-            for (target, node) in below.enumerated() {
+            let ink = GraphicsContext.Shading.color(Color(.appTextSecondary))
+            for (target, parents) in below.enumerated() {
                 let x = center(target, below.count)
                 let end = size.height
-                for (source, parent) in above.enumerated() where node.deps.contains(parent.id) {
+                for (source, parent) in above.enumerated() where parents.contains(parent) {
                     let start = center(source, above.count)
                     var path = Path()
                     path.move(to: CGPoint(x: start, y: 0))
@@ -185,7 +198,7 @@ private struct OMHConnections: View {
                         path.addArc(tangent1End: corner, tangent2End: CGPoint(x: x, y: end), radius: 5)
                     }
                     path.addLine(to: CGPoint(x: x, y: end - 5))
-                    context.stroke(path, with: ink, style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
+                    context.stroke(path, with: ink, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
                     var arrow = Path()
                     arrow.move(to: CGPoint(x: x - 4, y: end - 6))
                     arrow.addLine(to: CGPoint(x: x + 4, y: end - 6))
@@ -248,13 +261,13 @@ private struct OMHStepRow: View {
                 .font(AppFont.subheadline(weight: .medium))
                 .foregroundStyle(pending ? Color(.appTextSecondary) : Color(.appText))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if !details.isEmpty { Text(details) }
+            if !details.isEmpty { Text(omhUnit: details) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 OMHMark(status: status, relativeTo: .caption)
                 status.word.appendingMeta(duration).monospacedDigit()
             }
             if let handle { Text(omh: String(omh: "Waiting for \(handle)"), code: handle) }
-            if let dependency = after(node.deps.filter { !connected.contains($0) }) {
+            if !node.deps.allSatisfy(connected.contains), let dependency = after(node.deps) {
                 Text(dependency)
             }
         }

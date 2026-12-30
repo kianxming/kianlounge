@@ -6,19 +6,21 @@ protocol OMHRefreshContent {
 }
 
 struct OMHBoard: OMHRefreshContent {
-    let inProgress: [OMHRun]
+    let attention: [OMHRun]
+    let running: [OMHRun]
     let recent: [OMHRun]
     let truncated: Bool
 
     init(_ response: OMHRuns) {
         let sections = response.sections
-        inProgress = sections.inProgress
+        attention = sections.inProgress.filter { $0.state == "needs_repair" || $0.state == "paused" }
+        running = sections.inProgress.filter { $0.state == "running" }
         recent = sections.recent
         truncated = response.truncated
     }
 
-    var hasActiveRun: Bool { !inProgress.isEmpty }
-    var isEmpty: Bool { inProgress.isEmpty && recent.isEmpty }
+    var hasActiveRun: Bool { !attention.isEmpty || !running.isEmpty }
+    var isEmpty: Bool { !hasActiveRun && recent.isEmpty }
 
     static func allowsNewTask(_ response: SkillsResponse) -> Bool {
         response.skills?.contains { $0.name == "dag-ulw" && $0.disabled == false } == true

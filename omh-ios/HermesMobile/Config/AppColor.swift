@@ -272,7 +272,7 @@ enum AppAppearanceSettings {
     static func stored(in defaults: UserDefaults = .standard) -> AppAppearance {
         func theme(for key: String) -> ColorTheme {
             guard let rawValue = defaults.string(forKey: key) else { return .omh }
-            return ColorTheme(rawValue: rawValue) ?? .default
+            return ColorTheme(rawValue: rawValue) ?? .omh
         }
 
         return AppAppearance(
@@ -319,6 +319,14 @@ extension UIColor {
     static let appSuccess = token { $0.success }
     static let appWarning = token { $0.warning }
     static let appDanger = token { $0.danger }
+
+    static func appStatusText(_ mark: UIColor) -> UIColor {
+        UIColor { traits in
+            let appearance = traits[AppAppearanceTrait.self]
+            let theme = appearance.theme(for: traits.userInterfaceStyle == .dark ? .dark : .light)
+            return (theme == .omh ? mark : UIColor.appText).resolvedColor(with: traits)
+        }
+    }
 
     private static func token(_ color: @escaping (ThemePalette) -> UIColor) -> UIColor {
         UIColor { traits in

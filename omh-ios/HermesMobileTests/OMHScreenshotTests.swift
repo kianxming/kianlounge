@@ -131,7 +131,7 @@ import XCTest
         case .busy, .empty, .missing:
             mount(NavigationStack { OMHBoardView(server: server, client: client) })
             reply = screen == .empty ? skills : runs
-            minimumRows = screen == .busy ? 4 : 1
+            minimumRows = screen == .busy ? 3 : 1
         case .run, .failed, .step, .stepParked:
             let data = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
             let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
@@ -190,7 +190,7 @@ import XCTest
             mount(OMHChatSheet(server: server, client: client, session: session, run: run,
                                plan: plan, prepare: { _ in }, openChat: { _ in }))
             reply = .body(200, try recorded("run", offset: offset))
-            minimumRows = plan.items.count + 3
+            minimumRows = plan.items.count + (plan.title?.nonEmpty == nil ? 0 : 1) + 3
         }
 
         try await require(parked)

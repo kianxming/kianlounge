@@ -6,6 +6,7 @@ struct OMHStepView: View {
     let server: URL
     let profile: String
     var chat: OMHChatActions? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         OMHList(model: model) { detail in
@@ -20,19 +21,21 @@ struct OMHStepView: View {
                         OMHFollowUpButton(title: String(omh: "Retry this step")) {
                             prepare(OMHFollowUp.retryStep(node.id, in: detail.run.run))
                         }
+                        .padding(.top, node.childSession?.nonEmpty == nil ? 0 : 8)
                     }
                 }
                 if let parked = node.parked {
                     Section {
                         parking(parked)
                     } header: {
-                        OMHHeading(title: String(omh: "Parked"))
+                        OMHHeading(title: String(omh: "Why it paused"))
                     }
                 }
                 if let handoff = node.handoff, handoff.present {
                     Section {
                         if let text = handoff.text, text.nonEmpty != nil {
                             MarkdownRenderer(content: text)
+                                .environment(\.markdownTableEdgeFadeColor, Color(.appAnswerBubble))
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,11 +113,11 @@ struct OMHStepView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .subheadline)
-                (Text(String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
+                (Text(omhUnit: String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
                     + Text(verbatim: " · ") + status.word)
             }
             if attempt.started != nil || attempt.ended != nil {
-                Text(times.compactMap { $0 }.joined(separator: " · "))
+                Text(omhUnit: times.compactMap { $0 }.joined(separator: " · "))
                     .font(AppFont.caption().monospacedDigit())
                     .foregroundStyle(.appSecondary)
             }
@@ -131,7 +134,19 @@ struct OMHStepView: View {
     private func parking(_ parked: OMHNode.Parked) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let handle = parked.handle?.nonEmpty {
-                Text(omh: String(omh: "Waiting for \(handle)"), code: handle)
+                let waiting = String(omh: "Waiting for \(handle)")
+                ViewThatFits(in: .horizontal) {
+                    if !typeSize.isAccessibilitySize {
+                        Text(omh: waiting, code: handle)
+                            .fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(handle).monospaced()
+                        Text(omhUnit: String(omh: "Waiting"))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(waiting)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: parked.wakeAt == nil ? "clock" : "alarm")

@@ -25,12 +25,14 @@ import XCTest
         model.appear(owner, active: true)
         defer { model.disappear(owner) }
         await waitUntil("initial board") { clock.intervals.count == 1 }
-        XCTAssertEqual(model.content?.inProgress.map(\.run), ["paused", "broken", "first"])
+        XCTAssertEqual(model.content?.attention.map(\.run), ["paused", "broken"])
+        XCTAssertEqual(model.content?.running.map(\.run), ["first"])
         XCTAssertEqual(model.content?.recent.map(\.run), ["recent", "last"])
         XCTAssertEqual(model.content?.truncated, true)
         await model.refresh()
         XCTAssertEqual(model.issue, .failed)
-        XCTAssertEqual(model.content?.inProgress.map(\.run), ["paused", "broken", "first"])
+        XCTAssertEqual(model.content?.attention.map(\.run), ["paused", "broken"])
+        XCTAssertEqual(model.content?.running.map(\.run), ["first"])
         XCTAssertEqual(model.content?.recent.map(\.run), ["recent", "last"])
     }
 
@@ -212,7 +214,7 @@ import XCTest
         await pull.value
         await waitUntil("replacement published") { model.content != nil }
         XCTAssertEqual(gate.calls, 2)
-        XCTAssertEqual(model.content?.inProgress.map(\.run), ["mobile", "old"])
+        XCTAssertEqual(model.content?.running.map(\.run), ["mobile", "old"])
     }
 
     func testOnlyExplicitlyEnabledDagSkillAllowsDraft() async {
@@ -226,6 +228,15 @@ import XCTest
         XCTAssertFalse(allows("other", disabled: false))
     }
 
+    func testDrawnDependenciesOmitAmbiguousCrossings() async {
+        let above = ["a", "b"]
+        XCTAssertEqual(omhDrawnDependencies(above: above, below: [["b"], ["a"]]), [[], []])
+        XCTAssertEqual(omhDrawnDependencies(above: above, below: [above, ["a"]]), [["a"], []])
+        XCTAssertEqual(omhDrawnDependencies(above: above, below: [["b"], above]), [[], ["b"]])
+        XCTAssertEqual(omhDrawnDependencies(above: above, below: [above, above]), [above, above])
+        XCTAssertEqual(omhDrawnDependencies(above: above, below: [["b", "c"], []]), [["b"], []])
+    }
+
     func testFinishedRunRequiresAnExplicitVerifiedVerdict() async throws {
         let runs = try JSONDecoder.snakeCase.decode(OMHRuns.self, from: Data("""
         {"runs":[
@@ -236,7 +247,10 @@ import XCTest
           {"key":"a","run":"e","state":"done","verdict":"verified"}
         ]}
         """.utf8))
-        XCTAssertEqual(runs.runs.dropLast().map { $0.status.text }, Array(repeating: "Done, not verified", count: 4))
+        XCTAssertEqual(runs.runs.map { $0.status.text }, [
+            "Done, not verified", "Done, not verified", "Verification failed", "Done, not verified", "Done"
+        ])
+        XCTAssertEqual(runs.runs[2].status.tone, .failed)
         XCTAssertEqual(runs.runs.last?.goalStatus?.text, "Verified")
     }
 

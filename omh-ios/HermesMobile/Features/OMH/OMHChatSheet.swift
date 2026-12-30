@@ -54,6 +54,12 @@ struct OMHPlanSection: View {
 
     var body: some View {
         Section {
+            if let title = plan.title?.nonEmpty {
+                Text(title)
+                    .font(AppFont.subheadline(weight: .semibold))
+                    .foregroundStyle(.appPrimary)
+                    .padding(.bottom, 8)
+            }
             ForEach(Array(plan.items.enumerated()), id: \.offset) { index, item in
                 VStack(alignment: .leading, spacing: 6) {
                     if let phase = item.phase?.nonEmpty, index == 0 || phase != plan.items[index - 1].phase {
@@ -67,7 +73,7 @@ struct OMHPlanSection: View {
                 .padding(.vertical, 4)
             }
         } header: {
-            OMHHeading(title: plan.title?.nonEmpty ?? String(omh: "Plan"))
+            OMHHeading(title: String(omh: "Plan"))
         }
     }
 

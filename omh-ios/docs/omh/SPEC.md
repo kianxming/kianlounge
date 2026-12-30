@@ -88,21 +88,25 @@ when it has items, `own_record` is true and the status is not `absent`.
 
 **Words matter.** *Completed* describes a worker, *Accepted* describes its
 result, *Verified* applies only to the goal and only when the server's verdict
-is `verified`. A finished run without that verdict says "Done, not verified".
+is `verified`. A finished run with `verify_failed` says "Verification failed".
+Any other finished run without `verified` says "Done, not verified".
 A missing model stays blank.
 
 ## Screens
 
 ### 1. OMH board (sidebar entry "OMH", first in the list, on by default)
 
-- Sections: **In progress** (`running`, `paused`, `needs_repair`) then
-  **Recent**, each newest first by `updated`.
+- Show **Needs attention** (`needs_repair` and `paused`), **In progress**
+  (`running` only), then **Recent**. Omit empty sections. Show each run once
+  as a normal row, newest first by `updated` within its section.
 - A row: title; one line of goal if it differs from the title; a segmented
-  progress bar (done, out, failed, rest); "2 of 5 steps"; relative time; and a
+  progress bar (done, out, failed, rest); a fraction such as "2/5"; relative time; and a
   state chip with a symbol and a word. Colour never carries meaning alone.
-- `needs_repair` and failures stand out before anything else.
+  At accessibility sizes show "2 of 5 steps" instead of the fraction. Always
+  speak the full phrase. Highlight failures.
 - Pull to refresh. While the screen is visible and the app is active, refresh
-  every 5 seconds if a run is in progress, else every 30. Stop when it is not
+  every 5 seconds if any run is `running`, `paused` or `needs_repair`,
+  otherwise every 30 seconds. Stop when it is not
   visible, in the background, or the plugin is missing. Never overlap requests.
   A failed refresh keeps the last list and says so quietly.
 - States: loading, empty (one sentence on how a run starts, plus **New OMH

@@ -107,6 +107,26 @@ final class AppColorTests: XCTestCase {
         }
     }
 
+    func testStatusWordsMeetTheContrastFloorInEveryTheme() {
+        for theme in ColorTheme.allCases {
+            let appearance = AppAppearance(lightTheme: theme, darkTheme: theme, accentHex: nil)
+            for isDark in [false, true] {
+                let traits = UITraitCollection {
+                    $0[AppAppearanceTrait.self] = appearance
+                    $0.userInterfaceStyle = isDark ? .dark : .light
+                }
+                for tone in [OMHStatus.Tone.active, .waiting, .failed, .done, .neutral] {
+                    let word = UIColor(tone.wordColor).resolvedColor(with: traits)
+                    let expected = theme == .omh ? UIColor(tone.color) : UIColor.appText
+                    XCTAssertEqual(word, expected.resolvedColor(with: traits))
+                    for background in [UIColor.appCanvas, .appSurface, .appCode] {
+                        XCTAssertGreaterThanOrEqual(ColorContrast.ratio(word, background.resolvedColor(with: traits)), ColorContrast.minimum)
+                    }
+                }
+            }
+        }
+    }
+
     func testTokensFollowTheThemeForTheirMode() {
         let appearance = AppAppearance(lightTheme: .paper, darkTheme: .midnight, accentHex: nil)
         let light = UITraitCollection { $0[AppAppearanceTrait.self] = appearance; $0.userInterfaceStyle = .light }
@@ -115,12 +135,12 @@ final class AppColorTests: XCTestCase {
         XCTAssertEqual(UIColor.appCanvas.resolvedColor(with: dark), UIColor(rgb: 0x05071C))
     }
 
-    func testEachModeReadsItsStoredThemeAndAnUnknownOneFallsBackToDefault() throws {
+    func testEachModeReadsItsStoredThemeAndAnUnknownOneFallsBackToOMH() throws {
         let defaults = UserDefaults.ephemeral()
         defaults.set("removed-theme", forKey: AppAppearanceSettings.lightThemeKey)
         defaults.set("paper", forKey: AppAppearanceSettings.darkThemeKey)
         let stored = AppAppearanceSettings.stored(in: defaults)
-        XCTAssertEqual(stored.lightTheme, .default)
+        XCTAssertEqual(stored.lightTheme, .omh)
         XCTAssertEqual(stored.darkTheme, .paper)
     }
 

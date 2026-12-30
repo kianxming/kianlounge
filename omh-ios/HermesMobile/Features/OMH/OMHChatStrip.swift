@@ -36,8 +36,26 @@ struct OMHChatStrip: View {
     let summary: OMHChatSummary
     let show: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isOMHTheme) private var isOMH
 
     var body: some View {
+        Group {
+            if isOMH {
+                strip
+                    .background(Color(.appSurface), in: .rect(cornerRadius: 6))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color(.appSeparator), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+            } else {
+                strip.chatTimelineAccessorySurface(fallbackMaterial: .regularMaterial, cornerRadius: 16)
+            }
+        }
+        .frame(maxWidth: 560)
+    }
+
+    private var strip: some View {
         Button(action: show) {
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
@@ -67,6 +85,13 @@ struct OMHChatStrip: View {
             }
             .font(AppFont.caption())
             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .padding(.trailing, 20)
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.appSecondary)
+                    .accessibilityHidden(true)
+            }
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -74,13 +99,6 @@ struct OMHChatStrip: View {
         }
         .accessibilityLabel(summary.spoken)
         .buttonStyle(.plain)
-        .background(Color(.appSurface), in: .rect(cornerRadius: 6))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color(.appSeparator), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: 560)
     }
 }
 

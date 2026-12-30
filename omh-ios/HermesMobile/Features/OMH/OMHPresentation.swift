@@ -10,13 +10,16 @@ struct OMHStatus {
     enum Tone: Equatable {
         case active, waiting, failed, done, neutral
 
-        var color: Color {
+        var color: Color { Color(uiColor: markColor) }
+        var wordColor: Color { Color(uiColor: .appStatusText(markColor)) }
+
+        private var markColor: UIColor {
             switch self {
-            case .active: Color(.appAccent)
-            case .waiting: Color(uiColor: .appWarning)
-            case .failed: Color(uiColor: .appDanger)
-            case .done: Color(uiColor: .appSuccess)
-            case .neutral: Color(.appTextSecondary)
+            case .active: .appAccent
+            case .waiting: .appWarning
+            case .failed: .appDanger
+            case .done: .appSuccess
+            case .neutral: .appTextSecondary
             }
         }
     }
@@ -70,6 +73,7 @@ extension OMHRun {
 
     var status: OMHStatus {
         guard state == "done" else { return .state(state) }
+        if verdict == "verify_failed", let goalStatus { return goalStatus }
         if verdict == "verified" {
             return OMHStatus(String(omh: "Done"), "checkmark.circle.fill", .done)
         }
@@ -139,7 +143,7 @@ struct OMHMark: View {
                 .frame(width: 9 * scale, height: 9 * scale)
                 .padding(scale)
                 .rotationEffect(.degrees(spinning ? 360 : 0))
-                .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+                .animation(spinning ? .linear(duration: 0.9).repeatForever(autoreverses: false) : nil, value: spinning)
                 .onAppear { spinning = !reduceMotion }
                 .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
                 .onDisappear { spinning = false }
@@ -152,10 +156,17 @@ struct OMHMark: View {
 }
 
 extension OMHStatus {
-    var word: Text { Text(text).foregroundColor(tone.color) }
+    var word: Text { Text(omhUnit: text).foregroundColor(tone.wordColor) }
 }
 
 extension Text {
+    init(omhUnit value: String) {
+        let visible = value.components(separatedBy: " · ")
+            .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
+            .joined(separator: " · ")
+        self = Text(visible).accessibilityLabel(Text(value))
+    }
+
     init(omh message: String, code: String) {
         guard let range = message.range(of: code, options: .backwards) else {
             self = Text(message)
@@ -168,7 +179,7 @@ extension Text {
     func appendingMeta(_ value: String?, color: Color = Color(.appTextSecondary)) -> Text {
         guard let value = value?.nonEmpty else { return self }
         return self + Text(verbatim: " · ").foregroundColor(Color(.appTextSecondary))
-            + Text(value).foregroundColor(color)
+            + Text(omhUnit: value).foregroundColor(color)
     }
 }
 
@@ -177,10 +188,11 @@ struct OMHHeading: View {
 
     var body: some View {
         Text(title)
-            .font(AppFont.subheadline(weight: .semibold))
+            .font(AppFont.sectionCaption)
+            .tracking(0.7)
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(.appPrimary)
+            .foregroundStyle(.appSecondary)
             .textCase(nil)
             .padding(.bottom, 8)
             .accessibilityAddTraits(.isHeader)
@@ -211,14 +223,27 @@ struct OMHCheckRow: View {
 
 struct OMHActionLabel: View {
     let title: String
+    var systemImage: String? = nil
 
     var body: some View {
-        Text(title)
-            .font(AppFont.subheadline())
-            .foregroundStyle(.appPrimary)
-            .underline(color: Color(.appSeparatorStrong))
-            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let systemImage {
+                Image(systemName: systemImage).accessibilityHidden(true)
+            }
+            Text(title)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(AppFont.subheadline(weight: .medium))
+        .foregroundStyle(.appPrimary)
+        .padding(.horizontal, 14)
+        .frame(minWidth: 44, minHeight: 44)
+        .background(Color(.appSurface), in: .rect(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color(.appSeparatorStrong), lineWidth: 1)
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -244,18 +269,21 @@ struct OMHRunSummary: View {
     }
 
     private var verdict: OMHStatus? {
+        guard detail, let verdict = run.goalStatus, verdict.text != run.status.text else { return nil }
         if run.state == "done", run.verdict == "unverified" { return nil }
-        return run.goalStatus
+        return verdict
     }
+
+    private var showsFraction: Bool { !detail && !typeSize.isAccessibilitySize }
 
     private var meta: Text {
         let counts = run.counts
-        let progress = run.status.word.appendingMeta(counts?.progressText)
+        let progress = run.status.word.appendingMeta(showsFraction ? nil : counts?.progressText)
         if detail {
             return progress.appendingMeta(counts?.waitingText).appendingMeta(time)
         }
         return progress.appendingMeta(counts?.assigned)
-            .appendingMeta(counts?.failures, color: Color(.appDanger))
+            .appendingMeta(counts?.failures, color: OMHStatus.Tone.failed.wordColor)
             .appendingMeta(time)
     }
 
@@ -271,7 +299,7 @@ struct OMHRunSummary: View {
                         .font(detail ? AppFont.title3(weight: .semibold) : AppFont.body(weight: .medium))
                         .foregroundStyle(.appPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if !detail, !typeSize.isAccessibilitySize, let counts = run.counts {
+                    if showsFraction, let counts = run.counts {
                         Text(verbatim: "\(counts.done)/\(counts.total)")
                             .font(AppFont.caption().monospacedDigit())
                             .foregroundStyle(.appSecondary)
@@ -284,7 +312,7 @@ struct OMHRunSummary: View {
                     meta
                 }
                 .font(AppFont.footnote().monospacedDigit())
-                if detail, let verdict {
+                if let verdict {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         OMHMark(status: verdict, relativeTo: .footnote)
                         verdict.word
