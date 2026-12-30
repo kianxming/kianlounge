@@ -1,5 +1,30 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var omhDidLayout: (@MainActor (OMHLayoutObserver.Element) -> Void)?
+}
+
+struct OMHLayoutObserver: ViewModifier {
+    enum Element: Hashable {
+        case summary, step, newTask, notInstalled, strip
+    }
+
+    let element: Element
+    @Environment(\.omhDidLayout) private var didLayout
+
+    func body(content: Content) -> some View {
+        if let didLayout {
+            content.onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > 0 && proxy.size.height > 0
+            } action: { laidOut in
+                if laidOut { didLayout(element) }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct OMHBoardView: View {
     let server: URL
     let client: HermesOMHClient
@@ -29,6 +54,7 @@ struct OMHBoardView: View {
                             .foregroundStyle(.appSecondary)
                         Button(action: newTask) {
                             OMHActionLabel(title: String(omh: "New OMH task"), systemImage: "plus")
+                                .modifier(OMHLayoutObserver(element: .newTask))
                         }
                         .buttonStyle(.plain)
                     } else {
@@ -60,6 +86,7 @@ struct OMHBoardView: View {
                     Button(action: newTask) {
                         Label(String(omh: "New OMH task"), systemImage: "plus")
                             .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                            .modifier(OMHLayoutObserver(element: .newTask))
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -139,6 +166,7 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
                         case .notInstalled:
                             Label(String(omh: "OMH isn’t installed or enabled"), systemImage: "puzzlepiece.extension")
                                 .font(AppFont.headline())
+                                .modifier(OMHLayoutObserver(element: .notInstalled))
                             instructions(omhInstallCommand(profile: profile))
                         case .tooOld:
                             Label(String(omh: "OMH needs an update"), systemImage: "arrow.down.circle")

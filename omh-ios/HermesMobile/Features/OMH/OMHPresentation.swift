@@ -426,6 +426,7 @@ struct OMHRunSummary: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenSummary)
+        .modifier(OMHLayoutObserver(element: .summary))
     }
 
     private var spokenSummary: String {

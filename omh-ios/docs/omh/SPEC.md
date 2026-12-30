@@ -137,7 +137,8 @@ Keep the server’s category name in every language.
   as one group. Leave 20 pt after a parallel group when no connector leads
   to the next layer. Each step shows its state symbol, label, role when it
   is `verify` or `review`, model, duration, and "after A, B" for dependencies.
-  On a card without a model, show the labelled category if available.
+  Show the labelled category on a step card only when it has neither a model
+  nor a displayed role. Keep the model alongside a displayed role when available.
   Superseded steps are collapsed.
 - **Open chat** goes to the parent session through the existing deep link
   route, `HermesDeepLink.sessionURL(for: HermesSessionDestination(...))`.

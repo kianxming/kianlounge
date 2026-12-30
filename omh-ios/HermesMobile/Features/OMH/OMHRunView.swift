@@ -249,6 +249,11 @@ extension OMHNode {
         }
     }
 
+    var cardDetails: String {
+        let role = roleLabel
+        return [role, role == nil ? modelOrCategory : model?.nonEmpty].compactMap { $0 }.joined(separator: " · ")
+    }
+
     func duration(now: TimeInterval = Date().timeIntervalSince1970) -> String? {
         guard let start = attempts.first?.started, let last = attempts.last else { return nil }
         guard last.ended != nil || state == "running" || state == "handed_out" || last.state == "open" else {
@@ -274,7 +279,7 @@ private struct OMHStepRow: View {
 
     var body: some View {
         let status = OMHStatus.state(node.state)
-        let details = [node.roleLabel, node.modelOrCategory].compactMap { $0 }.joined(separator: " · ")
+        let details = node.cardDetails
         let duration = node.duration()
         let handle = node.parked?.handle?.nonEmpty ?? (node.state == "parked" ? node.attempts.last?.parked?.handle?.nonEmpty : nil)
         let pending = ["ready", "waiting", "held", "blocked"].contains(node.state)

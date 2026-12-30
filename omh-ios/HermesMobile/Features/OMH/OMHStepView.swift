@@ -15,6 +15,7 @@ struct OMHStepView: View {
             if let node = detail.nodes.first(where: { $0.id == nodeID }) {
                 Section {
                     header(node)
+                        .modifier(OMHLayoutObserver(element: .step))
                     OMHChatRows(run: detail.run) {
                         if let session = node.childSession?.nonEmpty {
                             OMHChatButton(server: server, profile: profile, session: session,

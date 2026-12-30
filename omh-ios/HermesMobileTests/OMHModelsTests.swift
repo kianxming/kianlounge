@@ -254,16 +254,20 @@ final class OMHModelsTests: XCTestCase {
         let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: Data("""
         {"run":{"key":"a","run":"one","state":"done","verdict_reasons":[
           "workspace_changes_unverified","criteria_unmet:a,b","verification_open:n","unknown:new"]},
-         "nodes":[{"id":"a","state":"interrupted","category":"quick","attempts":[
+         "nodes":[{"id":"a","state":"interrupted","role":"build","category":"quick","attempts":[
             {"n":1,"state":"retry","workspace":"  config.json  "},{"n":2,"state":"escalated","workspace":" "}]},
             {"id":"b","state":"accepted","category":"quick","route":"fallback"},
-            {"id":"c","state":"accepted","model":"gpt-x","category":"quick"}]}
+            {"id":"v","state":"accepted","role":"verify","category":"quick"},
+            {"id":"c","state":"accepted","role":"review","model":"gpt-x","category":"quick"}]}
         """.utf8))
         let node = try XCTUnwrap(detail.nodes.first)
         let category = "quick"
         let separator = DynamicTypeSize.accessibility1.omhMetaSeparator
         let type = String(omh: "Type · \(category)")
-        XCTAssertEqual(node.modelOrCategory, type)
+        XCTAssertEqual(node.cardDetails, type)
+        let verification = try XCTUnwrap(detail.nodes.first { $0.id == "v" })
+        XCTAssertEqual(verification.cardDetails, String(omh: "Verification"))
+        XCTAssertEqual(verification.stepMetadata(separator: separator)?.spoken, type.omhSpokenMetadata)
         let categoryOnly = try XCTUnwrap(node.stepMetadata(separator: separator))
         XCTAssertEqual(categoryOnly.text, type.replacingOccurrences(of: " · ", with: "\n"))
         XCTAssertEqual(categoryOnly.spoken, type.omhSpokenMetadata)
@@ -272,7 +276,7 @@ final class OMHModelsTests: XCTestCase {
         XCTAssertEqual(routed.text, route)
         XCTAssertEqual(routed.spoken, String(omh: "Route: \(route)"))
         let modeled = try XCTUnwrap(detail.nodes.last)
-        XCTAssertEqual(modeled.modelOrCategory, "gpt-x")
+        XCTAssertEqual(modeled.cardDetails, String(omh: "Review") + " · gpt-x")
         XCTAssertEqual(modeled.stepMetadata(separator: " · ")?.text, "gpt-x · quick")
         XCTAssertEqual(modeled.stepMetadata(separator: separator)?.text, "gpt-x\nquick")
         XCTAssertEqual(modeled.stepMetadata(separator: separator)?.spoken, "gpt-x, quick")

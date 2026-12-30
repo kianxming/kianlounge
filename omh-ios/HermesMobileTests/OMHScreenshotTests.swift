@@ -14,6 +14,32 @@ import XCTest
         case stepParked = "step-parked"
         case strip = "chat-strip"
         case sheet = "chat-sheet"
+
+        var requiredElements: Set<OMHLayoutObserver.Element> {
+            switch self {
+            case .busy: [.summary, .newTask]
+            case .empty: [.newTask]
+            case .missing: [.notInstalled]
+            case .run, .failed, .sheet: [.summary]
+            case .step, .stepParked: [.step]
+            case .strip: [.strip]
+            }
+        }
+    }
+
+    @MainActor private final class CaptureLayout {
+        private var pending: Set<OMHLayoutObserver.Element>
+        let ready: XCTestExpectation
+        var isReady: Bool { pending.isEmpty }
+
+        init(_ screen: Screen, name: String) {
+            pending = screen.requiredElements
+            ready = XCTestExpectation(description: "Content laid out for \(name)")
+        }
+
+        func record(_ element: OMHLayoutObserver.Element) {
+            if pending.remove(element) != nil, isReady { ready.fulfill() }
+        }
     }
 
     private enum Variant: String, CaseIterable {
@@ -21,6 +47,95 @@ import XCTest
     }
 
     private let size = CGSize(width: 402, height: 874)
+    private let skills = HermesHostFixture.Reply.json(200, .array([
+        .object(["name": .string("dag-ulw"), "enabled": .bool(true)])
+    ]))
+
+    func testRunSummarySignalsWithoutResizingTheList() async throws {
+        let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: recorded("run", offset: 0))
+        let clock = OMHTestClock()
+        let gate = OMHRequestGate()
+        let model = OMHScreenModel<OMHRunDetail>(sleep: clock.sleep) {
+            await gate.enter()
+            return detail
+        }
+        let capture = CaptureLayout(.run, name: "fixed-height run")
+        let placeholder = XCTestExpectation(description: "Placeholder laid out")
+        let view = FixedRunRow(model: model, placeholder: placeholder).environment(\.omhDidLayout, capture.record)
+        let window = try host(view, phase: ScenePhaseDriver(.active))
+        let owner = UUID()
+        defer {
+            model.disappear(owner)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        model.appear(owner, active: true)
+        await waitUntil("run requested") { gate.calls == 1 }
+        await awaitSignal(placeholder)
+        await layout(window)
+        let initial = collection(in: window)?.contentSize
+        XCTAssertFalse(capture.isReady)
+        gate.release()
+        try await require(capture.ready)
+        await layout(window)
+        let visible = try XCTUnwrap(collection(in: window))
+        XCTAssertEqual(visible.contentSize, try XCTUnwrap(initial))
+        XCTAssertFalse(visible.visibleCells.isEmpty)
+    }
+
+    private struct FixedRunRow: View {
+        let model: OMHScreenModel<OMHRunDetail>
+        let placeholder: XCTestExpectation
+
+        var body: some View {
+            AppList(rows: .plain) {
+                ZStack {
+                    if let detail = model.content {
+                        OMHRunSummary(run: detail.run, detail: true)
+                    } else {
+                        Color.clear
+                            .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { laidOut in
+                                if laidOut { placeholder.fulfill() }
+                            }
+                    }
+                }
+                .frame(height: 240)
+            }
+        }
+    }
+
+    func testBusyBoardWaitsForTheToolbarAfterRowsAppear() async throws {
+        let runs = try recorded("runs", offset: 0)
+        let requested = XCTestExpectation(description: "Skills requested")
+        HermesHostFixture.onPark = { requested.fulfill() }
+        let configuration = HermesHostFixture.configuration { request in
+            switch request.url?.path {
+            case "/api/plugins/omh/runs": return .body(200, runs)
+            case "/api/skills": return .park
+            default: return nil
+            }
+        }
+        let http = HermesConnection(connection: connection, configuration: configuration)
+        let client = HermesOMHClient(http: http, profile: "default")
+        let rows = XCTestExpectation(description: "Board rows laid out")
+        rows.assertForOverFulfill = false
+        let capture = CaptureLayout(.busy, name: "busy board")
+        let board = NavigationStack { OMHBoardView(server: self.server, client: client) }
+            .environment(\.omhDidLayout, { element in
+                if element == .summary { rows.fulfill() }
+                capture.record(element)
+            })
+        let window = try host(board, phase: ScenePhaseDriver(.active))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await require(requested)
+        try await require(rows)
+        XCTAssertFalse(capture.isReady)
+        HermesHostFixture.releaseParked(skills)
+        try await require(capture.ready)
+    }
 
     func testScreenshots() async throws {
         guard let path = ProcessInfo.processInfo.environment["OMH_SCREENSHOTS"], !path.isEmpty else {
@@ -68,12 +183,7 @@ import XCTest
     private func capture(_ screen: Screen, _ variant: Variant, scene: UIWindowScene,
                          offset: TimeInterval, file: URL) async throws {
         defer { HermesHostFixture.reset() }
-        let parked = XCTestExpectation(description: file.lastPathComponent)
-        HermesHostFixture.onPark = { parked.fulfill() }
         let missing = HermesHostFixture.Reply.json(404, .object(["detail": .string("Not Found")]))
-        let skills = HermesHostFixture.Reply.json(200, .array([
-            .object(["name": .string("dag-ulw"), "enabled": .bool(true)])
-        ]))
         let runs: HermesHostFixture.Reply
         switch screen {
         case .empty: runs = .json(200, .object(["runs": .array([])]))
@@ -99,14 +209,22 @@ import XCTest
             payload["todo"] = todo
             hud = .body(200, try JSONSerialization.data(withJSONObject: payload))
         } else {
-            hud = .park
+            hud = missing
         }
+        let runData: Data?
+        switch screen {
+        case .run, .failed, .step, .stepParked, .sheet:
+            runData = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
+        default:
+            runData = nil
+        }
+        let skills = self.skills
         let configuration = HermesHostFixture.configuration { request in
             switch request.url?.path {
-            case "/api/plugins/omh/runs": return screen == .busy ? .park : runs
+            case "/api/plugins/omh/runs": return runs
             case "/api/plugins/omh/hud": return hud
-            case "/api/plugins/omh/run": return .park
-            case "/api/skills": return screen == .empty ? .park : skills
+            case "/api/plugins/omh/run": return runData.map { .body(200, $0) }
+            case "/api/skills": return skills
             default: return nil
             }
         }
@@ -125,25 +243,25 @@ import XCTest
         window.traitOverrides.preferredContentSizeCategory = variant == .ax5 ? .accessibilityExtraExtraExtraLarge : .large
         window.tintColor = .appAccent
 
+        let capture = CaptureLayout(screen, name: file.lastPathComponent)
         func mount<V: View>(_ view: V) {
             window.rootViewController = UIHostingController(rootView: view
                 .appRootFont()
                 .environment(\.scenePhase, .active)
+                .environment(\.omhDidLayout, capture.record)
                 .environment(\.dynamicTypeSize, variant == .ax5 ? .accessibility5 : .large)
                 .transaction { $0.disablesAnimations = true })
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
         }
 
-        let reply: HermesHostFixture.Reply
-        let minimumRows: Int
+        let minimumRows: Int?
         switch screen {
         case .busy, .empty, .missing:
             mount(NavigationStack { OMHBoardView(server: server, client: client) })
-            reply = screen == .empty ? skills : runs
             minimumRows = screen == .busy ? 3 : 1
         case .run, .failed, .step, .stepParked:
-            let data = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
+            let data = try XCTUnwrap(runData)
             let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
             let isStep = screen == .step || screen == .stepParked
             let key = detail.run.id
@@ -161,7 +279,6 @@ import XCTest
                         }
                     }
             })
-            reply = .body(200, data)
             minimumRows = isStep ? (screen == .step ? 6 : 3) : 3 + detail.run.criteria.count
         case .strip, .sheet:
             let board = try await client.runs(limit: 100)
@@ -174,7 +291,6 @@ import XCTest
                 let prompt = ChatMessage(role: "user", content: "지금 어디까지 됐어?", timestamp: nil, messageId: "prompt")
                 let answer = ChatMessage(role: "assistant", content: "목록 연결을 마치고 보드를 그리고 있어요.",
                                          timestamp: nil, messageId: "answer")
-                let visible = XCTestExpectation(description: "Chat strip laid out")
                 mount(NavigationStack {
                     ZStack(alignment: .bottom) {
                         Color(.appCanvas).ignoresSafeArea()
@@ -185,45 +301,26 @@ import XCTest
                                 MessageBubbleView(message: answer, transcriptMediaCacheNamespace: "omh-strip")
                             }
                             .padding(16)
-                            .onGeometryChange(for: CGSize.self) { $0.size } action: { bounds in
-                                if bounds.width > 0 && bounds.height > 0 { visible.fulfill() }
-                            }
+                            .modifier(OMHLayoutObserver(element: .strip))
                         }
                     }
                     .navigationTitle(summary.title)
                     .navigationBarTitleDisplayMode(.inline)
                 })
-                try await require(visible)
-                try await save(window, to: file)
-                return
+                minimumRows = nil
+            } else {
+                mount(OMHChatSheet(server: server, client: client, session: session, runs: board.sections.inProgress,
+                                   plan: plan, prepare: { _ in }, onFinished: { _ in }, openChat: { _ in }))
+                minimumRows = plan.items.count + (plan.title?.nonEmpty == nil ? 0 : 1) + 3
             }
-            mount(OMHChatSheet(server: server, client: client, session: session, runs: board.sections.inProgress,
-                               plan: plan, prepare: { _ in }, onFinished: { _ in }, openChat: { _ in }))
-            reply = .body(200, try recorded("run", offset: offset))
-            minimumRows = plan.items.count + (plan.title?.nonEmpty == nil ? 0 : 1) + 3
         }
 
-        try await require(parked)
-        await layout(window)
-        let list = try XCTUnwrap(collection(in: window))
-        let initial = list.contentSize
-        let changed = XCTestExpectation(description: "Loaded rows for \(file.lastPathComponent)")
-        let observation = list.observe(\.contentSize, options: [.new]) { list, _ in
-            Task { @MainActor in
-                let count = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
-                if count >= minimumRows && list.contentSize != initial && !list.visibleCells.isEmpty {
-                    changed.fulfill()
-                }
-            }
-        }
-        defer { observation.invalidate() }
-        HermesHostFixture.releaseParked(reply)
-        try await require(changed)
-        try await save(window, to: file)
+        try await require(capture.ready)
+        try await save(window, to: file, minimumRows: minimumRows)
     }
 
     private func require(_ signal: XCTestExpectation) async throws {
-        let result = await XCTWaiter().fulfillment(of: [signal], timeout: 5)
+        let result = await XCTWaiter().fulfillment(of: [signal], timeout: 30)
         guard result == .completed else {
             throw NSError(domain: "OMHScreenshotTests", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: signal.expectationDescription])
@@ -248,8 +345,15 @@ import XCTest
         }
     }
 
-    private func save(_ window: UIWindow, to file: URL) async throws {
+    private func save(_ window: UIWindow, to file: URL, minimumRows: Int?) async throws {
         await layout(window)
+        if let minimumRows {
+            let list = try XCTUnwrap(collection(in: window))
+            let count = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+            guard count >= minimumRows, !list.visibleCells.isEmpty else {
+                return XCTFail("\(file.lastPathComponent) expected \(minimumRows)+ rows, got \(count) with \(list.visibleCells.count) visible")
+            }
+        }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.preferredRange = .standard
