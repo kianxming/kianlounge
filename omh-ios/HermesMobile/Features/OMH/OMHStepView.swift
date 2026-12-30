@@ -187,7 +187,7 @@ extension OMHNode {
     }
 
     var modelOrCategory: String? {
-        model?.nonEmpty ?? category?.nonEmpty.map { String(omh: "Type · \($0)") }
+        model?.nonEmpty ?? category?.nonEmpty.map { String(omh: "Type: \($0)") }
     }
 }
 

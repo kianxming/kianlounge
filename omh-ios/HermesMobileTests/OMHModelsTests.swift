@@ -263,14 +263,15 @@ final class OMHModelsTests: XCTestCase {
         let node = try XCTUnwrap(detail.nodes.first)
         let category = "quick"
         let separator = DynamicTypeSize.accessibility1.omhMetaSeparator
-        let type = String(omh: "Type · \(category)")
+        let type = String(omh: "Type: \(category)")
         XCTAssertEqual(node.cardDetails, type)
+        XCTAssertEqual(node.cardDetails.omhMetadata(separator: separator), type)
         let verification = try XCTUnwrap(detail.nodes.first { $0.id == "v" })
         XCTAssertEqual(verification.cardDetails, String(omh: "Verification"))
-        XCTAssertEqual(verification.stepMetadata(separator: separator)?.spoken, type.omhSpokenMetadata)
+        XCTAssertEqual(verification.stepMetadata(separator: separator)?.spoken, type)
         let categoryOnly = try XCTUnwrap(node.stepMetadata(separator: separator))
-        XCTAssertEqual(categoryOnly.text, type.replacingOccurrences(of: " · ", with: "\n"))
-        XCTAssertEqual(categoryOnly.spoken, type.omhSpokenMetadata)
+        XCTAssertEqual(categoryOnly.text, type)
+        XCTAssertEqual(categoryOnly.spoken, type)
         let routed = try XCTUnwrap(detail.nodes.first { $0.id == "b" }?.stepMetadata(separator: separator))
         let route = "fallback"
         XCTAssertEqual(routed.text, route)

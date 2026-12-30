@@ -92,8 +92,9 @@ when it has items, `own_record` is true and the status is not `absent`.
 result, *Verified* applies only to the goal and only when the server's verdict
 is `verified`. A finished run with `verify_failed` says "Verification failed".
 Any other finished run without `verified` says "Done, not verified".
-When only the category is known, label it “Type · quick” (유형 · quick).
-Keep the server’s category name in every language.
+When only the category is known, show “Type: quick” (유형: quick) as one
+unit at every text size. Keep the server’s category name in every language.
+Other metadata uses middle dots, with line breaks at accessibility sizes.
 
 ## Screens
 
@@ -128,8 +129,6 @@ Keep the server’s category name in every language.
   Explain known verification reasons with counts of steps, reports or
   requirements. Omit internal IDs and unknown reason codes. An open check
   says “Verification isn’t finished yet.”
-  If any visible step is `failed`, show a muted footnote below the goal and
-  above the buttons: “Tap the failed step to see what went wrong.”
 - **What counts as done**: criteria with met, unmet or not checked, and
   evidence when present.
 - **Steps**: grouped by `layer`, drawn as a vertical flow that reads top to
@@ -139,7 +138,9 @@ Keep the server’s category name in every language.
   is `verify` or `review`, model, duration, and "after A, B" for dependencies.
   Show the labelled category on a step card only when it has neither a model
   nor a displayed role. Keep the model alongside a displayed role when available.
-  Superseded steps are collapsed.
+  Superseded steps are collapsed. If any visible step is `failed`, show
+  “Tap the failed step to see what went wrong.” once as a muted footnote
+  directly under the Steps caption, 8 pt above the first row.
 - **Open chat** goes to the parent session through the existing deep link
   route, `HermesDeepLink.sessionURL(for: HermesSessionDestination(...))`.
 - Same refresh rules as the board. If the run disappears, say so.
@@ -211,8 +212,8 @@ only for code, paths and commands.
 
 Use a footnote-sized info symbol at the leading edge of each note, aligned
 with the first line. Leave 6 pt before the text and align wrapped lines with
-that text. Leave 4 pt between notes, 8 pt before the failure hint and 12 pt
-before an action button, including in lists with zero vertical row insets.
+that text. Leave 4 pt between notes and 12 pt before an action button,
+including in lists with zero vertical row insets.
 
 Steps are boxes with a thin outline and one 2 pt state line. Radius 6 for
 boxes and buttons, 4 for code chips, 10 for bubbles. Solid accessories up to

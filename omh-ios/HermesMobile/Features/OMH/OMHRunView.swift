@@ -28,12 +28,6 @@ struct OMHRunView: View {
                 ForEach(Array(detail.run.verdictNotes.enumerated()), id: \.offset) { _, note in
                     OMHNote(text: note)
                 }
-                if detail.nodes.contains(where: { $0.state == "failed" }) {
-                    Text(String(omh: "Tap the failed step to see what went wrong."))
-                        .font(AppFont.footnote())
-                        .foregroundStyle(.appSecondary)
-                        .padding(.top, 8)
-                }
                 OMHChatRows(run: detail.run) {
                     if let session = detail.run.session?.nonEmpty, session != chat?.session {
                         OMHChatButton(server: server, profile: client.profile, session: session,
@@ -72,6 +66,13 @@ struct OMHRunView: View {
         let labels = Dictionary(detail.nodes.map { ($0.id, $0.displayLabel) }, uniquingKeysWith: { first, _ in first })
         if !nodes.isEmpty {
             Section {
+                if nodes.contains(where: { $0.state == "failed" }) {
+                    Text(String(omh: "Tap the failed step to see what went wrong."))
+                        .font(AppFont.footnote())
+                        .foregroundStyle(.appSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 8)
+                }
                 OMHGraph(nodes: nodes, labels: labels, pairs: wide && !typeSize.isAccessibilitySize) { selection = $0 }
             } header: {
                 OMHHeading(title: String(omh: "Steps"))

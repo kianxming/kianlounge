@@ -104,6 +104,29 @@ import XCTest
         }
     }
 
+    func testFailedRunShowsHintWithStepsInsteadOfChat() async throws {
+        let data = try recorded("run_failed", offset: 0)
+        let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
+        let configuration = HermesHostFixture.configuration { request in
+            request.url?.path == "/api/plugins/omh/run" ? .body(200, data) : nil
+        }
+        let http = HermesConnection(connection: connection, configuration: configuration)
+        let client = HermesOMHClient(http: http, profile: "default")
+        let capture = CaptureLayout(.failed, name: "failed run")
+        let view = NavigationStack { OMHRunView(server: self.server, client: client, id: detail.run.id) }
+            .environment(\.omhDidLayout, capture.record)
+        let window = try host(view, phase: ScenePhaseDriver(.active))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await require(capture.ready)
+        await layout(window)
+        let list = try XCTUnwrap(collection(in: window))
+        let rows = (0..<list.numberOfSections).map { list.numberOfItems(inSection: $0) }.filter { $0 > 0 }
+        XCTAssertEqual(rows, [2 + detail.run.verdictNotes.count, 2])
+    }
+
     func testBusyBoardWaitsForTheToolbarAfterRowsAppear() async throws {
         let runs = try recorded("runs", offset: 0)
         let requested = XCTestExpectation(description: "Skills requested")

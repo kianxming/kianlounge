@@ -2161,18 +2161,18 @@
         }
       }
     },
-    "Type · %@" : {
+    "Type: %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Type · %@"
+            "value" : "Type: %@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "유형 · %@"
+            "value" : "유형: %@"
           }
         }
       }
