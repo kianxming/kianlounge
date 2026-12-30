@@ -26,6 +26,16 @@ final class NotificationOfferTests: XCTestCase {
         }
     }
 
+    func testClaimDefaultsToLocalAlertsWithoutAKnownRelay() async {
+        let offer = await NotificationOffer.claim(
+            server: server,
+            defaults: defaults,
+            isPushPaired: { _ in false },
+            scheduler: SpyResponseCompletionNotificationScheduler(status: .authorized)
+        )
+        XCTAssertEqual(offer, .localAlerts)
+    }
+
     func testClaimMarksTheOfferMadeSoItIsAskedOnce() async {
         let scheduler = SpyResponseCompletionNotificationScheduler(status: .notDetermined)
 

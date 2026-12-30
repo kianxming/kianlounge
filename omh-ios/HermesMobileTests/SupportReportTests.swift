@@ -58,18 +58,23 @@ final class OMHServiceIsolationTests: XCTestCase {
             throw XCTSkip("Source tree unavailable")
         }
         let forbidden = ["hermexapp.com", "uzairansar.com", "buymeacoffee.com", "hermex-relay", "workers.dev",
-                         "6767006319", "github.com/uzairansaruzi", "githubusercontent.com/uzairansaruzi"]
-        let pushIdentifier = #"static let installIdentifier = "https://github.com/uzairansaruzi/hermex-push.git/plugin""#
+                         "6767006319", "uzairansaruzi", "uzair ansar"]
+        let allowed = [
+            "HermesMobile/Features/Bots/HermexPushPairing.swift": #"static let installIdentifier = "https://github.com/uzairansaruzi/hermex-push.git/plugin""#,
+            "HermesMobile/Features/Screen/ScreenSession.swift": #"static let installIdentifier = "uzairansaruzi/hermex-screen""#,
+            "HermesMobile/Features/Settings/SettingsAboutPage.swift": #"Text(String(omh: "OMH is an unofficial fork of Hermex by Uzair Ansar under the MIT licence. It is not made by the oh-my-hermes project."))"#
+        ]
         for target in ["HermesMobile", "HermesLiveActivityWidget", "HermesNotificationService", "HermesShareExtension"] {
             let directory = root.appendingPathComponent(target)
             let entries = try XCTUnwrap(manager.enumerator(at: directory, includingPropertiesForKeys: nil))
             var scanned = 0
             for case let file as URL in entries where file.pathExtension == "swift" {
                 scanned += 1
+                let exception = allowed[String(file.path.dropFirst(root.path.count + 1))]
                 let source = try String(contentsOf: file, encoding: .utf8)
                 for (index, line) in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
                     let text = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if file.lastPathComponent == "HermexPushPairing.swift", text == pushIdentifier { continue }
+                    if text == exception { continue }
                     let lower = text.lowercased()
                     for address in forbidden where lower.contains(address) {
                         XCTFail("\(file.lastPathComponent):\(index + 1) references \(address)")

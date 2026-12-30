@@ -66,8 +66,13 @@ import UserNotifications
     private(set) var phase: Phase = .idle
     private(set) var completed: Set<Step> = []
     private var setupRanLast = false
+    private var pendingRelayURL: URL?
     private(set) var notificationsOff = false
-    private(set) var pluginUpdate: PluginUpdate?
+    private(set) var pluginUpdate: PluginUpdate? {
+        didSet {
+            if pluginUpdate != .setupNeedsRestart { pendingRelayURL = nil }
+        }
+    }
     private(set) var servesWebapp = false
     private var pluginCheckGeneration = 0
 
@@ -227,7 +232,17 @@ import UserNotifications
     }
 
     func enable(relayAddress: String = "") async {
-        await setUp(mayInstall: true, relayURL: HermexPushPlugin.relayURL(relayAddress))
+        guard !isWorking else { return }
+        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let relayURL = HermexPushPlugin.relayURL(address)
+        if pluginUpdate == .setupNeedsRestart { pluginUpdate = nil }
+        guard address.isEmpty || relayURL != nil else {
+            setupRanLast = true
+            completed = []
+            phase = .failed(Failure(title: Step.relayURL.title, message: String(omh: "This relay address cannot be used.")))
+            return
+        }
+        await setUp(mayInstall: true, relayURL: relayURL)
     }
 
     private func checkPermission() async -> Bool {
@@ -237,7 +252,7 @@ import UserNotifications
         return !notificationsOff
     }
 
-    private func setUp(mayInstall: Bool, relayURL: URL? = nil) async {
+    private func setUp(mayInstall: Bool, relayURL: URL?) async {
         guard !isWorking else { return }
         setupRanLast = true
         guard let connection else { return fail(Step.relayURL.title, HermexPushFailure.noConnection) }
@@ -252,7 +267,7 @@ import UserNotifications
         do {
             let state: HostState
             do { state = try await hostState(client) } catch HermexPushRouteMissing.notMounted {
-                return awaitDashboardRestart()
+                return awaitDashboardRestart(relayURL)
             } catch { return fail(Step.pair.title, error) }
             let paired: PushPairing
             switch state {
@@ -297,7 +312,7 @@ import UserNotifications
             if pluginUpdate == .setupNeedsRestart { pluginUpdate = nil }
             phase = .idle
         } catch HermexPushRouteMissing.notMounted {
-            awaitDashboardRestart()
+            awaitDashboardRestart(relayURL)
         } catch {
             pairing = registrar?.pairing(for: server)
             fail(step.title, error)
@@ -344,7 +359,7 @@ import UserNotifications
 
     func checkPluginAgain() async {
         guard !isWorking, let connection else { return }
-        if pluginUpdate == .setupNeedsRestart { return await setUp(mayInstall: false) }
+        if pluginUpdate == .setupNeedsRestart { return await setUp(mayInstall: false, relayURL: pendingRelayURL) }
         pluginCheckGeneration &+= 1
         setupRanLast = false
         phase = .checkingPlugin
@@ -515,7 +530,7 @@ import UserNotifications
     private enum HostState { case paired(PushPairing), relayUnset, notInstalled }
 
     private func hostState(_ client: BotDashboardClient) async throws -> HostState {
-        do { return .paired(try await client.pairing()) } catch BotFailure.rejected(409) {
+        do { return .paired(try await client.pairing()) } catch BotFailure.rejected(409), HermexPushFailure.relayRequired {
             return .relayUnset
         } catch HermexPushRouteMissing.pluginOff {
             return .notInstalled
@@ -528,7 +543,8 @@ import UserNotifications
         }
     }
 
-    private func awaitDashboardRestart() {
+    private func awaitDashboardRestart(_ relayURL: URL?) {
+        pendingRelayURL = relayURL
         pairing = registrar?.pairing(for: server)
         pluginUpdate = .setupNeedsRestart
         phase = .idle

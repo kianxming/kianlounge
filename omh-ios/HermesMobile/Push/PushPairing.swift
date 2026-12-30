@@ -81,7 +81,7 @@ struct PushPreferences: Codable, Equatable, Sendable {
         return Self.decode(value)
     }
 
-    private static func decode(_ value: String) -> PushPairing? {
+    static func decode(_ value: String) -> PushPairing? {
         guard let pairing = try? JSONDecoder().decode(PushPairing.self, from: Data(value.utf8)),
               HermexPushPlugin.relayURL(pairing.relayURL.absoluteString) != nil else { return nil }
         return pairing

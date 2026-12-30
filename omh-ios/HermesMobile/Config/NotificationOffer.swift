@@ -26,9 +26,7 @@ enum NotificationOffer {
         defaults: UserDefaults = .standard,
         isCurrent: @MainActor () -> Bool = { true },
         isPushPaired: @MainActor (URL) -> Bool = { @MainActor in PushRegistrar.shared?.pairing(for: $0) != nil },
-        canPair: @MainActor (URL) -> Bool = { @MainActor in
-            PushRegistrar.shared != nil && (try? BotConnectionStore().load(server: $0)) != nil
-        },
+        canPair: @MainActor (URL) -> Bool = { _ in false },
         scheduler: any ResponseCompletionNotificationScheduling = UserNotificationResponseCompletionScheduler()
     ) async -> Offer? {
         guard !defaults.bool(forKey: hasOfferedKey),

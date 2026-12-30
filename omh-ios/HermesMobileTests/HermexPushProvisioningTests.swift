@@ -2,6 +2,13 @@ import UserNotifications
 import XCTest
 @testable import HermesMobile
 
+let unusablePushRelayAddresses = [
+    "https://hermex-relay.hermex-relay.workers.dev",
+    "http://relay.example",
+    "https://user@relay.example",
+    "https://relay.example?key=value"
+]
+
 @MainActor final class HermexPushProvisioningTests: XCTestCase {
     private let serverA = URL(string: "https://a.example.com")!
     private let serverB = URL(string: "https://b.example.com")!
@@ -12,11 +19,53 @@ import XCTest
     }
 
     func testFormerHostedRelayCannotBeUsedByAnExistingPairing() throws {
-        let url = try XCTUnwrap(URL(string: "https://hermex-relay.hermex-relay.workers.dev"))
+        let url = try XCTUnwrap(URL(string: unusablePushRelayAddresses[0]))
         let pairing = PushPairing(relayURL: url, installKey: PushHost.installKey, previewKey: PushHost.previewKey)
         XCTAssertNil(HermexPushPlugin.relayURL(url.absoluteString))
         XCTAssertNil(HermexPushPlugin.relayURL(url.absoluteString.uppercased() + "./"))
         XCTAssertThrowsError(try PushRelayClient.devicesURL(pairing: pairing))
+    }
+
+    func testInvalidTypedRelayFailsBeforePermissionOrHostAccess() async {
+        for address in unusablePushRelayAddresses {
+            PushHost.reset()
+            PushHost.isSetUp = true
+            let permission = FakeNotificationPermission(status: .notDetermined)
+            let registrar = FakePushRegistrar()
+            let provisioner = makeProvisioner(server: serverA, registrar: registrar, notifications: permission)
+
+            await provisioner.enable(relayAddress: " \(address)\n")
+
+            XCTAssertEqual(provisioner.failure?.title, HermexPushProvisioner.Step.relayURL.title)
+            XCTAssertEqual(provisioner.failure?.message, String(omh: "This relay address cannot be used."))
+            XCTAssertEqual(permission.statusChecks, 0)
+            XCTAssertEqual(permission.requests, 0)
+            XCTAssertTrue(PushHost.calls.isEmpty)
+            XCTAssertTrue(registrar.actions.isEmpty)
+        }
+    }
+
+    func testUnusableHostRelayRequiresAnExplicitReplacement() async {
+        for address in unusablePushRelayAddresses {
+            PushHost.reset()
+            PushHost.isSetUp = true
+            var replaced = false
+            PushHost.handler = { request in
+                if request.url?.path == "/api/env" { replaced = true }
+                guard request.url?.path == "/api/plugins/hermex-push/pairing", !replaced else { return nil }
+                return .json(200, PushHost.pairingBody(version: nil, relayAddress: address))
+            }
+            let provisioner = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
+            await provisioner.enable(relayAddress: " \n")
+            XCTAssertEqual(provisioner.failure?.title, HermexPushProvisioner.Step.relayURL.title)
+            XCTAssertEqual(provisioner.failure?.message, HermexPushFailure.relayRequired.errorDescription)
+            XCTAssertFalse(PushHost.calls.contains { $0.contains("/api/env") || $0.contains("agent-plugins") || $0.contains("/api/gateway/restart") })
+
+            await provisioner.enable(relayAddress: " \(PushHost.relay.absoluteString)\n")
+            XCTAssertEqual(PushHost.body(of: "PUT https://a.example.com/api/env")["value"].text, PushHost.relay.absoluteString)
+            XCTAssertEqual(provisioner.pairing?.relayURL, PushHost.relay)
+            XCTAssertFalse(PushHost.calls.contains { $0.contains("agent-plugins") || $0.contains("/api/gateway/restart") })
+        }
     }
 
     func testMissingRelayStopsBeforePermissionOrProvisioning() async {
@@ -238,6 +287,32 @@ import XCTest
             ])
             XCTAssertEqual(registrar.actions, [])
         }
+    }
+
+    func testCheckAgainSetsTheAcceptedRelayWhenThePluginMountsWithoutOne() async {
+        var mounted = false
+        PushHost.handler = { request in
+            switch request.url?.path {
+            case "/api/dashboard/plugins/hub": return .json(200, PushHost.hubBody(version: "0.4.0"))
+            case "/api/plugins/hermex-push/pairing":
+                if !mounted { return PushHost.notMounted }
+                return PushHost.isSetUp ? nil : .json(409, .null)
+            case "/api/env": PushHost.isSetUp = true; return nil
+            default: return nil
+            }
+        }
+        let provisioner = makeProvisioner(server: serverA, registrar: FakePushRegistrar())
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
+        XCTAssertEqual(provisioner.pluginCard, .status(.setupNeedsRestart))
+        XCTAssertFalse(PushHost.calls.contains { $0.contains("/api/env") })
+
+        mounted = true
+        await provisioner.checkPluginAgain()
+
+        XCTAssertEqual(PushHost.body(of: "PUT https://a.example.com/api/env")["value"].text, PushHost.relay.absoluteString)
+        XCTAssertEqual(provisioner.pairing?.relayURL, PushHost.relay)
+        XCTAssertNil(provisioner.pluginCard)
+        XCTAssertFalse(PushHost.calls.contains { $0.contains("agent-plugins") || $0.contains("/api/gateway/restart") })
     }
 
     func testSetupOnAWebappThatNeedsARestartKnowsItIsAWebapp() async throws {
@@ -1628,7 +1703,12 @@ private final class FakeNotificationPermission: ResponseCompletionNotificationSc
         self.grants = grants
     }
 
-    func authorizationStatus() async -> UNAuthorizationStatus { status }
+    private(set) var statusChecks = 0
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        statusChecks += 1
+        return status
+    }
 
     func requestAuthorization() async -> Bool {
         hostCallsBeforeRequest.append(PushHost.calls.count)
@@ -1680,8 +1760,8 @@ private enum PushHost {
     static let headless = HermesHostFixture.Reply.json(404, .object(["error": .string(
         "Headless backend (hermes serve): web UI disabled — use `hermes dashboard` for the browser UI.")]))
 
-    static func pairingBody(version: String?) -> BotJSON {
-        var body: [String: BotJSON] = ["relay_url": .string(PushHost.relay.absoluteString),
+    static func pairingBody(version: String?, relayAddress: String = PushHost.relay.absoluteString) -> BotJSON {
+        var body: [String: BotJSON] = ["relay_url": .string(relayAddress),
                                        "install_key": .string(installKey), "preview_key": .string(previewKey),
                                        "platform": .string("hermex"), "payload_version": .number(1)]
         if let version { body["plugin_version"] = .string(version) }

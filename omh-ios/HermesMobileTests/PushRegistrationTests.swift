@@ -333,6 +333,21 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(harness.remoteNotifications.registerCount, 0)
     }
 
+    func testEnableRefusesUnusableRelaysBeforeRegistration() async throws {
+        for address in unusablePushRelayAddresses {
+            let harness = Harness()
+            harness.deliverTokenOnRegister("0a1b")
+            let pairing = PushPairing(relayURL: try XCTUnwrap(URL(string: address)), installKey: installA, previewKey: "k")
+            await XCTAssertThrowsErrorAsync(
+                try await harness.registrar.enable(pairing, for: serverA),
+                PushRegistrarError.malformedPairing
+            )
+            XCTAssertEqual(harness.remoteNotifications.registerCount, 0)
+            XCTAssertTrue(harness.relay.registrations.isEmpty)
+            XCTAssertNil(harness.registrar.pairing(for: serverA))
+        }
+    }
+
     func testLaunchRefreshAsksForNoTokenWithoutAPairing() {
         let harness = Harness()
         harness.registrar.refreshOnLaunch()
@@ -669,6 +684,27 @@ final class PushRegistrationTests: XCTestCase {
         )
         XCTAssertTrue(harness.store.pairings.isEmpty)
         XCTAssertEqual(harness.relay.deletions.map(\.token), ["0a1b"])
+    }
+
+    func testRelayRefusesRedirectsForRegistrationAndTestNotifications() async throws {
+        HermesHostFixture.reset()
+        defer { HermesHostFixture.reset() }
+        let target = try XCTUnwrap(URL(string: "https://elsewhere.example"))
+        let configuration = HermesHostFixture.configuration { request in
+            request.url?.host == target.host ? .json(200, .null) : .redirect(target)
+        }
+        let client = PushRelayClient(session: URLSession(configuration: configuration))
+        let pairing = PushPairing(relayURL: relay, installKey: installA,
+                                  previewKey: Data(repeating: 7, count: 32).base64EncodedString())
+        let identity = PushBuildIdentity(bundleID: "com.kianlounge.omh", environment: .sandbox)
+
+        await XCTAssertThrowsErrorAsync(
+            try await client.registerDevice(token: "0a1b", identity: identity, pairing: pairing),
+            PushRelayError.http(statusCode: 307)
+        )
+        let outcome = await client.sendTestNotification(pairing: pairing)
+        XCTAssertEqual(outcome, .rejected(statusCode: 307, result: nil))
+        XCTAssertEqual(HermesHostFixture.requests.map { $0.url?.host }, [relay.host, relay.host])
     }
 
     func testRelayRegistrationSendsTheStrictBodyToTheInstallsPath() async throws {
@@ -1144,6 +1180,15 @@ final class PushRegistrationTests: XCTestCase {
         await registrar.forget(server: serverA)
         XCTAssertEqual(wire.calls.map(\.action), ["put:a", "put:b"])
         XCTAssertTrue(registrar.isRegistered("b"))
+    }
+
+    func testStoredPairingsRefuseUnusableRelays() throws {
+        for address in [relay.absoluteString] + unusablePushRelayAddresses {
+            let url = try XCTUnwrap(URL(string: address))
+            let pairing = PushPairing(relayURL: url, installKey: installA, previewKey: "keyA")
+            let value = String(decoding: try JSONEncoder().encode(pairing), as: UTF8.self)
+            XCTAssertEqual(KeychainPushPairingStore.decode(value), url == relay ? pairing : nil, address)
+        }
     }
 
     func testPairingsRoundTripPerServerInTheSharedAccessGroup() throws {
