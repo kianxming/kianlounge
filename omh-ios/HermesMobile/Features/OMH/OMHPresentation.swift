@@ -156,15 +156,15 @@ struct OMHMark: View {
 }
 
 extension OMHStatus {
-    var word: Text { Text(omhUnit: text).foregroundColor(tone.wordColor) }
+    var word: Text { Text.omhUnit(text).foregroundColor(tone.wordColor) }
 }
 
 extension Text {
-    init(omhUnit value: String) {
+    static func omhUnit(_ value: String) -> Text {
         let visible = value.components(separatedBy: " · ")
             .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
             .joined(separator: " · ")
-        self = Text(visible).accessibilityLabel(Text(value))
+        return Text(visible).accessibilityLabel(Text(value))
     }
 
     init(omh message: String, code: String) {
@@ -179,7 +179,7 @@ extension Text {
     func appendingMeta(_ value: String?, color: Color = Color(.appTextSecondary)) -> Text {
         guard let value = value?.nonEmpty else { return self }
         return self + Text(verbatim: " · ").foregroundColor(Color(.appTextSecondary))
-            + Text(omhUnit: value).foregroundColor(color)
+            + Text.omhUnit(value).foregroundColor(color)
     }
 }
 

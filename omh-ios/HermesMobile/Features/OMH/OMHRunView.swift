@@ -261,7 +261,7 @@ private struct OMHStepRow: View {
                 .font(AppFont.subheadline(weight: .medium))
                 .foregroundStyle(pending ? Color(.appTextSecondary) : Color(.appText))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if !details.isEmpty { Text(omhUnit: details) }
+            if !details.isEmpty { Text.omhUnit(details) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 OMHMark(status: status, relativeTo: .caption)
                 status.word.appendingMeta(duration).monospacedDigit()

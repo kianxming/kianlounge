@@ -115,11 +115,11 @@ struct OMHStepView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .subheadline)
-                (Text(omhUnit: String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
+                (Text.omhUnit(String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
                     + Text(verbatim: " · ") + status.word)
             }
             if attempt.started != nil || attempt.ended != nil {
-                Text(omhUnit: times.compactMap { $0 }.joined(separator: " · "))
+                Text.omhUnit(times.compactMap { $0 }.joined(separator: " · "))
                     .font(AppFont.caption().monospacedDigit())
                     .foregroundStyle(.appSecondary)
             }
@@ -144,7 +144,7 @@ struct OMHStepView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(handle).monospaced()
-                        Text(omhUnit: String(omh: "Waiting"))
+                        Text.omhUnit(String(omh: "Waiting"))
                     }
                 }
                 .accessibilityElement(children: .ignore)
