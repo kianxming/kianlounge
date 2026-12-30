@@ -90,7 +90,7 @@ import UserNotifications
     private let sleep: @Sendable (Duration) async throws -> Void
 
     init(server: URL, connection: BotConnection?,
-         registrar: (any PushPairingEnabling)? = nil,
+         registrar: (any PushPairingEnabling)?,
          notifications: any ResponseCompletionNotificationScheduling = UserNotificationResponseCompletionScheduler(),
          dashboard: (@MainActor (BotConnection) -> BotDashboardClient)? = nil,
          connectionID: (@MainActor () -> UUID?)? = nil,
@@ -104,7 +104,7 @@ import UserNotifications
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.server = server
         self.connection = connection
-        self.registrar = registrar ?? PushRegistrar.shared
+        self.registrar = registrar
         self.notifications = notifications
         self.dashboard = dashboard ?? { BotDashboardClient(saved: $0, server: server) }
         self.connectionID = connectionID ?? { (try? BotConnectionStore().load(server: server))?.id }
@@ -254,6 +254,7 @@ import UserNotifications
 
     private func setUp(mayInstall: Bool, relayURL: URL?) async {
         guard !isWorking else { return }
+        guard let registrar else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
         setupRanLast = true
         guard let connection else { return fail(Step.relayURL.title, HermexPushFailure.noConnection) }
         completed = []
@@ -299,7 +300,6 @@ import UserNotifications
                 paired = try await pairAfterRestart(client)
             }
             step = advance(from: step, to: .device)
-            guard let registrar else { throw PushRegistrarError.unsupportedBuild }
             do { try await registrar.enable(paired, for: server) } catch PushRegistrarError.permissionDenied {
                 pairing = registrar.pairing(for: server)
                 notificationsOff = true
@@ -314,7 +314,7 @@ import UserNotifications
         } catch HermexPushRouteMissing.notMounted {
             awaitDashboardRestart(relayURL)
         } catch {
-            pairing = registrar?.pairing(for: server)
+            pairing = registrar.pairing(for: server)
             fail(step.title, error)
         }
     }
@@ -377,6 +377,7 @@ import UserNotifications
 
     func updatePlugin() async {
         guard !isWorking else { return }
+        guard registrar != nil else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
         pluginCheckGeneration &+= 1
         setupRanLast = false
         guard let connection else {
@@ -430,6 +431,7 @@ import UserNotifications
 
     func restartHermes() async {
         guard !isWorking, let connection, canRestart else { return }
+        guard registrar != nil else { return fail(Step.device.title, PushRegistrarError.unsupportedBuild) }
         pluginCheckGeneration &+= 1
         setupRanLast = false
         completed = []

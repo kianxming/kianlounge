@@ -206,7 +206,7 @@ struct HermexPushUpdateOffer: Equatable {
     }
 
     func checkIfDue(server: URL, connection: BotConnection, now: ContinuousClock.Instant = .now) async {
-        let provisioner = HermexPushProvisioner(server: server, connection: connection, offers: self)
+        let provisioner = HermexPushProvisioner(server: server, connection: connection, registrar: PushRegistrar.shared, offers: self)
         guard provisioner.pairing != nil else { return clear(server) }
         if let last = checkedAt[server], now - last < Self.recheckInterval { return }
         checkedAt[server] = now

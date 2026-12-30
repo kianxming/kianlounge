@@ -19,7 +19,8 @@ import SwiftUI
         self.offersPluginUpdate = offersPluginUpdate
         self.sharedSections = sharedSections()
         _provisioner = State(initialValue: HermexPushProvisioner(
-            server: server, connection: try? BotConnectionStore().load(server: server)))
+            server: server, connection: try? BotConnectionStore().load(server: server),
+            registrar: PushRegistrar.shared))
     }
 
     var body: some View {

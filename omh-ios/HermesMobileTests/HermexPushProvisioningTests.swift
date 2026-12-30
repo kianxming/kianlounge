@@ -448,6 +448,16 @@ let unusablePushRelayAddresses = [
         }
     }
 
+    func testMissingRegistrarStopsSetupBeforeAnyHostCall() async {
+        PushHost.reset()
+        let provisioner = makeProvisioner(server: serverA, registrar: nil)
+
+        await provisioner.enable(relayAddress: PushHost.relay.absoluteString)
+
+        XCTAssertEqual(PushHost.calls, [])
+        XCTAssertEqual(provisioner.failure?.message, HermexPushProvisioner.message(for: PushRegistrarError.unsupportedBuild))
+    }
+
     func testDeniedPermissionStopsSetupBeforeAnyHostCall() async throws {
         let unknown = try XCTUnwrap(UNAuthorizationStatus(rawValue: 99))
         for (status, grants) in [(UNAuthorizationStatus.denied, true), (.notDetermined, false), (unknown, true)] {
@@ -1615,7 +1625,7 @@ let unusablePushRelayAddresses = [
         return registrar
     }
 
-    private func makeProvisioner(server: URL, registrar: FakePushRegistrar, installID: String? = nil,
+    private func makeProvisioner(server: URL, registrar: FakePushRegistrar?, installID: String? = nil,
                                  notifications: FakeNotificationPermission = FakeNotificationPermission(status: .authorized),
                                  testSender: @escaping @MainActor (PushPairing) async -> PushRelayTestOutcome = { _ in .delivered },
                                  stillConnected: @escaping @MainActor () -> Bool = { true },
