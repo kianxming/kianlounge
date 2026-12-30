@@ -133,14 +133,16 @@ struct OMHStepView: View {
             if let handle = parked.handle?.nonEmpty {
                 Text(omh: String(omh: "Waiting for \(handle)"), code: handle)
             }
-            if let wake = parked.wakeAt {
-                Label(String(omh: "Wakes \(timestamp(wake))"), systemImage: "alarm")
-            } else {
-                Label(String(omh: "No wake time set"), systemImage: "clock")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: parked.wakeAt == nil ? "clock" : "alarm")
+                    .accessibilityHidden(true)
+                if let wake = parked.wakeAt {
+                    Text(String(omh: "Wakes \(timestamp(wake))"))
+                } else {
+                    Text(String(omh: "No wake time set"))
+                }
             }
         }
-        .lineLimit(nil)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 
