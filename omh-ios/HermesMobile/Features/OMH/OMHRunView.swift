@@ -3,9 +3,14 @@ import SwiftUI
 struct OMHRunView: View {
     let server: URL
     let client: HermesOMHClient
+    let plan: OMHPlan?
+    let chat: OMHChatActions?
     @State private var model: OMHScreenModel<OMHRunDetail>
 
-    init(server: URL, client: HermesOMHClient, id: OMHRun.ID) {
+    init(server: URL, client: HermesOMHClient, id: OMHRun.ID,
+         plan: OMHPlan? = nil, chat: OMHChatActions? = nil) {
+        self.plan = plan
+        self.chat = chat
         self.server = server
         self.client = client
         _model = State(initialValue: OMHScreenModel<OMHRunDetail> {
@@ -14,12 +19,17 @@ struct OMHRunView: View {
     }
 
     var body: some View {
-        OMHList(model: model) { detail in
+        OMHList(model: model, plan: plan) { detail in
             Section {
                 OMHRunSummary(run: detail.run, detail: true)
-                if let session = detail.run.session?.nonEmpty {
+                if detail.run.isInProgress, let prepare = chat?.prepare {
+                    OMHFollowUpButton(title: String(omh: "Continue this run")) {
+                        prepare(OMHFollowUp.continueRun(detail.run.run))
+                    }
+                }
+                if let session = detail.run.session?.nonEmpty, session != chat?.session {
                     OMHChatButton(server: server, profile: client.profile, session: session,
-                                  title: String(omh: "Open chat"))
+                                  title: String(omh: "Open chat"), openChat: chat?.openChat)
                 }
             }
             if !detail.run.criteria.isEmpty {
@@ -86,7 +96,7 @@ struct OMHRunView: View {
 
     private func step(_ node: OMHNode, labels: [String: String]) -> some View {
         NavigationLink {
-            OMHStepView(model: model, nodeID: node.id, server: server, profile: client.profile)
+            OMHStepView(model: model, nodeID: node.id, server: server, profile: client.profile, chat: chat)
         } label: {
             OMHStepRow(node: node, labels: labels)
         }
@@ -147,11 +157,17 @@ struct OMHChatButton: View {
     let profile: String
     let session: String
     let title: String
+    var openChat: ((URL) -> Void)? = nil
 
     var body: some View {
         Button {
             let destination = HermesSessionDestination(server: server, profile: profile, key: session)
-            AppIntentRouter.shared.requestDeepLink(HermesDeepLink.sessionURL(for: destination))
+            guard let url = HermesDeepLink.sessionURL(for: destination) else { return }
+            if let openChat {
+                openChat(url)
+            } else {
+                AppIntentRouter.shared.requestDeepLink(url)
+            }
         } label: {
             Label(title, systemImage: "bubble.left.and.bubble.right")
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

@@ -5,6 +5,7 @@ struct OMHStepView: View {
     let nodeID: String
     let server: URL
     let profile: String
+    var chat: OMHChatActions? = nil
 
     var body: some View {
         OMHList(model: model) { detail in
@@ -23,9 +24,14 @@ struct OMHStepView: View {
                     }
                     .padding(.vertical, 6)
                     .accessibilityElement(children: .combine)
+                    if node.state == "failed", let prepare = chat?.prepare {
+                        OMHFollowUpButton(title: String(omh: "Retry this step")) {
+                            prepare(OMHFollowUp.retryStep(node.id, in: detail.run.run))
+                        }
+                    }
                     if let session = node.childSession?.nonEmpty {
                         OMHChatButton(server: server, profile: profile, session: session,
-                                      title: String(omh: "Open worker chat"))
+                                      title: String(omh: "Open worker chat"), openChat: chat?.openChat)
                     }
                 }
                 if let parked = node.parked {

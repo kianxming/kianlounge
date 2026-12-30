@@ -17,6 +17,22 @@
         }
       }
     },
+    "%@ of %@ complete" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of %@ complete"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@개 중 %1$@개 완료"
+          }
+        }
+      }
+    },
     "%lld assigned steps" : {
       "localizations" : {
         "en" : {
@@ -259,6 +275,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "작업 완료"
+          }
+        }
+      }
+    },
+    "Continue this run" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue this run"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 작업 이어서 진행하기"
           }
         }
       }
@@ -807,6 +839,38 @@
         }
       }
     },
+    "Pending" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pending"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대기 중"
+          }
+        }
+      }
+    },
+    "Plan" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plan"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계획"
+          }
+        }
+      }
+    },
     "Pull request" : {
       "localizations" : {
         "en" : {
@@ -883,6 +947,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "다시 시도"
+          }
+        }
+      }
+    },
+    "Retry this step" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry this step"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 단계 다시 시도하기"
           }
         }
       }
@@ -1107,6 +1187,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "대체된 단계"
+          }
+        }
+      }
+    },
+    "This only fills the message box." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This only fills the message box."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 입력란에만 작성돼요. 전송되지는 않아요."
           }
         }
       }

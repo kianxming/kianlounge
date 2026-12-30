@@ -8,6 +8,7 @@ import OSLog
         case transfer
     }
 
+    var omhChatUnavailable = false
     private(set) var connection: BotConnection
     private(set) var serverVersion: String?
     private(set) var serverInstallID: String?

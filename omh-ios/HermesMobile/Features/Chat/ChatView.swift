@@ -424,6 +424,9 @@ struct ChatView: View {
     @State private var btwInsetHeight: CGFloat = 0
     @State private var showsBtwFullScreen = false
     @State private var activeRunStatusHeight: CGFloat = 28
+    @State private var omhWatcher = OMHChatWatcher()
+    @State private var omhPresentation: OMHChatPresentation?
+    @State private var omhStripHeight: CGFloat = 44
     @State private var planStripHeight: CGFloat = 30
     @State private var updateSignInPillHeight: CGFloat = 36
     @State private var textOrigin: ImportedTextOrigin?
@@ -1060,8 +1063,27 @@ struct ChatView: View {
         .pushPresence(viewModel.pushPresence)
     }
 
+    private var omhLink: HermesSessionDestination? {
+        isHermesSession && !viewModel.isViewingCachedData ? viewModel.hermesSessionLink : nil
+    }
+
+    private var omhSummary: OMHChatSummary? {
+        guard let link = omhLink, link.key == omhWatcher.session, link.profile == omhWatcher.client?.profile else {
+            return nil
+        }
+        return omhWatcher.strip(pinned: pinnedPlan)
+    }
+
+    private var omhChat: OMHChatModifier {
+        let input = OMHChatModifier.Input(link: omhLink, turnActive: viewModel.activeStreamID != nil,
+                                          foreground: scenePhase == .active)
+        return OMHChatModifier(watcher: omhWatcher, input: input, prepare: reviewCommentHook,
+                               presentation: $omhPresentation)
+    }
+
     private var chatLifecycle: some View {
         chatScaffold
+            .modifier(omhChat)
             .task(id: didCompleteInitialAppearance) {
                 await handleInitialAppearanceTask()
             }
@@ -2072,6 +2094,14 @@ struct ChatView: View {
                         .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
                 }
 
+                if let omhSummary {
+                    OMHChatStrip(summary: omhSummary) {
+                        omhPresentation = OMHChatPresentation(run: omhWatcher.run)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { omhStripHeight = $0 }
+                    .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
+                }
+
                 if let pinnedPlan {
                     HermesPlanStrip(plan: pinnedPlan) { height in
                         planStripHeight = height
@@ -2107,6 +2137,7 @@ struct ChatView: View {
             .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: activeRunStatusPresentation?.kind)
             .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: composerLocalNotices)
             .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsHostNotice)
+            .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: omhSummary == nil)
             .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: pinnedPlan == nil)
             .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsShortcutNotice)
         }
@@ -2788,6 +2819,7 @@ struct ChatView: View {
         if activeRunStatusPresentation != nil {
             height += activeRunStatusHeight + composerAccessoryVerticalSpacing
         }
+        if omhSummary != nil { height += omhStripHeight }
         if pinnedPlan != nil {
             height += planStripHeight
         }
@@ -2816,6 +2848,7 @@ struct ChatView: View {
         if activeRunStatusPresentation != nil {
             count += 1
         }
+        if omhSummary != nil { count += 1 }
         if pinnedPlan != nil {
             count += 1
         }

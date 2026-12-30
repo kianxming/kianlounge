@@ -255,7 +255,7 @@ import XCTest
     }
 }
 
-@MainActor @Observable private final class OMHTestClock {
+@MainActor @Observable final class OMHTestClock {
     private(set) var intervals: [Duration] = []
     private(set) var cancellations = 0
     private var pending: [Int: CheckedContinuation<Void, Error>] = [:]
@@ -285,7 +285,7 @@ import XCTest
     }
 }
 
-@MainActor @Observable private final class OMHRequestGate {
+@MainActor @Observable final class OMHRequestGate {
     private(set) var calls = 0
     private(set) var peak = 0
     private var held: [CheckedContinuation<Void, Never>] = []

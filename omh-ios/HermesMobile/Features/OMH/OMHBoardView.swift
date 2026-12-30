@@ -79,12 +79,14 @@ struct OMHBoardView: View {
 
 struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
     let model: OMHScreenModel<Content>
+    var plan: OMHPlan? = nil
     @ViewBuilder let rows: (Content) -> Rows
     @Environment(\.scenePhase) private var scenePhase
     @State private var owner = UUID()
 
     var body: some View {
         AppList {
+            if let plan { OMHPlanSection(plan: plan) }
             if let content = model.content {
                 if model.issue == .failed {
                     OMHNote(text: String(omh: "Couldn’t refresh. Showing the last update."))
