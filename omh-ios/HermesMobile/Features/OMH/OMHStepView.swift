@@ -7,6 +7,8 @@ struct OMHStepView: View {
     let profile: String
     var chat: OMHChatActions? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isOMHTheme) private var isOMH
+    @Environment(\.markdownTableEdgeFadeColor) private var tableEdgeFadeColor
 
     var body: some View {
         OMHList(model: model) { detail in
@@ -35,7 +37,7 @@ struct OMHStepView: View {
                     Section {
                         if let text = handoff.text, text.nonEmpty != nil {
                             MarkdownRenderer(content: text)
-                                .environment(\.markdownTableEdgeFadeColor, Color(.appAnswerBubble))
+                                .environment(\.markdownTableEdgeFadeColor, isOMH ? Color(.appAnswerBubble) : tableEdgeFadeColor)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
