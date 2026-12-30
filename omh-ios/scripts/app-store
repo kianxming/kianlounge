@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run asc with Hermex's API-key profile and production App Store app as defaults.
+# Run asc with the configured OMH app and API-key profile.
 # Read-only mode also protects commands whose native CLI has no --confirm flag.
 set -euo pipefail
 
@@ -7,7 +7,7 @@ if [[ $# -eq 0 || "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'USAGE'
 Usage: scripts/app-store [--write] <asc command> [flags]
 
-Defaults to Hermex (6767006319), the "hermex" auth profile, and read-only API access.
+Set ASC_APP_ID and ASC_PROFILE for OMH. API access defaults to read-only.
 Use --write only for an owner-authorized App Store Connect change.
 All remaining arguments go directly to asc; add --help to discover its commands.
 
@@ -32,11 +32,13 @@ if [[ "$1" == "--write" ]]; then
   fi
 fi
 
+: "${ASC_APP_ID:?Set ASC_APP_ID to the OMH App Store app ID}"
+: "${ASC_PROFILE:?Set ASC_PROFILE to the OMH App Store Connect key profile}"
+
 if ! command -v asc >/dev/null 2>&1; then
   echo "Install the App Store Connect CLI with: brew install asc" >&2
   exit 127
 fi
 
-export ASC_APP_ID=6767006319
 export ASC_TELEMETRY_DISABLED=1
-exec asc --profile hermex "$@"
+exec asc --profile "$ASC_PROFILE" "$@"

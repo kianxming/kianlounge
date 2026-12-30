@@ -80148,9 +80148,6 @@
         }
       }
     },
-    "HERMEX" : {
-      "shouldTranslate" : false
-    },
     "Happy" : { "localizations" : { "de" : { "stringUnit" : { "state" : "needs_review", "value" : "Fröhlich" } }, "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Feliz" } }, "fa" : { "stringUnit" : { "state" : "needs_review", "value" : "خوشحال" } }, "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Heureux" } }, "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Felice" } }, "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "Radosny" } }, "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "Feliz" } }, "nl" : { "stringUnit" : { "state" : "needs_review", "value" : "Blij" } }, "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "Mutlu" } }, "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Радостное" } }, "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "うれしい" } }, "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "开心" } }, "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "행복" } }, "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "سعيد" } }, "he" : { "stringUnit" : { "state" : "needs_review", "value" : "שמח" } }, "ur" : { "stringUnit" : { "state" : "needs_review", "value" : "خوش" } }, "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "開心" } }, "zh-HK" : { "stringUnit" : { "state" : "needs_review", "value" : "開心" } }, "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Радісний" } } } },
     "Haptic Feedback" : {
       "localizations" : {

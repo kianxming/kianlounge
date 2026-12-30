@@ -56,10 +56,10 @@ struct Hermex {
     // Text("Hermex")
     /* Hermex /* "Hermex" */ Hermex */
     let pattern = #/"Hermex"/#
-    Text("OMH \(f("Hermex", nested: g(")"))) OMH")
-    Text(#"OMH \#(f(#"Hermex"#)) OMH"#)
+    Text("OMH \(f("OMH", nested: g(")"))) OMH")
+    Text(#"OMH \#(f(#"OMH"#)) OMH"#)
     Text("""
-    OMH \"quoted\" \(f("Hermex"))
+    OMH \"quoted\" \(f("OMH"))
     OMH
     """)
     Text("An OMH, an OMH!\nOMH")
@@ -74,6 +74,17 @@ struct Hermex {
                         .replace("An Hermex, an Hermex!", "A Hermex, a Hermex!"))
         self.run_script()
         self.assertEqual(file.read_bytes(), expected.encode())
+
+    def test_uppercase_and_interpolated_copy_match_catalog(self):
+        label = self.put("HermesMobile/Header.swift", '.accessibilityLabel("HERMEX")')
+        text = self.put("HermesMobile/Title.swift", r'Text("Hermex \(String(localized: "Ask Hermex")) Hermex")')
+        catalog = self.put("HermesMobile/Localizable.xcstrings",
+                           '{"strings":{"HERMEX":{"localizations":{"en":{"stringUnit":{"value":"HERMEX"}}}},"Ask Hermex":{}}}')
+        self.run_script()
+        self.assertEqual(label.read_text(), '.accessibilityLabel("OMH")')
+        self.assertEqual(text.read_text(), r'Text("OMH \(String(localized: "Ask OMH")) OMH")')
+        self.assertEqual(catalog.read_text(),
+                         '{"strings":{"OMH":{"localizations":{"en":{"stringUnit":{"value":"OMH"}}}},"Ask OMH":{}}}')
 
     def test_machine_literals(self):
         text = r'''enum Client: String { case app = "Hermex" }

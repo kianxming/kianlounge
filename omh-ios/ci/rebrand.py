@@ -21,9 +21,9 @@ KEEP = {
 }
 
 PRODUCT = re.compile(
-    r"""[a-zA-Z][\w+.-]*://[^\s<>"']+|www\.[^\s<>"]+|Hermex-(?:push|screen)\b"""
+    r"""[a-zA-Z][\w+.-]*://[^\s<>"']+|www\.[^\s<>"]+|(?:Hermex|HERMEX)-(?:push|screen)\b"""
     r"|(?<![a-zA-Z0-9_$@/])(?:(?P<article>[Aa])(?P<space>[ \t]+))?"
-    r"(?P<word>Hermex)(?! 2\.0(?!\w|\.\d)|[a-zA-Z0-9_]|\.[a-zA-Z0-9]|:/)"
+    r"(?P<word>Hermex|HERMEX)(?! 2\.0(?!\w|\.\d)|[a-zA-Z0-9_]|\.[a-zA-Z0-9]|:/)"
     r"(?P<particle>으로|이라고|이라|이나|이랑|이에요|은|을|과|이(?=\s|$|[.,!?]))?"
 )
 PARTICLES = {"이에요": "예요", "으로": "로", "이라고": "라고", "이라": "라", "이나": "나", "이랑": "랑",
@@ -34,7 +34,7 @@ ATTRIBUTION = re.compile(r"Hermex\s+by\b|fork of Hermex|copyright|©", re.I)
 
 
 def edits(text, language="en"):
-    if "Hermex" not in text or ATTRIBUTION.search(text):
+    if ("Hermex" not in text and "HERMEX" not in text) or ATTRIBUTION.search(text):
         return
     for match in PRODUCT.finditer(text):
         if match["word"]:
@@ -66,7 +66,7 @@ def catalog(source):
 
     def string(value, language=None):
         token = next(tokens)
-        if language is None or "Hermex" not in value:
+        if language is None:
             return value
         patches = list(edits(value, language))
         if not patches:
@@ -154,7 +154,7 @@ def swift(source, name):
                     level += 1 if edge[0] == "/*" else -1
                     pos = edge.end()
             elif mark.endswith('"'):
-                pos = literal(token.start(), mark, nested)
+                pos = literal(token.start(), mark)
             elif mark.endswith("/"):
                 hashes = mark.strip()[:-1]
                 end = re.search(r"(?<!\\)/" + hashes, source[pos:])
@@ -170,7 +170,8 @@ def swift(source, name):
             raise ValueError("unterminated interpolation")
         return len(source)
 
-    def literal(start, opening, nested):
+    def literal(start, opening):
+        first_change = len(changes)
         hashes = opening.rstrip('"')
         closer = opening[::-1]
         escape = "\\" + hashes
@@ -190,7 +191,7 @@ def swift(source, name):
         else:
             raise ValueError("unterminated string")
         body = source[start + len(opening):match.start()]
-        if nested or "Hermex" not in body:
+        if "Hermex" not in body and "HERMEX" not in body:
             return pos
         before = source[max(0, start-250):start].rstrip()
         after = source[pos:].lstrip()
@@ -203,18 +204,19 @@ def swift(source, name):
                  not re.search(r'\["note"\]\s*=\s*\.string\(\s*$', before)) or
                 MACHINE.search(before) or
                 (after.startswith(":") and before.endswith(("[", ","))) or
-                re.fullmatch(r"Hermex(?: [\w-]+)*\.[a-zA-Z0-9]{1,6}", body)):
+                re.fullmatch(r"(?:Hermex|HERMEX)(?: [\w-]+)*\.[a-zA-Z0-9]{1,6}", body)):
+            del changes[first_change:]
             return pos
         for left, right in parts:
             segment = source[left:right]
-            if "Hermex" in segment:
+            if "Hermex" in segment or "HERMEX" in segment:
                 # An escaped newline or tab is a word boundary in the displayed text.
                 visible = re.sub(re.escape(escape) + "[nrt]", lambda m: " " * len(m[0]), segment)
                 changes.extend((left + i, left + j, word) for i, j, word in edits(visible))
         return pos
 
     code(0)
-    return splice(source, changes)
+    return splice(source, sorted(changes))
 
 
 COMMENT = re.compile(r"/\*|\*/")
@@ -231,7 +233,7 @@ def plan(root):
             if path.is_symlink() or not path.is_file():
                 continue
             data = path.read_bytes()
-            if b"Hermex" not in data and path.suffix != ".xcstrings":
+            if b"Hermex" not in data and b"HERMEX" not in data and path.suffix != ".xcstrings":
                 continue
             try:
                 source = data.decode("utf-8")

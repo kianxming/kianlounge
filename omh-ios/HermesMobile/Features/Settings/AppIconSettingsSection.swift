@@ -164,7 +164,7 @@ private struct AppIconChoicePreview: View {
         switch icon {
         case .system:
             AppIconPreviewImage(
-                name: colorScheme == .dark ? "AppIconDarkPreview" : "AppIconLightPreview",
+                name: colorScheme == .dark ? "AppIconGradientDarkPreview" : "AppIconGradientLightPreview",
                 size: 44
             )
         case .light, .dark, .disco, .monochromeLight, .monochromeDark, .gradientLight, .gradientDark:

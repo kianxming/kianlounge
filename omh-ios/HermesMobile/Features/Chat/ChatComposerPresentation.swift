@@ -81,15 +81,74 @@ struct ChatComposerSurfaceStyle: ViewModifier {
 }
 
 struct ComposerStartMark: View {
-    static func path(height: CGFloat) -> Path {
-        Path { path in
-            let points: [(CGFloat, CGFloat)] = [
-                (0, 0), (4, 0), (4, 2), (5, 2), (5, 4), (7, 4), (7, 2), (8, 2),
-                (8, 0), (12, 0), (12, 12), (10, 12), (8, 14), (8, 10), (7, 10),
-                (7, 8), (5, 8), (5, 10), (4, 10), (4, 12), (0, 12)
-            ]
-            path.addLines(points.map { CGPoint(x: $0 * height / 14, y: $1 * height / 14) })
+    static func path(height: CGFloat) -> some Shape {
+        Mark(height: height)
+    }
+
+    private struct Mark: Shape {
+        let height: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            let scale = min(height / 624, rect.height / 624, rect.width / 832)
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: rect.midX + (x - 512) * scale, y: rect.midY + (y - 504) * scale)
+            }
+            var path = Path()
+            path.move(to: point(96, 192))
+            path.addCurve(to: point(416, 264), control1: point(188, 238), control2: point(339, 194))
+            path.addLine(to: point(416, 440))
+            path.addLine(to: point(608, 440))
+            path.addLine(to: point(608, 264))
+            path.addCurve(to: point(928, 192), control1: point(685, 194), control2: point(836, 238))
+            path.addQuadCurve(to: point(736, 308), control: point(905, 291))
+            path.addLine(to: point(736, 340))
+            path.addQuadCurve(to: point(873, 305), control: point(818, 328))
+            path.addQuadCurve(to: point(736, 410), control: point(850, 393))
+            path.addLine(to: point(736, 442))
+            path.addQuadCurve(to: point(816, 418), control: point(786, 434))
+            path.addQuadCurve(to: point(736, 505), control: point(796, 488))
+            path.addLine(to: point(736, 816))
+            path.addLine(to: point(608, 816))
+            path.addLine(to: point(608, 560))
+            path.addLine(to: point(416, 560))
+            path.addLine(to: point(416, 752))
+            path.addLine(to: point(288, 752))
+            path.addLine(to: point(288, 505))
+            path.addQuadCurve(to: point(208, 418), control: point(228, 488))
+            path.addQuadCurve(to: point(288, 442), control: point(238, 434))
+            path.addLine(to: point(288, 410))
+            path.addQuadCurve(to: point(151, 305), control: point(174, 393))
+            path.addQuadCurve(to: point(288, 340), control: point(206, 328))
+            path.addLine(to: point(288, 308))
+            path.addQuadCurve(to: point(96, 192), control: point(119, 291))
             path.closeSubpath()
+            return path
+        }
+    }
+
+    struct Artwork: View {
+        @Environment(\.isOMHTheme) private var isOMH
+        let height: CGFloat
+        let tint: Color
+        let lineJoin: CGLineJoin
+
+        var body: some View {
+            let mark = ComposerStartMark.path(height: height)
+            ZStack {
+                if isOMH {
+                    mark.fill(Color(.appAccent))
+                } else {
+                    let shadow = tint.mix(with: .black, by: 0.48)
+                    mark.fill(shadow).offset(y: height / 16)
+                    mark.fill(.linearGradient(
+                        colors: [tint.mix(with: .white, by: 0.24), tint, tint.mix(with: .orange, by: 0.55)],
+                        startPoint: .top, endPoint: .bottom
+                    ))
+                    mark.stroke(shadow.opacity(0.8), style: StrokeStyle(lineWidth: 1, lineJoin: lineJoin))
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .frame(width: height * 4 / 3, height: height)
         }
     }
 
@@ -101,19 +160,8 @@ struct ComposerStartMark: View {
             let space = viewportHeight - proxy.size.height
             if space.isFinite && space > 58 {
                 let height = min(64, space * 0.42)
-                let shadow = tint.mix(with: .black, by: 0.48)
-                let mark = Self.path(height: height)
-                ZStack {
-                    mark.fill(shadow).offset(y: height / 16)
-                    mark.fill(.linearGradient(
-                        colors: [tint.mix(with: .white, by: 0.24), tint, tint.mix(with: .orange, by: 0.55)],
-                        startPoint: .top, endPoint: .bottom
-                    ))
-                    mark.stroke(shadow.opacity(0.8), lineWidth: 1)
-                }
-                .environment(\.layoutDirection, .leftToRight)
-                .frame(width: height * 12 / 14, height: height)
-                .position(x: proxy.size.width / 2, y: -space / 2)
+                Artwork(height: height, tint: tint, lineJoin: .miter)
+                    .position(x: proxy.size.width / 2, y: -space / 2)
             }
         }
         .allowsHitTesting(false)

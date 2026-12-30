@@ -177,7 +177,7 @@ struct HermexShortcuts: AppShortcutsProvider {
             intent: NewChatWithContentIntent(),
             phrases: [
                 "New chat with content in \(.applicationName)",
-                "Start a \(.applicationName) chat with content"
+                "Start an \(.applicationName) chat with content"
             ],
             shortTitle: "New Chat with Content",
             systemImageName: "text.bubble"

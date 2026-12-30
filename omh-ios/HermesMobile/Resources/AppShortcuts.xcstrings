@@ -869,7 +869,7 @@
         }
       }
     },
-    "Start a ${applicationName} chat with content": {
+    "Start an ${applicationName} chat with content": {
       "localizations": {
         "ar": {
           "stringUnit": {
@@ -886,7 +886,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start a ${applicationName} chat with content"
+            "value": "Start an ${applicationName} chat with content"
           }
         },
         "es": {

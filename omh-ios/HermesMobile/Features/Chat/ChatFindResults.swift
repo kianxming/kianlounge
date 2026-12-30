@@ -316,7 +316,7 @@ private struct ChatFindSpeaker: View {
             } else {
                 ComposerStartMark.path(height: markHeight)
                     .fill(.tint)
-                    .frame(width: markHeight * 0.84, height: markHeight)
+                    .frame(width: markHeight * 4 / 3, height: markHeight)
                     .accessibilityHidden(true)
                 Text(verbatim: assistant)
             }

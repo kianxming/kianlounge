@@ -1454,19 +1454,8 @@ struct HermexChatMark: View {
                 HermexPixelField(tint: tint)
                 GeometryReader { geometry in
                     let height = geometry.size.height * 0.5
-                    let width = height * 12 / 14
-                    let shadow = tint.mix(with: .black, by: 0.48)
-                    let mark = ComposerStartMark.path(height: height)
-                    ZStack {
-                        mark.fill(shadow).offset(y: height / 16)
-                        mark.fill(.linearGradient(
-                            colors: [tint.mix(with: .white, by: 0.24), tint, tint.mix(with: .orange, by: 0.55)],
-                            startPoint: .top, endPoint: .bottom
-                        ))
-                        mark.stroke(shadow.opacity(0.8), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-                    }
-                    .frame(width: width, height: height)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    ComposerStartMark.Artwork(height: height, tint: tint, lineJoin: .round)
+                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 }
             }
             .allowsHitTesting(false)
@@ -1477,7 +1466,7 @@ struct HermexChatMark: View {
 struct HermesHeaderLogo: View {
     let selectedColor: Color
 
-    private static let aspectRatio = 643.0 / 185.0
+    private static let aspectRatio = 4.0 / 3.0
 
     var body: some View {
         ZStack {
@@ -1502,9 +1491,10 @@ struct HermesHeaderLogo: View {
                 .scaledToFit()
         }
         .aspectRatio(Self.aspectRatio, contentMode: .fit)
+        .frame(idealHeight: 46, maxHeight: 112)
         .compositingGroup()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("HERMEX")
+        .accessibilityLabel("OMH")
     }
 }
 

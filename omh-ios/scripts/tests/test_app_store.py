@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "app-store"
 
 
 class AppStoreCommandTests(unittest.TestCase):
-    def run_command(self, *args):
+    def run_command(self, *args, missing=None):
         with tempfile.TemporaryDirectory() as directory:
             asc = Path(directory) / "asc"
             asc.write_text(
@@ -22,7 +22,9 @@ class AppStoreCommandTests(unittest.TestCase):
             )
             asc.chmod(0o755)
             env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}",
-                       ASC_READ_ONLY="0", ASC_APP_ID="another-app")
+                       ASC_READ_ONLY="0", ASC_APP_ID="12345", ASC_PROFILE="OMH test")
+            if missing:
+                del env[missing]
             return subprocess.run(
                 [str(SCRIPT), *args], env=env, capture_output=True, text=True,
             )
@@ -33,7 +35,16 @@ class AppStoreCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         command = json.loads(result.stdout)
         self.assertEqual(command["read_only"], "1")
-        self.assertNotEqual(command["app"], "another-app")
+        self.assertEqual(command["app"], "12345")
+        self.assertEqual(command["args"][:2], ["--profile", "OMH test"])
+
+    def test_missing_configuration_stops_before_asc(self):
+        for variable in ("ASC_APP_ID", "ASC_PROFILE"):
+            with self.subTest(variable=variable):
+                result = self.run_command("status", missing=variable)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(variable, result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_explicit_write_preserves_copy_file_argument(self):
         notes = "@file:/tmp/release copy/what to test.txt"
