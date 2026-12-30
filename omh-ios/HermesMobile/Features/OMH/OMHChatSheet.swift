@@ -40,7 +40,8 @@ struct OMHChatSheet: View {
                                 OMHRunPickerLabel(title: title.text)
                             }
                             .menuIndicator(.hidden)
-                            .accessibilityLabel(Text(title.spoken))
+                            .accessibilityLabel(Text(String(omh: "Run")))
+                            .accessibilityValue(Text(title.spoken))
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {

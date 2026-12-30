@@ -165,8 +165,8 @@ Keep all other server sentences intact, including paths and unfamiliar codes.
   The sheet lets the person switch between active runs and shows the own plan
   even when finished. The switcher shows the run title and a small chevron
   on one line, at most 150 pt wide and at least 44 pt high. Add the slug only
-  for duplicate titles in both the switcher and its menu. VoiceOver reads the
-  full name. For matching plan items, show only OMH when it adds run,
+  for duplicate titles in both the switcher and its menu. VoiceOver reads "Run"
+  and the full name. For matching plan items, show only OMH when it adds run,
   phase, reason, state or status information. Otherwise keep the Hermes strip.
   Use counts to decide whether work remains and flag shortened lists. A done
   item with a blocked reason was skipped. Subtract skipped items from done
