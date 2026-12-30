@@ -31,33 +31,50 @@ final class AppColorTests: XCTestCase {
     }
 
     func testOMHPaletteInBothAppearances() {
-        let light = ColorTheme.omh.palette(isDark: false)
-        XCTAssertEqual(light.canvas, UIColor(rgb: 0xFBF9FB))
-        XCTAssertEqual(light.surface, UIColor(rgb: 0xF2EDF1))
-        XCTAssertEqual(light.text, UIColor(rgb: 0x1D1A20))
-        XCTAssertEqual(light.textSecondary, UIColor(rgb: 0x69636E))
-        XCTAssertEqual(light.separator, UIColor(rgb: 0xE5DDE4))
-        XCTAssertEqual(light.accent, UIColor(rgb: 0xA83C80))
-        XCTAssertEqual(light.code, UIColor(rgb: 0xF2EDF1))
-        let dark = ColorTheme.omh.palette(isDark: true)
-        XCTAssertEqual(dark.canvas, UIColor(rgb: 0x0D0E11))
-        XCTAssertEqual(dark.surface, UIColor(rgb: 0x191B20))
-        XCTAssertEqual(dark.text, UIColor(rgb: 0xF3F4F6))
-        XCTAssertEqual(dark.textSecondary, UIColor(rgb: 0xA4A8B3))
-        XCTAssertEqual(dark.separator, UIColor(rgb: 0x2A2D35))
-        XCTAssertEqual(dark.accent, UIColor(rgb: 0xED8CCA))
-        XCTAssertEqual(dark.code, UIColor(rgb: 0x131418))
+        for isDark in [false, true] {
+            let palette = ColorTheme.omh.palette(isDark: isDark)
+            XCTAssertEqual(palette.canvas, UIColor(rgb: isDark ? 0x0B090D : 0xFFFFFF))
+            XCTAssertEqual(palette.surface, UIColor(rgb: isDark ? 0x1B181E : 0xF7F5F8))
+            XCTAssertEqual(palette.raised, UIColor(rgb: isDark ? 0x232026 : 0xF2EFF3))
+            XCTAssertEqual(palette.groupedCanvas, UIColor(rgb: isDark ? 0x0B090D : 0xFFFFFF))
+            XCTAssertEqual(palette.groupedSurface, UIColor(rgb: isDark ? 0x121014 : 0xF7F5F8))
+            XCTAssertEqual(palette.groupedRaised, UIColor(rgb: isDark ? 0x1B181E : 0xFFFFFF))
+            XCTAssertEqual(palette.text, UIColor(rgb: isDark ? 0xF3EFF4 : 0x19151B))
+            XCTAssertEqual(palette.textSecondary, UIColor(rgb: isDark ? 0x9A929D : 0x605864))
+            XCTAssertEqual(palette.textTertiary, UIColor(rgb: isDark ? 0x9A929D : 0x605864))
+            XCTAssertEqual(palette.placeholder, UIColor(rgb: isDark ? 0x9A929D : 0x605864))
+            XCTAssertEqual(palette.separator, UIColor(rgb: isDark ? 0x29252C : 0xE3DEE5))
+            XCTAssertEqual(palette.separatorStrong, UIColor(rgb: isDark ? 0x3D3640 : 0xCBC4CF))
+            XCTAssertEqual(palette.accent, UIColor(rgb: isDark ? 0xF07CC4 : 0xC4367F))
+            XCTAssertEqual(palette.link, UIColor(rgb: isDark ? 0xB9B0FF : 0x5B4FD1))
+            XCTAssertEqual(palette.code, UIColor(rgb: isDark ? 0x121014 : 0xF7F5F8))
+            XCTAssertEqual(palette.inlineCode, UIColor(rgb: isDark ? 0x232026 : 0xE9E5EB))
+            XCTAssertEqual(palette.userBubble, UIColor(rgb: isDark ? 0x3C2A3B : 0xF3DCEA))
+            XCTAssertEqual(palette.answerBubble, UIColor(rgb: isDark ? 0x1D1A20 : 0xF2F0F4))
+            XCTAssertEqual(palette.success, UIColor(rgb: isDark ? 0x7FD6A4 : 0x17743F))
+            XCTAssertEqual(palette.warning, UIColor(rgb: isDark ? 0xE9A23B : 0x94570A))
+            XCTAssertEqual(palette.danger, UIColor(rgb: isDark ? 0xF08A8A : 0xC0392B))
+        }
     }
 
     func testEveryThemeMeetsTheContrastFloor() {
         for theme in themed {
             for isDark in [false, true] {
                 let palette = theme.palette(isDark: isDark)
+                let statusColors: [(UIColor, String)] = theme == .omh ? [
+                    (palette.success, "success"), (palette.warning, "warning"),
+                    (palette.danger, "danger"), (palette.link, "link")
+                ] : []
+                if theme == .omh {
+                    for bubble in [palette.userBubble, palette.answerBubble] {
+                        XCTAssertGreaterThanOrEqual(ColorContrast.ratio(palette.text, bubble), ColorContrast.minimum)
+                    }
+                }
                 for (background, backgroundName) in [(palette.canvas, "canvas"), (palette.surface, "surface"), (palette.code, "code")] {
                     for (foreground, foregroundName) in [
                         (palette.text, "text"), (palette.textSecondary, "secondary"), (palette.textTertiary, "tertiary"),
                         (palette.placeholder, "placeholder"), (palette.accent, "accent")
-                    ] {
+                    ] + statusColors {
                         let ratio = ColorContrast.ratio(foreground, background)
                         XCTAssertGreaterThanOrEqual(
                             ratio, ColorContrast.minimum,

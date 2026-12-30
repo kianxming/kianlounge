@@ -78,16 +78,25 @@ import XCTest
         switch screen {
         case .empty: runs = .json(200, .object(["runs": .array([])]))
         case .missing: runs = missing
-        case .busy, .strip, .sheet: runs = .body(200, try recorded("runs", offset: offset))
+        case .busy:
+            let list = try JSONSerialization.jsonObject(with: recorded("runs", offset: offset))
+            let failed = try JSONSerialization.jsonObject(with: recorded("run_failed", offset: offset))
+            var board = try XCTUnwrap(list as? [String: Any])
+            var rows = try XCTUnwrap(board["runs"] as? [[String: Any]])
+            rows.append(try XCTUnwrap((failed as? [String: Any])?["run"] as? [String: Any]))
+            board["runs"] = rows
+            runs = .body(200, try JSONSerialization.data(withJSONObject: board))
+        case .strip, .sheet: runs = .body(200, try recorded("runs", offset: offset))
         default: runs = missing
         }
         let hud: HermesHostFixture.Reply = screen == .sheet || screen == .strip
             ? .body(200, try recorded("hud_plan", offset: offset)) : .park
         let configuration = HermesHostFixture.configuration { request in
             switch request.url?.path {
-            case "/api/plugins/omh/runs": return runs
+            case "/api/plugins/omh/runs": return screen == .busy ? .park : runs
             case "/api/plugins/omh/hud": return hud
-            case "/api/plugins/omh/run", "/api/skills": return .park
+            case "/api/plugins/omh/run": return .park
+            case "/api/skills": return screen == .empty ? .park : skills
             default: return nil
             }
         }
@@ -121,8 +130,8 @@ import XCTest
         switch screen {
         case .busy, .empty, .missing:
             mount(NavigationStack { OMHBoardView(server: server, client: client) })
-            reply = screen == .missing ? missing : skills
-            minimumRows = screen == .busy ? 3 : 1
+            reply = screen == .empty ? skills : runs
+            minimumRows = screen == .busy ? 4 : 1
         case .run, .failed, .step, .stepParked:
             let data = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
             let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
@@ -143,27 +152,33 @@ import XCTest
                     }
             })
             reply = .body(200, data)
-            minimumRows = screen == .step ? 6 : 3
+            minimumRows = isStep ? (screen == .step ? 6 : 3) : 3 + detail.run.criteria.count
         case .strip, .sheet:
             let board = try await client.runs(limit: 100)
-            let session = try XCTUnwrap(board.sections.inProgress.first?.session)
-            let watcher = OMHChatWatcher()
-            watcher.update(client: client, session: session, turnActive: false, foreground: true)
-            await waitUntil("Chat run and plan") { !watcher.isLoading }
-            let run = try XCTUnwrap(watcher.run)
-            let plan = try XCTUnwrap(watcher.plan)
+            let run = try XCTUnwrap(board.sections.inProgress.first)
+            let session = try XCTUnwrap(run.session)
+            let response = try await client.hud(session: session)
+            let plan = try XCTUnwrap(response.todo)
             if screen == .strip {
-                let summary = try XCTUnwrap(watcher.strip(pinned: nil))
+                let summary = OMHChatSummary(run: run)
+                let prompt = ChatMessage(role: "user", content: "지금 어디까지 됐어?", timestamp: nil, messageId: "prompt")
+                let answer = ChatMessage(role: "assistant", content: "목록 연결을 마치고 보드를 그리고 있어요.",
+                                         timestamp: nil, messageId: "answer")
                 let visible = XCTestExpectation(description: "Chat strip laid out")
                 mount(NavigationStack {
                     ZStack(alignment: .bottom) {
                         Color(.appCanvas).ignoresSafeArea()
-                        OMHChatStrip(summary: summary, show: {})
+                        ScrollView {
+                            VStack(spacing: 14) {
+                                OMHChatStrip(summary: summary, show: {})
+                                MessageBubbleView(message: prompt, transcriptMediaCacheNamespace: "omh-strip")
+                                MessageBubbleView(message: answer, transcriptMediaCacheNamespace: "omh-strip")
+                            }
+                            .padding(16)
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { bounds in
                                 if bounds.width > 0 && bounds.height > 0 { visible.fulfill() }
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 60)
+                        }
                     }
                     .navigationTitle(summary.title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -175,7 +190,7 @@ import XCTest
             mount(OMHChatSheet(server: server, client: client, session: session, run: run,
                                plan: plan, prepare: { _ in }, openChat: { _ in }))
             reply = .body(200, try recorded("run", offset: offset))
-            minimumRows = plan.items.count + 2
+            minimumRows = plan.items.count + 3
         }
 
         try await require(parked)

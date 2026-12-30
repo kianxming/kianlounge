@@ -36,9 +36,13 @@ struct OMHChatSheet: View {
             OMHRunView(server: server, client: client, id: run.id, plan: plan, chat: chat)
                 .id(run.id)
         } else if let plan {
-            AppList {
+            AppList(rows: .plain) {
                 OMHPlanSection(plan: plan)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listSectionSeparator(.hidden)
             }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
             .navigationTitle(String(omh: "Plan"))
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -58,21 +62,12 @@ struct OMHPlanSection: View {
                             .foregroundStyle(.appSecondary)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        OMHBadge(status: status(item.state))
-                        Text(item.text)
-                        if let reason = item.blockedReason?.nonEmpty {
-                            Label(reason, systemImage: "hand.raised")
-                                .font(AppFont.subheadline())
-                                .foregroundStyle(.appSecondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
+                    OMHCheckRow(status: status(item.state), text: item.text, note: item.blockedReason)
                 }
                 .padding(.vertical, 4)
             }
         } header: {
-            Text(plan.title?.nonEmpty ?? String(omh: "Plan"))
+            OMHHeading(title: plan.title?.nonEmpty ?? String(omh: "Plan"))
         }
     }
 
@@ -93,10 +88,9 @@ struct OMHFollowUpButton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: action) {
-                Label(title, systemImage: "square.and.pencil")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                OMHActionLabel(title: title)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             Text(String(omh: "This only fills the message box."))
                 .font(AppFont.footnote())
                 .foregroundStyle(.appSecondary)

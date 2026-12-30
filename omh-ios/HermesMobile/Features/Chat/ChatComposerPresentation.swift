@@ -42,6 +42,7 @@ struct ComposerSuggestionSurface: ViewModifier {
 }
 
 struct ChatComposerSurfaceStyle: ViewModifier {
+    @Environment(\.isOMHTheme) private var isOMH
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -50,7 +51,7 @@ struct ChatComposerSurfaceStyle: ViewModifier {
 
     private var shape: RoundedRectangle {
         RoundedRectangle(
-            cornerRadius: isExpanded ? ChatComposerMetrics.cardCornerRadius
+            cornerRadius: isOMH ? 14 : isExpanded ? ChatComposerMetrics.cardCornerRadius
                 : (ChatComposerMetrics.actionSize + ChatComposerMetrics.pillInset * 2) / 2,
             style: .continuous
         )
@@ -59,16 +60,23 @@ struct ChatComposerSurfaceStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                shape.fill(Color(.appCanvas).opacity(reduceTransparency || fillsViewport ? 1 : 0.80))
-                    .adaptiveGlass(fallbackMaterial: .regularMaterial, in: shape)
+                if isOMH {
+                    shape.fill(Color(.appCanvas))
+                } else {
+                    shape.fill(Color(.appCanvas).opacity(reduceTransparency || fillsViewport ? 1 : 0.80))
+                        .adaptiveGlass(fallbackMaterial: .regularMaterial, in: shape)
+                }
             }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(Color(.appSeparator).opacity(contrast == .increased ? 1 : 0.52),
-                                   lineWidth: contrast == .increased ? 1.5 : 0.6)
+                shape.strokeBorder(
+                    isOMH ? (contrast == .increased ? Color(.appTextSecondary) : Color(.appSeparatorStrong))
+                        : Color(.appSeparator).opacity(contrast == .increased ? 1 : 0.52),
+                    lineWidth: contrast == .increased ? 1.5 : (isOMH ? 1 : 0.6)
+                )
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09), radius: 10, y: 4)
+            .shadow(color: isOMH ? .clear : .black.opacity(colorScheme == .dark ? 0.22 : 0.09), radius: isOMH ? 0 : 10, y: 4)
     }
 }
 

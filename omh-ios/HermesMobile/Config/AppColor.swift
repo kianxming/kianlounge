@@ -61,6 +61,19 @@ final class ThemePalette {
     let separator, fill, fillSecondary, fillTertiary: UIColor
     let accent, onAccent, link, code, inlineCode, userBubble: UIColor
 
+    let separatorStrong, answerBubble, success, warning, danger: UIColor
+
+    static let omhSendGradient = LinearGradient(
+        stops: [
+            .init(color: Color(UIColor(rgb: 0xA646C4)), location: 0),
+            .init(color: Color(UIColor(rgb: 0xD33C8D)), location: 0.55),
+            .init(color: Color(UIColor(rgb: 0xE0595E)), location: 1)
+        ],
+        startPoint: UnitPoint(x: -0.09150635, y: 0.15849365),
+        endPoint: UnitPoint(x: 1.09150635, y: 0.84150635)
+    )
+    static let omhSendSymbol = Color.white
+
     static let system = ThemePalette(
         canvas: .systemBackground, surface: .secondarySystemBackground, raised: .tertiarySystemBackground,
         groupedCanvas: .systemGroupedBackground, groupedSurface: .secondarySystemGroupedBackground,
@@ -74,8 +87,36 @@ final class ThemePalette {
         userBubble: UIColor { $0.userInterfaceStyle == .dark ? .systemGray3 : .systemGray6 }
     )
 
-    static let omhLight = ThemePalette(isDark: false, canvas: 0xFBF9FB, surface: 0xF2EDF1, text: 0x1D1A20, muted: 0x69636E, border: 0xE5DDE4, accent: 0xA83C80, code: 0xF2EDF1)
-    static let omhDark = ThemePalette(isDark: true, canvas: 0x0D0E11, surface: 0x191B20, text: 0xF3F4F6, muted: 0xA4A8B3, border: 0x2A2D35, accent: 0xED8CCA, code: 0x131418)
+    static let omhLight = omh(isDark: false)
+    static let omhDark = omh(isDark: true)
+
+    private static func omh(isDark: Bool) -> ThemePalette {
+        let canvas = UIColor(rgb: isDark ? 0x0B090D : 0xFFFFFF)
+        let side = UIColor(rgb: isDark ? 0x121014 : 0xF7F5F8)
+        let surface = isDark ? UIColor(rgb: 0x1B181E) : side
+        let text = UIColor(rgb: isDark ? 0xF3EFF4 : 0x19151B)
+        let muted = UIColor(rgb: isDark ? 0x9A929D : 0x605864)
+        let accent = UIColor(rgb: isDark ? 0xF07CC4 : 0xC4367F)
+        return ThemePalette(
+            canvas: canvas, surface: surface, raised: UIColor(rgb: isDark ? 0x232026 : 0xF2EFF3),
+            groupedCanvas: canvas, groupedSurface: side, groupedRaised: isDark ? surface : canvas,
+            text: text, textSecondary: muted, textTertiary: muted, placeholder: muted,
+            separator: UIColor(rgb: isDark ? 0x29252C : 0xE3DEE5),
+            fill: text.withAlphaComponent(isDark ? 0.36 : 0.2),
+            fillSecondary: text.withAlphaComponent(isDark ? 0.32 : 0.16),
+            fillTertiary: text.withAlphaComponent(isDark ? 0.24 : 0.12),
+            accent: accent, onAccent: accent.readableForeground,
+            link: UIColor(rgb: isDark ? 0xB9B0FF : 0x5B4FD1), code: side,
+            inlineCode: UIColor(rgb: isDark ? 0x232026 : 0xE9E5EB),
+            userBubble: UIColor(rgb: isDark ? 0x3C2A3B : 0xF3DCEA),
+            separatorStrong: UIColor(rgb: isDark ? 0x3D3640 : 0xCBC4CF),
+            answerBubble: UIColor(rgb: isDark ? 0x1D1A20 : 0xF2F0F4),
+            success: UIColor(rgb: isDark ? 0x7FD6A4 : 0x17743F),
+            warning: UIColor(rgb: isDark ? 0xE9A23B : 0x94570A),
+            danger: UIColor(rgb: isDark ? 0xF08A8A : 0xC0392B)
+        )
+    }
+
     static let hermexLight = ThemePalette(isDark: false, canvas: 0xFFFEF8, surface: 0xF4F1E5, text: 0x1B1A16, muted: 0x686457, border: 0xDEDACA, accent: 0x805C00, code: 0xF4F1E5)
     static let hermexDark = ThemePalette(isDark: true, canvas: 0x101113, surface: 0x1D1F22, text: 0xF7F7F4, muted: 0xA5A7AE, border: 0x303237, accent: 0xFFDA33, code: 0x090A0D)
     static let paperLight = ThemePalette(isDark: false, canvas: 0xF8F4EC, surface: 0xEFE9DD, text: 0x2A2520, muted: 0x6F665B, border: 0xE2DACB, accent: 0x8F5213, code: 0xEFE9DD)
@@ -95,7 +136,9 @@ final class ThemePalette {
         canvas: UIColor, surface: UIColor, raised: UIColor, groupedCanvas: UIColor, groupedSurface: UIColor, groupedRaised: UIColor,
         text: UIColor, textSecondary: UIColor, textTertiary: UIColor, placeholder: UIColor,
         separator: UIColor, fill: UIColor, fillSecondary: UIColor, fillTertiary: UIColor,
-        accent: UIColor, onAccent: UIColor, link: UIColor, code: UIColor, inlineCode: UIColor, userBubble: UIColor
+        accent: UIColor, onAccent: UIColor, link: UIColor, code: UIColor, inlineCode: UIColor, userBubble: UIColor,
+        separatorStrong: UIColor? = nil, answerBubble: UIColor = .clear,
+        success: UIColor = .systemGreen, warning: UIColor = .systemYellow, danger: UIColor = .systemRed
     ) {
         self.canvas = canvas
         self.surface = surface
@@ -117,6 +160,11 @@ final class ThemePalette {
         self.code = code
         self.inlineCode = inlineCode
         self.userBubble = userBubble
+        self.separatorStrong = separatorStrong ?? separator
+        self.answerBubble = answerBubble
+        self.success = success
+        self.warning = warning
+        self.danger = danger
     }
 
     private convenience init(isDark: Bool, canvas: Int, surface: Int, text: Int, muted: Int, border: Int, accent: Int, code: Int) {
@@ -150,7 +198,9 @@ final class ThemePalette {
             groupedCanvas: groupedCanvas, groupedSurface: groupedSurface, groupedRaised: groupedRaised,
             text: text, textSecondary: textSecondary, textTertiary: textTertiary, placeholder: placeholder,
             separator: separator, fill: fill, fillSecondary: fillSecondary, fillTertiary: fillTertiary,
-            accent: readable, onAccent: readable.readableForeground, link: readable, code: code, inlineCode: inlineCode, userBubble: userBubble
+            accent: readable, onAccent: readable.readableForeground, link: readable, code: code, inlineCode: inlineCode, userBubble: userBubble,
+            separatorStrong: separatorStrong, answerBubble: answerBubble,
+            success: success, warning: warning, danger: danger
         )
     }
 }
@@ -210,6 +260,7 @@ extension EnvironmentValues {
         set { self[AppAppearanceKey.self] = newValue }
     }
 
+    var isOMHTheme: Bool { appAppearance.theme(for: colorScheme) == .omh }
     var isAppThemed: Bool { appAppearance.theme(for: colorScheme) != .default }
 }
 
@@ -263,6 +314,11 @@ extension UIColor {
     static let appCode = token { $0.code }
     static let appInlineCode = token { $0.inlineCode }
     static let appUserBubble = token { $0.userBubble }
+    static let appSeparatorStrong = token { $0.separatorStrong }
+    static let appAnswerBubble = token { $0.answerBubble }
+    static let appSuccess = token { $0.success }
+    static let appWarning = token { $0.warning }
+    static let appDanger = token { $0.danger }
 
     private static func token(_ color: @escaping (ThemePalette) -> UIColor) -> UIColor {
         UIColor { traits in

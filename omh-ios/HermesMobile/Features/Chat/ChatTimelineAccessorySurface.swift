@@ -1,32 +1,38 @@
 import SwiftUI
 
 private struct ChatTimelineAccessorySurfaceModifier<SurfaceShape: Shape>: ViewModifier {
+    @Environment(\.isOMHTheme) private var isOMH
     @Environment(\.colorScheme) private var colorScheme
 
     let fallbackMaterial: Material
     let shape: SurfaceShape
 
     func body(content: Content) -> some View {
-        content
-            .background(
-                Color(.appSurface).opacity(colorScheme == .dark ? 0.28 : 0.48),
-                in: shape
-            )
-            .adaptiveGlass(
-                isInteractive: false,
-                fallbackMaterial: fallbackMaterial,
-                in: shape
-            )
-            .clipShape(shape)
-            .overlay {
-                shape
-                    .stroke(Color(.appSeparator).opacity(colorScheme == .dark ? 0.42 : 0.28), lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
+        if isOMH {
+            content.omhAccessorySurface(radius: 10)
+        } else {
+            content
+                .background(
+                    Color(.appSurface).opacity(colorScheme == .dark ? 0.28 : 0.48),
+                    in: shape
+                )
+                .adaptiveGlass(
+                    isInteractive: false,
+                    fallbackMaterial: fallbackMaterial,
+                    in: shape
+                )
+                .clipShape(shape)
+                .overlay {
+                    shape
+                        .stroke(Color(.appSeparator).opacity(colorScheme == .dark ? 0.42 : 0.28), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+        }
     }
 }
 
 private struct ChatTimelineAccessoryInsetSurfaceModifier: ViewModifier {
+    @Environment(\.isOMHTheme) private var isOMH
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -39,20 +45,34 @@ private struct ChatTimelineAccessoryInsetSurfaceModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .background(
-                backgroundColor,
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(Color(.appSeparator).opacity(colorScheme == .dark ? 0.36 : 0.22), lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
+        if isOMH {
+            content.omhAccessorySurface(radius: 9)
+        } else {
+            content
+                .background(
+                    backgroundColor,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Color(.appSeparator).opacity(colorScheme == .dark ? 0.36 : 0.22), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+        }
     }
 }
 
 extension View {
+    fileprivate func omhAccessorySurface(radius: CGFloat) -> some View {
+        let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(Color(.appSurface), in: outline)
+            .clipShape(outline)
+            .overlay {
+                outline.strokeBorder(Color(.appSeparator), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+
     func chatTimelineAccessorySurface(
         fallbackMaterial: Material,
         cornerRadius: CGFloat

@@ -68,6 +68,7 @@ enum AppFont {
     static func subheadline(weight: Font.Weight? = nil) -> Font { font(.subheadline, weight: weight) }
     static func footnote(weight: Font.Weight? = nil) -> Font { font(.footnote, weight: weight) }
     static func caption(weight: Font.Weight? = nil) -> Font { font(.caption, weight: weight) }
+    static var sectionCaption: Font { caption(weight: .medium) }
     static func caption2(weight: Font.Weight? = nil) -> Font { font(.caption2, weight: weight) }
 
     static func fixed(size: CGFloat, weight: Font.Weight? = nil) -> Font {

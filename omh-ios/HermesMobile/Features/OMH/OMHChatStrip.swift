@@ -46,26 +46,25 @@ struct OMHChatStrip: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 6))
             layout {
+                OMHMark(status: summary.status, run: true)
                 Text(summary.title)
+                    .font(AppFont.subheadline(weight: .medium))
+                    .foregroundStyle(.appPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 metadataLayout {
                     if let progress = summary.progress {
                         Text(progress).foregroundStyle(.appSecondary)
                     }
                     if let attention = summary.attention {
-                        Label {
-                            Text(attention.text).foregroundStyle(.appPrimary)
-                        } icon: {
-                            Image(systemName: attention.symbol).foregroundStyle(attention.tone.color)
-                        }
-                        .layoutPriority(1)
+                        attention.word
+                            .layoutPriority(1)
                     }
                 }
-                .font(AppFont.caption(weight: .semibold))
+                .font(AppFont.caption().monospacedDigit())
                 .layoutPriority(1)
             }
             .font(AppFont.caption())
-            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -73,7 +72,12 @@ struct OMHChatStrip: View {
         }
         .accessibilityLabel(summary.spoken)
         .buttonStyle(.plain)
-        .chatTimelineAccessorySurface(fallbackMaterial: .regularMaterial, cornerRadius: 16)
+        .background(Color(.appSurface), in: .rect(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color(.appSeparator), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .frame(maxWidth: 560)
     }
 }

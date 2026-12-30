@@ -151,6 +151,7 @@ struct MessageComposerView: View {
     @Environment(\.composerViewportIsShort) private var viewportIsShort
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appAppearance) private var appearance
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(HeaderLogoColor.storageKey) private var headerLogoColorHex = HeaderLogoColor.defaultHex
@@ -608,8 +609,7 @@ struct MessageComposerView: View {
             composerContent
                 .padding(.horizontal, 13)
         }
-        .animation(isExpanded ? ChatMotion.keyboard(reduceMotion: reduceMotion)
-            : ChatMotion.composerChrome(reduceMotion: reduceMotion), value: usesCardLayout)
+        .animation(composerLayoutAnimation, value: usesCardLayout)
         .padding(.bottom, keyboardIsVisible || (isFocused && viewportIsShort) ? 10 : 0)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             onHeightChange(height, isResting)
@@ -1236,9 +1236,15 @@ struct MessageComposerView: View {
                         .frame(width: circleSize, height: circleSize)
                 }
             }
-            .background(actionButtonBackground)
+            .background {
+                if usesSendGradient {
+                    ThemePalette.omhSendGradient
+                } else {
+                    actionButtonBackground
+                }
+            }
             .foregroundStyle(actionButtonForeground)
-            .clipShape(Capsule())
+            .clipShape(usesOMHAction ? AnyShape(RoundedRectangle(cornerRadius: 10)) : AnyShape(Capsule()))
         }
         .buttonStyle(.chatTactile(.icon))
         .simultaneousGesture(sendHoldGesture)
@@ -1722,11 +1728,35 @@ struct MessageComposerView: View {
         )
     }
 
-    private var actionButtonBackground: Color {
-        actionAppearance(isStop: showsStopButton, isDisabled: isActionButtonDisabled).background
+    private var composerLayoutAnimation: Animation? {
+        if appearance.theme(for: colorScheme) == .omh { return ChatMotion.quickState(reduceMotion: reduceMotion) }
+        return isExpanded ? ChatMotion.keyboard(reduceMotion: reduceMotion)
+            : ChatMotion.composerChrome(reduceMotion: reduceMotion)
     }
+
+    private var usesOMHAction: Bool {
+        appearance.theme(for: colorScheme) == .omh && appearance.accentHex == nil && accentHex == nil
+    }
+
+    private var usesSendGradient: Bool {
+        usesOMHAction && !isActionButtonDisabled && !showsStopButton && !sendButton.waitsForConnection
+            && sendButton.runningBehavior == nil && !isSending && !isCancellingStream && !isCompressingSession
+    }
+
+    private var actionButtonBackground: Color {
+        if usesOMHAction {
+            return isActionButtonDisabled || showsStopButton ? Color(.appSurface) : Color(.appAccent)
+        }
+        return actionAppearance(isStop: showsStopButton, isDisabled: isActionButtonDisabled).background
+    }
+
     private var actionButtonForeground: Color {
-        actionAppearance(isStop: showsStopButton, isDisabled: isActionButtonDisabled).foreground
+        if usesSendGradient { return ThemePalette.omhSendSymbol }
+        if usesOMHAction {
+            if isActionButtonDisabled { return Color(.appTextSecondary) }
+            return showsStopButton ? Color(.appDanger) : Color(.appOnAccent)
+        }
+        return actionAppearance(isStop: showsStopButton, isDisabled: isActionButtonDisabled).foreground
     }
 
     private var trimmedDraftMessage: String {

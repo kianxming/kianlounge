@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MessageBubbleView: View {
+    @Environment(\.markdownTableEdgeFadeColor) private var tableEdgeFadeColor
     @State private var responseReach = ScrollReach.nearby
     @State private var userBubbleFold: UserBubbleFold?
     var promptExpansion = TranscriptDisclosure()
@@ -156,7 +157,10 @@ struct MessageBubbleView: View {
         .accessibilityValue(message.steerText.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    private var isOMH: Bool { appearance.theme(for: colorScheme) == .omh }
+
     private var assistantMessageRow: some View {
+        let showsAnswerBubble = isOMH && message.assistantDisplayText.contains { !$0.isWhitespace }
         let segments = TranscriptMediaSegmentCache.segments(
             in: messageText,
             workspaceRoot: chatWorkspaceRoot,
@@ -169,26 +173,36 @@ struct MessageBubbleView: View {
                 assistantTurnHeader
             }
 
-            if isStreaming {
-                assistantContent(segments: segments)
-            } else {
-                ResponseTextSelection(
-                    identity: message.assistantDisplayText,
-                    inputs: SettledReplyInputs(
-                        workspaceRoot: chatWorkspaceRoot,
-                        resolvesBarePaths: resolvesBareMediaPaths,
-                        cacheNamespace: transcriptMediaCacheNamespace
-                    ),
-                    reach: responseReach,
-                    onAskHermex: onAskHermex
-                ) {
+            Group {
+                if isStreaming {
                     assistantContent(segments: segments)
+                } else {
+                    ResponseTextSelection(
+                        identity: message.assistantDisplayText,
+                        inputs: SettledReplyInputs(
+                            workspaceRoot: chatWorkspaceRoot,
+                            resolvesBarePaths: resolvesBareMediaPaths,
+                            cacheNamespace: transcriptMediaCacheNamespace
+                        ),
+                        reach: responseReach,
+                        onAskHermex: onAskHermex
+                    ) {
+                        assistantContent(segments: segments)
+                    }
+                    .onGeometryChange(for: ScrollReach.self) { geometry in
+                        guard let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return .visible }
+                        return ScrollReach.of(frame: CGRect(origin: .zero, size: geometry.size), viewport: viewport)
+                    } action: { responseReach = $0 }
                 }
-                .onGeometryChange(for: ScrollReach.self) { geometry in
-                    guard let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return .visible }
-                    return ScrollReach.of(frame: CGRect(origin: .zero, size: geometry.size), viewport: viewport)
-                } action: { responseReach = $0 }
             }
+            .padding(.horizontal, showsAnswerBubble ? 13 : 0)
+            .padding(.vertical, showsAnswerBubble ? 9 : 0)
+            .background {
+                if showsAnswerBubble {
+                    RoundedRectangle(cornerRadius: 10).fill(Color(.appAnswerBubble))
+                }
+            }
+            .environment(\.markdownTableEdgeFadeColor, showsAnswerBubble ? Color(.appAnswerBubble) : tableEdgeFadeColor)
 
             linkPreview(linkPreviewURL)
         }
@@ -362,10 +376,13 @@ struct MessageBubbleView: View {
         .padding(.vertical, 10)
         .background(userBubbleBackground, in: userBubbleShape)
         .foregroundStyle(userBubbleForeground)
-        .overlay(
-            userBubbleShape.stroke(chatFindMatch?.selected == true ? Color(.appAccent) : userBubbleBorder,
-                                   lineWidth: chatFindMatch?.selected == true ? 1.5 : 0.5)
-        )
+        .overlay {
+            if chatFindMatch?.selected == true {
+                userBubbleShape.stroke(Color(isOMH ? UIColor.appTextSecondary : UIColor.appAccent), lineWidth: 1.5)
+            } else if !isOMH {
+                userBubbleShape.stroke(userBubbleBorder, lineWidth: 0.5)
+            }
+        }
     }
 
     private var userBubbleIsExpanded: Bool {
@@ -516,8 +533,8 @@ struct MessageBubbleView: View {
 
     private var userBubbleShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
-            topLeadingRadius: 20, bottomLeadingRadius: 20,
-            bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous
+            topLeadingRadius: isOMH ? 10 : 20, bottomLeadingRadius: isOMH ? 10 : 20,
+            bottomTrailingRadius: isOMH ? 10 : 6, topTrailingRadius: isOMH ? 10 : 20, style: .continuous
         )
     }
 

@@ -13,9 +13,9 @@ struct OMHStatus {
         var color: Color {
             switch self {
             case .active: Color(.appAccent)
-            case .waiting: Color(uiColor: .systemYellow)
-            case .failed: Color(uiColor: .systemRed)
-            case .done: Color(uiColor: .systemGreen)
+            case .waiting: Color(uiColor: .appWarning)
+            case .failed: Color(uiColor: .appDanger)
+            case .done: Color(uiColor: .appSuccess)
             case .neutral: Color(.appTextSecondary)
             }
         }
@@ -40,7 +40,7 @@ struct OMHStatus {
         case "cancelled": OMHStatus(String(omh: "Cancelled"), "xmark.circle")
         case "unavailable": OMHStatus(String(omh: "Unavailable"), "minus.circle")
         case "ready": OMHStatus(String(omh: "Ready"), "circle")
-        case "waiting": OMHStatus(String(omh: "Waiting"), "clock", .waiting)
+        case "waiting": OMHStatus(String(omh: "Waiting"), "clock")
         case "held": OMHStatus(String(omh: "On hold"), "pause.circle", .waiting)
         case "handed_out": OMHStatus(String(omh: "Assigned"), "person.crop.circle", .active)
         case "open": OMHStatus(String(omh: "In progress"), "clock", .active)
@@ -98,60 +98,114 @@ extension OMHRun.Counts {
         return String(omh: "\(failed) failed steps")
     }
 
+    var waitingText: String? {
+        guard let waiting, waiting > 0 else { return nil }
+        return String(omh: "\(waiting) waiting")
+    }
+
     var assigned: String? {
         guard let out, out > 0 else { return nil }
         return String(omh: "\(out) assigned steps")
     }
 }
 
-struct OMHBadge: View {
+struct OMHMark: View {
     let status: OMHStatus
+    var run = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
 
     var body: some View {
-        Label {
-            Text(status.text).foregroundStyle(.appPrimary)
-        } icon: {
-            Image(systemName: status.symbol).foregroundStyle(status.tone.color)
+        Group {
+            if status.tone == .active {
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 9, height: 9)
+                    .padding(1)
+                    .rotationEffect(.degrees(spinning ? 360 : 0))
+                    .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+                    .onAppear { spinning = !reduceMotion }
+                    .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
+                    .onDisappear { spinning = false }
+            } else if run {
+                Circle().frame(width: 8, height: 8)
+            } else {
+                Image(systemName: status.symbol)
+            }
         }
-        .font(AppFont.subheadline(weight: .semibold))
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(status.tone.color.opacity(0.12), in: .rect(cornerRadius: 12))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(status.text)
+        .foregroundStyle(status.tone.color)
+        .accessibilityHidden(true)
     }
 }
 
-struct OMHProgress: View {
-    let counts: OMHRun.Counts
+extension OMHStatus {
+    var word: Text { Text(text).foregroundColor(tone.color) }
+}
+
+extension Text {
+    init(omh message: String, code: String) {
+        guard let range = message.range(of: code, options: .backwards) else {
+            self = Text(message)
+            return
+        }
+        self = Text(String(message[..<range.lowerBound])) + Text(code).monospaced()
+            + Text(String(message[range.upperBound...]))
+    }
+
+    func appendingMeta(_ value: String?, color: Color = Color(.appTextSecondary)) -> Text {
+        guard let value = value?.nonEmpty else { return self }
+        return self + Text(verbatim: " · ").foregroundColor(Color(.appTextSecondary))
+            + Text(value).foregroundColor(color)
+    }
+}
+
+struct OMHHeading: View {
+    let title: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { proxy in
-                let total = max(1, counts.total)
-                let done = min(total, max(0, counts.done))
-                let out = min(total - done, max(0, counts.out ?? 0))
-                let failed = min(total - done - out, max(0, counts.failed ?? 0))
-                let unit = proxy.size.width / CGFloat(total)
-                HStack(spacing: 0) {
-                    OMHStatus.Tone.done.color.frame(width: unit * CGFloat(done))
-                    OMHStatus.Tone.active.color.frame(width: unit * CGFloat(out))
-                    OMHStatus.Tone.failed.color.frame(width: unit * CGFloat(failed))
-                    Color(.appFill)
+        Text(title)
+            .font(AppFont.subheadline(weight: .semibold))
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.appPrimary)
+            .textCase(nil)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct OMHCheckRow: View {
+    let status: OMHStatus
+    let text: String
+    let note: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            OMHMark(status: status)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(text).appendingMeta(status.text)
+                    .foregroundStyle(.appPrimary)
+                if let note = note?.nonEmpty {
+                    Text(note).font(AppFont.footnote()).foregroundStyle(.appSecondary)
                 }
-                .clipShape(Capsule())
-            }
-            .frame(height: 7)
-            .accessibilityHidden(true)
-            Text(counts.progressText)
-                .font(AppFont.subheadline(weight: .medium).monospacedDigit())
-            if let assigned = counts.assigned {
-                Label(assigned, systemImage: "person.crop.circle")
-                    .font(AppFont.caption())
-                    .foregroundStyle(.appSecondary)
             }
         }
+        .font(AppFont.subheadline())
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct OMHActionLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(AppFont.subheadline())
+            .foregroundStyle(.appPrimary)
+            .underline(color: Color(.appSeparatorStrong))
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
     }
 }
 
@@ -177,44 +231,71 @@ struct OMHRunSummary: View {
     }
 
     private var verdict: OMHStatus? {
-        guard detail || run.verdict == "verify_failed" || run.verdict == "verified" else { return nil }
         if run.state == "done", run.verdict == "unverified" { return nil }
         return run.goalStatus
     }
 
+    private var meta: Text {
+        let counts = run.counts
+        let progress = run.status.word.appendingMeta(counts?.progressText)
+        if detail {
+            return progress.appendingMeta(counts?.waitingText).appendingMeta(time)
+        }
+        return progress.appendingMeta(counts?.assigned)
+            .appendingMeta(counts?.failures, color: Color(.appDanger))
+            .appendingMeta(time)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let failures = run.counts?.failures {
-                OMHBadge(status: OMHStatus(failures, "xmark.octagon.fill", .failed))
+        HStack(alignment: .top, spacing: 9) {
+            if !detail {
+                OMHMark(status: run.status, run: true).frame(width: 13, height: 20)
             }
-            if let verdict, verdict.tone == .failed { OMHBadge(status: verdict) }
-            OMHBadge(status: run.status)
-            Text(run.displayTitle)
-                .font(detail ? AppFont.title2(weight: .bold) : AppFont.headline())
-                .fixedSize(horizontal: false, vertical: true)
-            if let goal {
-                Text(goal)
-                    .font(AppFont.subheadline())
-                    .foregroundStyle(.appSecondary)
-                    .lineLimit(detail || typeSize.isAccessibilitySize ? nil : 1)
-            }
-            if let verdict, verdict.tone != .failed { OMHBadge(status: verdict) }
-            if let counts = run.counts { OMHProgress(counts: counts) }
-            if let time {
-                Label(time, systemImage: "clock")
-                    .font(AppFont.caption())
-                    .foregroundStyle(.appSecondary)
+            VStack(alignment: .leading, spacing: detail ? 6 : 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(run.displayTitle)
+                        .font(detail ? AppFont.title3(weight: .semibold) : AppFont.body(weight: .medium))
+                        .foregroundStyle(.appPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !detail, !typeSize.isAccessibilitySize, let counts = run.counts {
+                        Text(verbatim: "\(counts.done)/\(counts.total)")
+                            .font(AppFont.caption().monospacedDigit())
+                            .foregroundStyle(.appSecondary)
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if detail { OMHMark(status: run.status, run: true) }
+                    meta.font(AppFont.footnote().monospacedDigit())
+                }
+                if detail, let verdict {
+                    HStack(spacing: 5) {
+                        OMHMark(status: verdict)
+                        verdict.word
+                    }
+                    .font(AppFont.footnote())
+                }
+                if let goal {
+                    Text(goal)
+                        .font(AppFont.subheadline())
+                        .foregroundStyle(.appSecondary)
+                        .lineLimit(detail || typeSize.isAccessibilitySize ? nil : 1)
+                }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .padding(.vertical, 6)
+        .padding(.vertical, detail ? 6 : 10)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenSummary)
     }
 
     private var spokenSummary: String {
         let parts: [String?] = [run.displayTitle, run.status.text, run.counts?.failures, goal,
-                                verdict?.text, run.counts?.progressText, run.counts?.assigned, time]
+                                verdict?.text, run.counts?.progressText, run.counts?.assigned,
+                                detail ? run.counts?.waitingText : nil, time]
         return parts.compactMap { $0 }.joined(separator: ", ")
     }
 }

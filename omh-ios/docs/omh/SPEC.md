@@ -153,18 +153,29 @@ parked and when it wakes, the handoff rendered with the existing
 
 ## Look
 
-Dark first. Use the existing theme tokens (`Color(.appCanvas)`, `.appSurface`,
-`.appPrimary`, `.appSecondary`, `AppFont`), never raw colours in views. Add an
-`omh` colour theme and make it the default:
+Dark first. Use the default `omh` theme, AppFont and app colour tokens. No raw
+colours in views. Values below are dark / light.
 
-- dark: canvas `0D0E11`, surface `191B20`, text `F3F4F6`, muted `A4A8B3`,
-  border `2A2D35`, accent `ED8CCA`, code `131418`
-- light: canvas `FBF9FB`, surface `F2EDF1`, text `1D1A20`, muted `69636E`,
-  border `E5DDE4`, accent `A83C80`, code `F2EDF1`
+- Canvas 0B090D / FFFFFF, surface 1B181E / F7F5F8, raised 232026 / F2EFF3.
+  Grouped canvas matches canvas, surface 121014 / F7F5F8, raised 1B181E / FFFFFF.
+- Text F3EFF4 / 19151B, muted 9A929D / 605864, link B9B0FF / 5B4FD1.
+  Code 121014 / F7F5F8, inline code 232026 / E9E5EB. Text contrast at least 4.5:1.
+- Line 29252C / E3DEE5, strong 3D3640 / CBC4CF. Own bubble 3C2A3B / F3DCEA,
+  answer 1D1A20 / F2F0F4.
+- Running F07CC4 / C4367F, waiting E9A23B / 94570A, failed F08A8A / C0392B,
+  done 7FD6A4 / 17743F. Other states neutral. Pair colour with a word and symbol.
 
-Meaning: running = accent, waiting on someone = yellow, failed = red, done =
-green, the rest neutral. No gradients behind text, no stacked outlined cards,
-no decoration that delays reading. Motion only for state changes.
+System type, medium or semibold titles. Small muted metadata and medium
+section captions with 0.7 pt tracking. Tabular times and counts. Monospace
+only for code, paths and commands.
+
+Steps are boxes with a thin outline and one 2 pt state line. Radius 6 for
+boxes and buttons, 4 for code chips, 10 for bubbles. Solid accessories up to
+radius 10. Composer radius 14 with a 1 pt strong line. No resting shadows.
+Only the enabled send button gets the 120-degree accent gradient (A646C4,
+D33C8D at 55%, E0595E), a white arrow and radius 10. Custom accents stay
+solid. Never put the gradient behind text. Selection stays grey.
+Animate state changes only, 140-180 ms. No animation with Reduce Motion.
 
 ## Fork changes
 
