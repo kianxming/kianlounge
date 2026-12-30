@@ -129,6 +129,9 @@ enum HermesREST: Equatable, Sendable {
     case setProfileSoul(name: String, content: String)
     case analyticsUsage(days: Int, profile: String)
     case analyticsModels(days: Int, profile: String)
+    case omhRuns(limit: Int, session: String?, profile: String)
+    case omhRun(key: String, run: String, profile: String)
+    case omhHUD(session: String?, profile: String)
     case kanbanConfig
     case kanbanBoards
     case kanbanBoard(board: String, tenant: String?, includeArchived: Bool)
@@ -432,6 +435,14 @@ enum HermesREST: Equatable, Sendable {
         case .analyticsModels(let days, let profile):
             return .get("api/analytics/models",
                         query: ["days": String(days), "profile": profile], when: (1...365).contains(days) && !profile.isEmpty)
+        case .omhRuns(let limit, let session, let profile):
+            return .get("api/plugins/omh/runs", query: ["limit": String(limit), "session": present(session), "profile": profile],
+                        when: limit > 0 && !profile.isEmpty)
+        case .omhRun(let key, let run, let profile):
+            return .get("api/plugins/omh/run", query: ["key": key, "run": run, "profile": profile],
+                        when: !key.isEmpty && !run.isEmpty && !profile.isEmpty)
+        case .omhHUD(let session, let profile):
+            return .get("api/plugins/omh/hud", query: ["session": present(session), "profile": profile], when: !profile.isEmpty)
         case .kanbanConfig: return .get(kanban, "config")
         case .kanbanBoards: return .get(kanban, "boards")
         case .kanbanBoard(let board, let tenant, let includeArchived):
