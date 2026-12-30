@@ -250,7 +250,7 @@ private struct OMHStepRow: View {
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             if !details.isEmpty { Text(details) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                OMHMark(status: status)
+                OMHMark(status: status, relativeTo: .caption)
                 status.word.appendingMeta(duration).monospacedDigit()
             }
             if let handle { Text(omh: String(omh: "Waiting for \(handle)"), code: handle) }

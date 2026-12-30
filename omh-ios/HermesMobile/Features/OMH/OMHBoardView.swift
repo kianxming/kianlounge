@@ -42,7 +42,7 @@ struct OMHBoardView: View {
                     } label: {
                         let warning = OMHStatus(String(omh: "\(attention.count) need attention"), "circle", .waiting)
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            OMHMark(status: warning, run: true)
+                            OMHMark(status: warning, run: true, relativeTo: .subheadline)
                             Text(warning.text).font(AppFont.subheadline(weight: .semibold))
                                 .appendingMeta(newest.displayTitle)
                                 .foregroundStyle(.appPrimary)
@@ -178,6 +178,7 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         }
         .listStyle(.plain)
+        .listSectionSpacing(24)
         .lineLimit(nil)
         .environment(\.defaultMinListRowHeight, 0)
         .foregroundStyle(.appPrimary)

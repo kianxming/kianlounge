@@ -46,11 +46,13 @@ struct OMHChatStrip: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 6))
             layout {
-                OMHMark(status: summary.status, run: true)
-                Text(summary.title)
-                    .font(AppFont.subheadline(weight: .medium))
-                    .foregroundStyle(.appPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    OMHMark(status: summary.status, run: true, relativeTo: .subheadline)
+                    Text(summary.title)
+                        .foregroundStyle(.appPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(AppFont.subheadline(weight: .medium))
                 metadataLayout {
                     if let progress = summary.progress {
                         Text(progress).foregroundStyle(.appSecondary)

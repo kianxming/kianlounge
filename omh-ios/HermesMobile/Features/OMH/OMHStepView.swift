@@ -86,7 +86,7 @@ struct OMHStepView: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text(node.displayLabel).font(AppFont.title3(weight: .semibold))
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                OMHMark(status: status)
+                OMHMark(status: status, relativeTo: .footnote)
                 status.word.appendingMeta(node.duration()).appendingMeta(node.roleLabel)
             }
             if let route = node.route?.nonEmpty {
@@ -109,7 +109,7 @@ struct OMHStepView: View {
                      attempt.ended.map { String(omh: "Ended \(timestamp($0))") }]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                OMHMark(status: status)
+                OMHMark(status: status, relativeTo: .subheadline)
                 (Text(String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
                     + Text(verbatim: " · ") + status.word)
             }
@@ -139,6 +139,8 @@ struct OMHStepView: View {
                 Label(String(omh: "No wake time set"), systemImage: "clock")
             }
         }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 

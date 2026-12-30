@@ -111,30 +111,43 @@ extension OMHRun.Counts {
 
 struct OMHMark: View {
     let status: OMHStatus
-    var run = false
+    let run: Bool
+    @ScaledMetric private var scale: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
+    init(status: OMHStatus, run: Bool = false, relativeTo style: Font.TextStyle) {
+        self.status = status
+        self.run = run
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: style)
+    }
+
     var body: some View {
-        Group {
-            if status.tone == .active {
-                Circle().trim(from: 0, to: 0.75)
-                    .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .frame(width: 9, height: 9)
-                    .padding(1)
-                    .rotationEffect(.degrees(spinning ? 360 : 0))
-                    .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
-                    .onAppear { spinning = !reduceMotion }
-                    .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
-                    .onDisappear { spinning = false }
-            } else if run {
-                Circle().frame(width: 8, height: 8)
-            } else {
-                Image(systemName: status.symbol)
-            }
+        Text(Image(systemName: "circle"))
+            .fixedSize()
+            .hidden()
+            .frame(width: run ? 13 * scale : nil)
+            .overlay { mark }
+            .foregroundStyle(status.tone.color)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var mark: some View {
+        if status.tone == .active {
+            Circle().trim(from: 0, to: 0.75)
+                .stroke(style: StrokeStyle(lineWidth: 2 * scale, lineCap: .round))
+                .frame(width: 9 * scale, height: 9 * scale)
+                .padding(scale)
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+                .onAppear { spinning = !reduceMotion }
+                .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
+                .onDisappear { spinning = false }
+        } else if run {
+            Circle().frame(width: 8 * scale, height: 8 * scale)
+        } else {
+            Image(systemName: status.symbol)
         }
-        .foregroundStyle(status.tone.color)
-        .accessibilityHidden(true)
     }
 }
 
@@ -169,7 +182,7 @@ struct OMHHeading: View {
             .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(.appPrimary)
             .textCase(nil)
-            .padding(.top, 12)
+            .padding(.bottom, 8)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -180,8 +193,8 @@ struct OMHCheckRow: View {
     let note: String?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            OMHMark(status: status)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            OMHMark(status: status, relativeTo: .subheadline)
             VStack(alignment: .leading, spacing: 3) {
                 Text(text).appendingMeta(status.text)
                     .foregroundStyle(.appPrimary)
@@ -247,9 +260,10 @@ struct OMHRunSummary: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
             if !detail {
-                OMHMark(status: run.status, run: true).frame(width: 13, height: 20)
+                OMHMark(status: run.status, run: true, relativeTo: .body)
+                    .font(AppFont.body())
             }
             VStack(alignment: .leading, spacing: detail ? 6 : 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -266,12 +280,13 @@ struct OMHRunSummary: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if detail { OMHMark(status: run.status, run: true) }
-                    meta.font(AppFont.footnote().monospacedDigit())
+                    if detail { OMHMark(status: run.status, run: true, relativeTo: .footnote) }
+                    meta
                 }
+                .font(AppFont.footnote().monospacedDigit())
                 if detail, let verdict {
-                    HStack(spacing: 5) {
-                        OMHMark(status: verdict)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        OMHMark(status: verdict, relativeTo: .footnote)
                         verdict.word
                     }
                     .font(AppFont.footnote())

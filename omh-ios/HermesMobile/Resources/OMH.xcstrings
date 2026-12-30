@@ -706,7 +706,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "보류 중"
+            "value" : "앞 단계 대기"
           }
         }
       }
@@ -802,7 +802,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "보류"
+            "value" : "잠시 멈춤"
           }
         }
       }
