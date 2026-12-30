@@ -795,6 +795,7 @@
 		30549F809F8C42A691D863EB /* OMH.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 9956D90A1491415388C54A72 /* OMH.xcstrings */; };
 		288669F057B44A7EAB85FB13 /* OMHScreenModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */; };
 		24E406C434EB4CB8AE4FCE03 /* OMHChatWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4192A403D05D4F51A99078C0 /* OMHChatWatcherTests.swift */; };
+		F83A601D70C546F98AA183A7 /* OMHScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCE3098660D4437BDD34DB7 /* OMHScreenshotTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1623,6 +1624,7 @@
 		9956D90A1491415388C54A72 /* OMH.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = OMH.xcstrings; sourceTree = "<group>"; };
 		B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHScreenModelTests.swift; sourceTree = "<group>"; };
 		4192A403D05D4F51A99078C0 /* OMHChatWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHChatWatcherTests.swift; sourceTree = "<group>"; };
+		2DCE3098660D4437BDD34DB7 /* OMHScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OMHScreenshotTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1780,6 +1782,7 @@
 				E1074000000000000000A004 /* HermesInsightsClientTests.swift */,
 				B81A5CEDBD1F4ED4BA905739 /* OMHScreenModelTests.swift */,
 				4192A403D05D4F51A99078C0 /* OMHChatWatcherTests.swift */,
+				2DCE3098660D4437BDD34DB7 /* OMHScreenshotTests.swift */,
 				801360CFB2DF443682522DD9 /* OMHModelsTests.swift */,
 				CE08113B8A654733AFD52C9B /* HermesOMHClientTests.swift */,
 				C8250A000000000000000004 /* HermesGatewayTests.swift */,
@@ -3497,6 +3500,7 @@
 				E1074000000000000000A003 /* HermesInsightsClientTests.swift in Sources */,
 				288669F057B44A7EAB85FB13 /* OMHScreenModelTests.swift in Sources */,
 				24E406C434EB4CB8AE4FCE03 /* OMHChatWatcherTests.swift in Sources */,
+				F83A601D70C546F98AA183A7 /* OMHScreenshotTests.swift in Sources */,
 				037C5736CE67433FA86F10CA /* OMHModelsTests.swift in Sources */,
 				1A8F7A38765740609EF14E28 /* HermesOMHClientTests.swift in Sources */,
 				C8250A000000000000000003 /* HermesGatewayTests.swift in Sources */,

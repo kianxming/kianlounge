@@ -32,7 +32,7 @@ jobs:
   test:
     name: Build and test
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       PROJECT_PATH: HermesMobile.xcodeproj
       SCHEME: HermesMobile
@@ -100,6 +100,58 @@ jobs:
         env:
           SIMULATOR_UDID: ${{ steps.sim.outputs.udid }}
         run: python3 ci/run_ios_tests.py
+
+      - name: Take screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 6
+        env:
+          SIMULATOR_UDID: ${{ steps.sim.outputs.udid }}
+          TEST_RUNNER_OMH_SCREENSHOTS: ${{ github.workspace }}/omh-ios/omh-screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p "${TEST_RUNNER_OMH_SCREENSHOTS}"
+          run_file="${DERIVED_DATA_PATH}/Build/Products/OMHScreenshots.xctestrun"
+          python3 - "$run_file" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1])
+          sources = sorted(path for path in output.parent.glob("*.xctestrun") if path != output)
+          if not sources:
+              sys.exit(f"No built .xctestrun found in {output.parent}")
+          source = sources[0]
+          run = plistlib.loads(source.read_bytes())
+          if "TestConfigurations" in run:
+              targets = [target for config in run["TestConfigurations"] for target in config.get("TestTargets", [])]
+          else:
+              targets = [value for key, value in run.items()
+                         if key != "__xctestrun_metadata__" and isinstance(value, dict)]
+          if not targets:
+              sys.exit(f"No test targets found in {source}")
+          for target in targets:
+              target.update(TestLanguage="ko", TestRegion="KR")
+          output.write_bytes(plistlib.dumps(run))
+          PY
+          xcodebuild test-without-building \
+            -xctestrun "$run_file" \
+            -destination "platform=iOS Simulator,id=${SIMULATOR_UDID}" \
+            -resultBundlePath Screenshots.xcresult \
+            -parallel-testing-enabled NO \
+            -only-testing:HermesMobileTests/OMHScreenshotTests \
+            2>&1 | tee "${CI_LOG_DIR}/screenshots.log"
+          compgen -G "${TEST_RUNNER_OMH_SCREENSHOTS}/*.png" > /dev/null || {
+            echo "::error::No screenshots were written"
+            exit 1
+          }
+
+      - name: Upload screenshots
+        if: ${{ always() && hashFiles('omh-ios/omh-screenshots/*.png') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: omh-screenshots
+          path: omh-ios/omh-screenshots/*.png
+          retention-days: 14
 
       - name: Check String Catalog coverage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

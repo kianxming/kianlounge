@@ -1,0 +1,248 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import HermesMobile
+
+@MainActor final class OMHScreenshotTests: HermesChatTestCase {
+    private enum Screen: String, CaseIterable {
+        case busy = "board-busy"
+        case empty = "board-empty"
+        case missing = "board-not-installed"
+        case run
+        case failed = "run-failed"
+        case step
+        case strip = "chat-strip"
+        case sheet = "chat-sheet"
+    }
+
+    private enum Variant: String, CaseIterable {
+        case dark, light, ax5
+    }
+
+    private let size = CGSize(width: 402, height: 874)
+
+    func testScreenshots() async throws {
+        guard let path = ProcessInfo.processInfo.environment["OMH_SCREENSHOTS"], !path.isEmpty else {
+            throw XCTSkip("OMH_SCREENSHOTS is unset")
+        }
+        continueAfterFailure = true
+        XCTAssertEqual(String(omh: "Recent"), "최근 작업")
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let offset = Date().timeIntervalSince1970 - 1_798_605_112.5605302 - 120
+        for screen in Screen.allCases {
+            for variant in Variant.allCases {
+                let name = "\(screen.rawValue)-\(variant.rawValue).png"
+                do {
+                    try await capture(screen, variant, scene: scene, offset: offset, file: folder.appendingPathComponent(name))
+                } catch {
+                    XCTFail("\(name): \(error)")
+                }
+            }
+        }
+    }
+
+    private func recorded(_ name: String, offset: TimeInterval) throws -> Data {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/OMH/\(name).json")
+        func shifted(_ value: Any) -> Any {
+            if let rows = value as? [Any] { return rows.map(shifted) }
+            guard var object = value as? [String: Any] else { return value }
+            for (key, field) in object {
+                if ["started", "updated", "ended", "wake_at", "updated_at"].contains(key),
+                   let time = field as? Double {
+                    object[key] = time + offset
+                } else {
+                    object[key] = shifted(field)
+                }
+            }
+            return object
+        }
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        return try JSONSerialization.data(withJSONObject: shifted(json))
+    }
+
+    private func capture(_ screen: Screen, _ variant: Variant, scene: UIWindowScene,
+                         offset: TimeInterval, file: URL) async throws {
+        defer { HermesHostFixture.reset() }
+        let parked = XCTestExpectation(description: file.lastPathComponent)
+        HermesHostFixture.onPark = { parked.fulfill() }
+        let missing = HermesHostFixture.Reply.json(404, .object(["detail": .string("Not Found")]))
+        let skills = HermesHostFixture.Reply.json(200, .array([
+            .object(["name": .string("dag-ulw"), "enabled": .bool(true)])
+        ]))
+        let runs: HermesHostFixture.Reply
+        switch screen {
+        case .empty: runs = .json(200, .object(["runs": .array([])]))
+        case .missing: runs = missing
+        case .busy, .strip, .sheet: runs = .body(200, try recorded("runs", offset: offset))
+        default: runs = missing
+        }
+        let hud: HermesHostFixture.Reply = screen == .sheet || screen == .strip
+            ? .body(200, try recorded("hud_plan", offset: offset)) : .park
+        let configuration = HermesHostFixture.configuration { request in
+            switch request.url?.path {
+            case "/api/plugins/omh/runs": return runs
+            case "/api/plugins/omh/hud": return hud
+            case "/api/plugins/omh/run", "/api/skills": return .park
+            default: return nil
+            }
+        }
+        let server = self.server
+        let http = HermesConnection(connection: connection, configuration: configuration)
+        let client = HermesOMHClient(http: http, profile: "default")
+        let window = UIWindow(windowScene: scene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = variant == .light ? .light : .dark
+        window.traitOverrides.preferredContentSizeCategory = variant == .ax5 ? .accessibilityExtraExtraExtraLarge : .large
+        window.tintColor = .appAccent
+
+        func mount<V: View>(_ view: V) {
+            window.rootViewController = UIHostingController(rootView: view
+                .appRootFont()
+                .environment(\.scenePhase, .active)
+                .environment(\.dynamicTypeSize, variant == .ax5 ? .accessibility5 : .large)
+                .transaction { $0.disablesAnimations = true })
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+        }
+
+        let reply: HermesHostFixture.Reply
+        let minimumRows: Int
+        switch screen {
+        case .busy, .empty, .missing:
+            mount(NavigationStack { OMHBoardView(server: server, client: client) })
+            reply = screen == .missing ? missing : skills
+            minimumRows = screen == .busy ? 3 : 1
+        case .run, .failed, .step:
+            let data = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
+            let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
+            let key = detail.run.id
+            let model = OMHScreenModel<OMHRunDetail> {
+                try await client.run(key: key.key, run: key.run)
+            }
+            mount(NavigationStack(path: .constant([screen.rawValue])) {
+                Color.clear.navigationTitle(screen == .step ? String(omh: "Run") : String(omh: "OMH"))
+                    .navigationDestination(for: String.self) { _ in
+                        if screen != .step {
+                            OMHRunView(server: server, client: client, id: key)
+                        } else {
+                            OMHStepView(model: model, nodeID: "copy", server: server, profile: client.profile)
+                        }
+                    }
+            })
+            reply = .body(200, data)
+            minimumRows = 3
+        case .strip, .sheet:
+            let board = try await client.runs(limit: 100)
+            let session = try XCTUnwrap(board.sections.inProgress.first?.session)
+            let watcher = OMHChatWatcher()
+            watcher.update(client: client, session: session, turnActive: false, foreground: true)
+            await waitUntil("Chat run and plan") { !watcher.isLoading }
+            let run = try XCTUnwrap(watcher.run)
+            let plan = try XCTUnwrap(watcher.plan)
+            if screen == .strip {
+                let summary = try XCTUnwrap(watcher.strip(pinned: nil))
+                let visible = XCTestExpectation(description: "Chat strip laid out")
+                mount(NavigationStack {
+                    ZStack(alignment: .bottom) {
+                        Color(.appCanvas).ignoresSafeArea()
+                        OMHChatStrip(summary: summary, show: {})
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { bounds in
+                                if bounds.width > 0 && bounds.height > 0 { visible.fulfill() }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 60)
+                    }
+                    .navigationTitle(summary.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                })
+                try await require(visible)
+                try await save(window, to: file)
+                return
+            }
+            mount(OMHChatSheet(server: server, client: client, session: session, run: run,
+                               plan: plan, prepare: { _ in }, openChat: { _ in }))
+            reply = .body(200, try recorded("run", offset: offset))
+            minimumRows = plan.items.count + 2
+        }
+
+        try await require(parked)
+        await layout(window)
+        let list = try XCTUnwrap(collection(in: window))
+        let initial = list.contentSize
+        let changed = XCTestExpectation(description: "Loaded rows for \(file.lastPathComponent)")
+        let observation = list.observe(\.contentSize, options: [.new]) { list, _ in
+            Task { @MainActor in
+                let count = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+                if count >= minimumRows && list.contentSize != initial && !list.visibleCells.isEmpty {
+                    changed.fulfill()
+                }
+            }
+        }
+        defer { observation.invalidate() }
+        HermesHostFixture.releaseParked(reply)
+        try await require(changed)
+        try await save(window, to: file)
+    }
+
+    private func require(_ signal: XCTestExpectation) async throws {
+        let result = await XCTWaiter().fulfillment(of: [signal], timeout: 5)
+        guard result == .completed else {
+            throw NSError(domain: "OMHScreenshotTests", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: signal.expectationDescription])
+        }
+    }
+
+    private func collection(in view: UIView) -> UICollectionView? {
+        if let list = view as? UICollectionView { return list }
+        for child in view.subviews {
+            if let list = collection(in: child) { return list }
+        }
+        return nil
+    }
+
+    private func layout(_ window: UIWindow) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { continuation.resume() }
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            CATransaction.commit()
+        }
+    }
+
+    private func save(_ window: UIWindow, to file: URL) async throws {
+        await layout(window)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.preferredRange = .standard
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true), file.lastPathComponent)
+        }
+        let pixels = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(pixels.width, 1206, file.lastPathComponent)
+        XCTAssertEqual(pixels.height, 2622, file.lastPathComponent)
+        let data = try XCTUnwrap(pixels.dataProvider?.data)
+        defer { withExtendedLifetime(data) {} }
+        let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+        let stride = pixels.bitsPerPixel / 8
+        let varied = (0..<pixels.height).contains { row in
+            let start = bytes.advanced(by: row * pixels.bytesPerRow)
+            return (0..<pixels.width).contains { column in
+                memcmp(bytes, start.advanced(by: column * stride), stride) != 0
+            }
+        }
+        XCTAssertTrue(varied, file.lastPathComponent)
+        guard varied else { return }
+        try XCTUnwrap(image.pngData()).write(to: file, options: .atomic)
+    }
+}
