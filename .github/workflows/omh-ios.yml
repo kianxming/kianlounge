@@ -123,27 +123,63 @@ jobs:
           source = sources[0]
           run = plistlib.loads(source.read_bytes())
           if "TestConfigurations" in run:
-              targets = [target for config in run["TestConfigurations"] for target in config.get("TestTargets", [])]
+              targets = [(target.get("BlueprintName") or target.get("TestBundlePath"), target)
+                         for config in run["TestConfigurations"] for target in config.get("TestTargets", [])]
           else:
-              targets = [value for key, value in run.items()
+              targets = [(key, value) for key, value in run.items()
                          if key != "__xctestrun_metadata__" and isinstance(value, dict)]
           if not targets:
               sys.exit(f"No test targets found in {source}")
-          for target in targets:
+
+          def korean_arguments(arguments):
+              result = []
+              args = iter(arguments)
+              for arg in args:
+                  if arg in ("-AppleLanguages", "-AppleLocale"):
+                      next(args, None)
+                  else:
+                      result.append(arg)
+              return result + ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+
+          for name, target in targets:
               target.update(TestLanguage="ko", TestRegion="KR")
+              target["CommandLineArguments"] = korean_arguments(target.get("CommandLineArguments", []))
+              if "UITargetAppCommandLineArguments" in target:
+                  target["UITargetAppCommandLineArguments"] = korean_arguments(target["UITargetAppCommandLineArguments"])
+              for key, env in target.items():
+                  if key.endswith("EnvironmentVariables") and isinstance(env, dict):
+                      env.pop("AppleLanguages", None)
+                      env.pop("AppleLocale", None)
+              print(name, sorted(target), target["CommandLineArguments"])
           output.write_bytes(plistlib.dumps(run))
           PY
+          xcrun simctl spawn "$SIMULATOR_UDID" defaults write "Apple Global Domain" AppleLanguages -array ko
+          xcrun simctl spawn "$SIMULATOR_UDID" defaults write "Apple Global Domain" AppleLocale -string ko_KR
+          status=0
           xcodebuild test-without-building \
             -xctestrun "$run_file" \
             -destination "platform=iOS Simulator,id=${SIMULATOR_UDID}" \
             -resultBundlePath Screenshots.xcresult \
             -parallel-testing-enabled NO \
             -only-testing:HermesMobileTests/OMHScreenshotTests \
-            2>&1 | tee "${CI_LOG_DIR}/screenshots.log"
-          compgen -G "${TEST_RUNNER_OMH_SCREENSHOTS}/*.png" > /dev/null || {
-            echo "::error::No screenshots were written"
-            exit 1
-          }
+            2>&1 | tee "${CI_LOG_DIR}/screenshots.log" || status=$?
+          python3 - "$TEST_RUNNER_OMH_SCREENSHOTS" <<'PY'
+          import sys
+          from pathlib import Path
+
+          screens = ("board-busy", "board-empty", "board-not-installed", "run", "run-failed",
+                     "step", "step-parked", "chat-strip", "chat-sheet")
+          expected = {f"{screen}-{variant}.png" for screen in screens for variant in ("dark", "light", "ax5")}
+          actual = {path.name for path in Path(sys.argv[1]).glob("*.png") if path.is_file()}
+          if actual != expected:
+              print(f"::error::Expected {len(expected)} screenshots, found {len(actual)}")
+              for name in sorted(expected - actual):
+                  print(f"Missing: {name}")
+              for name in sorted(actual - expected):
+                  print(f"Unexpected: {name}")
+              sys.exit(1)
+          PY
+          exit "$status"
 
       - name: Upload screenshots
         if: ${{ always() && hashFiles('omh-ios/omh-screenshots/*.png') != '' }}

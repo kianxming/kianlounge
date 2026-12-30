@@ -11,6 +11,7 @@ import XCTest
         case run
         case failed = "run-failed"
         case step
+        case stepParked = "step-parked"
         case strip = "chat-strip"
         case sheet = "chat-sheet"
     }
@@ -26,7 +27,8 @@ import XCTest
             throw XCTSkip("OMH_SCREENSHOTS is unset")
         }
         continueAfterFailure = true
-        XCTAssertEqual(String(omh: "Recent"), "최근 작업")
+        XCTAssertEqual(String(omh: "Recent"), "최근 작업",
+                       "Expected Korean localization (ko_KR). Continuing screenshot capture.")
         let folder = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -121,25 +123,27 @@ import XCTest
             mount(NavigationStack { OMHBoardView(server: server, client: client) })
             reply = screen == .missing ? missing : skills
             minimumRows = screen == .busy ? 3 : 1
-        case .run, .failed, .step:
+        case .run, .failed, .step, .stepParked:
             let data = try recorded(screen == .failed ? "run_failed" : "run", offset: offset)
             let detail = try JSONDecoder.snakeCase.decode(OMHRunDetail.self, from: data)
+            let isStep = screen == .step || screen == .stepParked
             let key = detail.run.id
             let model = OMHScreenModel<OMHRunDetail> {
                 try await client.run(key: key.key, run: key.run)
             }
             mount(NavigationStack(path: .constant([screen.rawValue])) {
-                Color.clear.navigationTitle(screen == .step ? String(omh: "Run") : String(omh: "OMH"))
+                Color.clear.navigationTitle(isStep ? String(omh: "Run") : String(omh: "OMH"))
                     .navigationDestination(for: String.self) { _ in
-                        if screen != .step {
-                            OMHRunView(server: server, client: client, id: key)
+                        if isStep {
+                            OMHStepView(model: model, nodeID: screen == .step ? "api" : "copy",
+                                        server: server, profile: client.profile)
                         } else {
-                            OMHStepView(model: model, nodeID: "copy", server: server, profile: client.profile)
+                            OMHRunView(server: server, client: client, id: key)
                         }
                     }
             })
             reply = .body(200, data)
-            minimumRows = 3
+            minimumRows = screen == .step ? 6 : 3
         case .strip, .sheet:
             let board = try await client.runs(limit: 100)
             let session = try XCTUnwrap(board.sections.inProgress.first?.session)
@@ -225,12 +229,15 @@ import XCTest
         format.scale = 3
         format.preferredRange = .standard
         format.opaque = true
+        var drawn = false
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true), file.lastPathComponent)
+            drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
+        guard drawn else { return XCTFail("Drawing failed for \(file.lastPathComponent)") }
         let pixels = try XCTUnwrap(image.cgImage)
-        XCTAssertEqual(pixels.width, 1206, file.lastPathComponent)
-        XCTAssertEqual(pixels.height, 2622, file.lastPathComponent)
+        guard pixels.width == 1206, pixels.height == 2622 else {
+            return XCTFail("\(file.lastPathComponent) expected 1206x2622, got \(pixels.width)x\(pixels.height)")
+        }
         let data = try XCTUnwrap(pixels.dataProvider?.data)
         defer { withExtendedLifetime(data) {} }
         let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
@@ -241,8 +248,7 @@ import XCTest
                 memcmp(bytes, start.advanced(by: column * stride), stride) != 0
             }
         }
-        XCTAssertTrue(varied, file.lastPathComponent)
-        guard varied else { return }
+        guard varied else { return XCTFail("Flat image for \(file.lastPathComponent)") }
         try XCTUnwrap(image.pngData()).write(to: file, options: .atomic)
     }
 }
