@@ -131,6 +131,38 @@ final class ChatScrollPolicyTests: XCTestCase {
 
     private typealias Geometry = ChatScrollPolicy.ScrollGeometry
 
+    @MainActor
+    func testLiveOffsetDetectsAScrollAwayBeforeMetricsArrive() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 520, height: 844))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = UIEdgeInsets(top: 116, left: 0, bottom: 94, right: 0)
+        scroll.contentSize = CGSize(width: 520, height: 5960)
+        let controller = ChatScrollPositionController()
+        controller.attach(to: scroll)
+        scroll.contentOffset.y = 5210
+        XCTAssertFalse(controller.isAwayFromBottom)
+        scroll.contentOffset.y -= ChatScrollPolicy.streamingBottomDetectionThreshold
+        XCTAssertFalse(controller.isAwayFromBottom)
+        scroll.contentOffset.y -= 1
+        XCTAssertTrue(controller.isAwayFromBottom)
+    }
+
+    @MainActor
+    func testLateOpeningBottomAnchorDoesNotCancelReaderRestoration() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset.bottom = 40
+        scroll.contentSize = CGSize(width: 320, height: 1200)
+        let controller = ChatScrollPositionController()
+        controller.attach(to: scroll)
+        controller.restore(.offsetFromTop(240))
+        scroll.contentOffset.y = 760
+        XCTAssertEqual(scroll.contentOffset.y, 240, accuracy: 0.001)
+        controller.releaseHold()
+        scroll.contentOffset.y = 760
+        XCTAssertEqual(scroll.contentOffset.y, 760, accuracy: 0.001)
+    }
+
     func testDistanceGrowingPastStreamingThresholdIsAScrollAway() {
         let atBottom = Geometry(offsetY: 4300, contentHeight: 5000, visibleHeight: 700)
         let carriedAway = Geometry(offsetY: 3200, contentHeight: 5200, visibleHeight: 700)

@@ -414,7 +414,11 @@ final class TranscriptWindow {
         case ample
 
         init(_ geometry: ScrollGeometry) {
-            let screens = geometry.visibleRect.minY / max(1, geometry.containerSize.height)
+            self.init(offset: geometry.visibleRect.minY, height: geometry.containerSize.height)
+        }
+
+        init(offset: CGFloat, height: CGFloat) {
+            let screens = offset / max(1, height)
             self = screens < 2 ? .short : screens < 6 ? .fair : .ample
         }
     }
@@ -559,6 +563,16 @@ final class ChatScrollPositionController {
     var allowsRowsAbove: Bool { mode == .prepend || holdsReadingRow }
 
     var isScrollAnimating: Bool { scrollView?.isScrollAnimating ?? false }
+
+    var isAwayFromBottom: Bool {
+        guard let scrollView else { return false }
+        return distanceFromBottom(in: scrollView) > ChatScrollPolicy.streamingBottomDetectionThreshold
+    }
+
+    private func distanceFromBottom(in scrollView: UIScrollView) -> CGFloat {
+        let bottom = scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        return bottom - scrollView.contentOffset.y
+    }
 
     var isAtTop: Bool {
         scrollView.map { $0.contentOffset.y <= 1 - $0.adjustedContentInset.top } ?? false
@@ -977,7 +991,8 @@ final class ChatScrollPositionController {
         } else if mode != .prepend {
             let sizeIsChanging = (undoesSwiftUIAnchors && contentSizeChangedThisTurn)
                 || scrollView.contentSize.height != lastObservedContentHeight
-            if sizeIsChanging {
+            let openingAnchor = mode == .reflow && undoesSwiftUIAnchors && abs(distanceFromBottom(in: scrollView)) <= 0.5
+            if sizeIsChanging || openingAnchor {
                 applyCompensation()
             } else if let targetY = compensatedOffsetY(in: scrollView),
                       abs(scrollView.contentOffset.y - targetY) > 0.5 {

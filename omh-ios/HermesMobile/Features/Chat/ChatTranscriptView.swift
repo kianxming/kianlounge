@@ -977,6 +977,7 @@ private struct EarlierRows: View {
 
     private func step() {
         let isAnimating = controller.isScrollAnimating || window.phase == .animating
+        if isFollowing, !isAnimating, controller.isAwayFromBottom { return }
         if isAnimating, controller.isAtTop {
             holdTop()
             withTransaction(\.disablesAnimations, true) { window.add(.max) }

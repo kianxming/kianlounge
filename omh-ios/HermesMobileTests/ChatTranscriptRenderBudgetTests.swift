@@ -586,15 +586,23 @@ final class ChatTranscriptReflowTests: XCTestCase {
         await settle(window) { transcript() != nil }
         let compact = try XCTUnwrap(transcript())
 
+        func filled(_ scrollView: UIScrollView) -> Bool {
+            let rows = hosted.continuity.reader.window
+            let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+            return !rows.hidesRows || (!rows.needsRows && TranscriptWindow.Headroom(
+                offset: offset, height: scrollView.bounds.height
+            ) == .ample)
+        }
         window.traitOverrides.horizontalSizeClass = .regular
         window.frame = CGRect(x: 0, y: 0, width: 932, height: 844)
         await settle(window) {
             guard let scrollView = transcript(), scrollView !== compact else { return false }
-            return self.distanceFromBottom(of: scrollView) <= 2
+            return filled(scrollView) && self.distanceFromBottom(of: scrollView) <= 2
         }
 
         XCTAssertTrue(model.followLatch.isFollowing)
         let regular = try XCTUnwrap(transcript())
+        XCTAssertTrue(filled(regular), "Regular transcript was still filling")
         XCTAssertFalse(regular === compact, "The chat wasn't rebuilt in the regular branch")
         XCTAssertEqual(distanceFromBottom(of: regular), 0, accuracy: 2, "The follower left the live edge")
 
