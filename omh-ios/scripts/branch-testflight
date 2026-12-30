@@ -1,0 +1,81 @@
+#!/bin/zsh
+# Uploads the current feature branch to the side-by-side Hermex Branch
+# TestFlight app (com.uzairansar.hermesmobile.branch): the "push to branch
+# testflight" command. This is a TestFlight upload, not a Git push. The build is
+# internal-only, so it never reaches external testers or the App Store.
+#
+# Usage: scripts/branch-testflight
+#
+# Validate the branch first (AGENTS.md § Verifying). Signing and upload use the
+# "hermex" App Store Connect key saved in asc, because Xcode's own login can't be
+# read while this Mac is locked. Setup: TESTFLIGHT.md, "App Store Connect CLI".
+# The script stops once the upload is accepted: TestFlight notifies the owner
+# when processing finishes. Full xcodebuild output goes to a log file, printed
+# only on failure.
+set -euo pipefail
+
+repo_root="${0:A:h:h}"
+cd "$repo_root"
+
+branch="$(git branch --show-current)"
+[[ -n "$branch" && "$branch" != "master" ]] || { echo "Run from a feature branch, not master or a detached HEAD." >&2; exit 1 }
+[[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash changes first so the build matches a commit." >&2; exit 1 }
+
+export ASC_TELEMETRY_DISABLED=1
+key_id="$(asc auth status --output json | /usr/bin/jq -r '.credentials[] | select(.name == "hermex") | .keyId')" || true
+issuer_id="$(asc auth issuer-id --name hermex)" || true
+key_path="$HOME/.asc/keys/AuthKey_$key_id.p8"
+[[ -n "$key_id" && -n "$issuer_id" && -r "$key_path" ]] || { echo "No usable \"hermex\" key in asc. See TESTFLIGHT.md, \"App Store Connect CLI\"." >&2; exit 1 }
+
+# Xcode's packaging step fails with "Copy failed" when Homebrew's rsync is first.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+# Captured before the long archive so the report names the archived source.
+commit="$(git rev-parse --short HEAD)"
+# 14 digits: TestFlight offers the numerically highest build as the update, and
+# Hermex Branch already has 14-digit builds, so a shorter stamp never reaches
+# the phone. Seconds also keep back-to-back uploads from colliding.
+build_number="$(date +%Y%m%d%H%M%S)"
+work_dir="build/branch-testflight/$build_number"
+archive_path="$work_dir/HermexBranch.xcarchive"
+log_path="$work_dir/xcodebuild.log"
+mkdir -p "$work_dir"
+
+# Runs one xcodebuild step with output captured in the log, minus the key's IDs.
+run_step() {
+  local step="$1"; shift
+  echo "$step..."
+  if ! xcodebuild "$@" -allowProvisioningUpdates -authenticationKeyPath "$key_path" \
+    -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer_id" 2>&1 \
+    | sed -e "s/$key_id/<key-id>/g" -e "s/$issuer_id/<issuer-id>/g" >>"$log_path"; then
+    tail -n 40 "$log_path" >&2
+    echo "$step failed. Full log: $log_path" >&2
+    exit 1
+  fi
+}
+
+run_step "Archiving build $build_number" \
+  -project HermesMobile.xcodeproj -scheme HermesMobile -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$archive_path" \
+  -xcconfig Config/BranchTestFlight.xcconfig CURRENT_PROJECT_VERSION="$build_number" \
+  archive
+
+run_step "Uploading to App Store Connect" \
+  -exportArchive -archivePath "$archive_path" \
+  -exportOptionsPlist Config/BranchTestFlightExportOptions.plist \
+  -exportPath "$work_dir/export"
+
+version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive_path/Info.plist")"
+echo "Uploaded Hermex Branch $version ($build_number) from $branch @ $commit."
+echo "TestFlight shows it after App Store Connect finishes processing."
+
+# Keep only the newest 2 successful build dirs so recent dSYMs stay available.
+# Failed runs exit inside run_step before marking .uploaded and are never pruned.
+touch "$work_dir/.uploaded"
+typeset -a uploaded_markers
+uploaded_markers=(build/branch-testflight/*/.uploaded(NOn))
+if (( ${#uploaded_markers} > 2 )); then
+  for marker in "${uploaded_markers[@]:2}"; do
+    rm -rf -- "${marker:h}"
+  done
+fi

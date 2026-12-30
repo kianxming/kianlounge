@@ -1,0 +1,67 @@
+# 0093. Hermes sessions list and lifecycle
+
+Area: networking-hermes
+
+## Name each Profile once so the host watches its sessions
+
+`HermesCall.sessionMostRecent` is the Sessions list's one Profile-scoped read after it connects (#1046): the host watches a Profile's store for `sessions.changed` only once some call names that Profile. `SessionListViewModel.watchHermesProfile` makes that read for each listed Profile, and the host keeps watching every one named. A Profile the host no longer has answers 4064, which for the picked Profile means it is gone; any other failure only costs live updates.
+
+Lives in: `HermesMobile/Networking/Hermes/HermesCall.swift`, `HermesMobile/Features/SessionList/SessionListViewModel.swift`
+
+## Skip a change that names only other Profiles
+
+From 1.0.0 the host puts the Profiles that moved since its last broadcast in the `sessions.changed` payload's `profiles`; older hosts send an empty payload. A list showing one Profile used to read its rows again whenever any other Profile worked. `SessionListViewModel.changedOnlyOtherProfiles` skips the read only when every name is a Profile the server listed and this list isn't showing, so an empty payload, or a Profile created since the list connected, still reloads.
+
+Lives in: `HermesMobile/Features/SessionList/SessionListViewModel.swift`
+
+## Space out the reads a working chat causes
+
+While any chat works, the host broadcasts `sessions.changed` as often as every two seconds, and the list read every loaded page again for each one: megabytes over a few minutes with the list left open. The first change is still read after `HermesSessionListSource.changeDebounce`. The next read a change asks for waits until `changeSpacing` after that one, and covers every change until then, so the last change is always read. Reads never overlap, so one that takes longer than that is followed by the next at once.
+
+A new session, a preview, the order or an unread dot can therefore trail by `changeSpacing` while chats work. Live states don't: a change that waits still reads `session.active_list` and `subagent.roster` after `changeDebounce`, both small. They are read together, as after a list read, or a row whose work outlives its turn would lose its Working label between the two. A change never cancels one still on its way: an approval check is a second round trip, so on a slow connection it would never land. A change that arrives meanwhile is covered by the next one, the `statusPollInterval` read or the next list read. Opening the list, returning from a chat, pulling to refresh, reconnecting and the list's own actions read at once.
+
+Lives in: `HermesMobile/Features/SessionList/SessionListViewModel.swift`
+
+## Poll live states while a row is busy
+
+`HermesSessionListSource.statusPollInterval` is the gap between live-state re-reads while a row is busy. `sessions.changed` can miss a turn's end, since post-turn work writes nothing.
+
+Lives in: `HermesMobile/Features/SessionList/SessionListViewModel.swift`
+
+## Show the newest sessions before the rest of the first page
+
+The list used to wait for 100 sessions and 100 scheduled ones, though the home opens on about a screenful and five scheduled rows. The first read asks for 30 (`HermesREST.firstSessionLimit`) and 5 (`ScheduledSessionGroups.previewLimit`) and shows them, then the rest of each hundred loads, so the same rows end up listed and saved offline. A reload reads the same windows again, so a host that sends an `ETag` can answer each unchanged one with a 304.
+
+Until the rest lands, `hermesHeldRows` keeps the cached rows the first read left out. Without them a cached list would shrink to 30 rows and grow back at every launch. It keeps only rows of the Profiles on show, because a launch paints the Profile it last listed before the host says which one is current. For the same reason an unread mark or a returned-from row is settled only by the newest read, once that brought its row, and live states are read again once the rest is listed.
+
+Lives in: `HermesMobile/Features/SessionList/SessionListViewModel.swift`, `HermesMobile/Networking/Hermes/HermesSessionPage.swift`
+
+## Delete sessions over RPC, never REST `DELETE`
+
+`HermesCall.sessionDelete` deletes that exact stored session and its messages under `profile` (#1048). The host refuses with 4023 while a runtime in its process holds the session; REST `DELETE` has no such check, so it is never used.
+
+Lives in: `HermesMobile/Networking/Hermes/HermesCall.swift`
+
+## Ignore `active_id` in the project delete reply
+
+`deleteHermesProject` removes the project only: its sessions stay in the list, now in whichever lane claims their folders. The reply's `active_id` is Desktop's pick and can still name the deleted project, so it is never read.
+
+Lives in: `HermesMobile/Features/SessionList/SessionListViewModel.swift`
+
+## Treat any non-idle `session.active_list` status as running
+
+`LeftoverLiveActivitySettlement.runningKeys` takes each listed `session_key` whose status isn't `idle` as running, including a status this build doesn't know. An unfamiliar state then never ends a run's leftover Live Activity.
+
+Lives in: `HermesMobile/LiveActivities/AgentLiveActivityManager.swift`
+
+## Skip `session.title` after a canonical `session.create`
+
+In `BotCreator.ensureChat`, a canonical host's `session.create` already titled and hid the Bot Chat (#1603), and the host has no `session.title`. The step is marked done without a title write when `client.speaksCanonicalProtocol`.
+
+Lives in: `HermesMobile/Features/Bots/BotCreator.swift`
+
+## Persist a lazily created Bot Chat with a title write
+
+On other hosts the row `session.create` makes is lazy. `BotCreator.ensureChat`'s `session.title` write persists it, so the roster and the phone's exact-title lookup find the chat before any prompt.
+
+Lives in: `HermesMobile/Features/Bots/BotCreator.swift`

@@ -1,0 +1,621 @@
+import Foundation
+import Observation
+
+struct ChatAttachmentSendPreparation {
+    let attachments: [PendingAttachment]
+    let messageAttachments: [MessageAttachment]
+
+    var apiPayloads: [JSONValue]? {
+        attachments.isEmpty ? nil : attachments.map { $0.toJSONValue() }
+    }
+
+    func chatMessageText(draft: String) -> String {
+        PendingAttachment.chatMessageText(draft: draft, attachments: attachments)
+    }
+}
+
+@MainActor
+protocol ChatAttachmentCoordinatorDelegate: AnyObject {
+    var attachmentSessionID: String? { get }
+    var attachmentIsViewingCachedData: Bool { get }
+}
+
+@MainActor
+@Observable
+final class ChatAttachmentCoordinator {
+    private(set) var pendingAttachments: [PendingAttachment] = [] { didSet { refreshAttachmentSlots() } }
+    private(set) var uploadAttachmentErrorMessage: String?
+    private var skippedAttachments: [SkippedBotAttachment] = []
+    private(set) var localAttachmentPreviews: [String: [String: Data]] = [:]
+    private(set) var activeUploadCount = 0
+    private var stagingIDs: Set<UUID> = [] { didSet { refreshAttachmentSlots() } }
+    private var stagingBytes = 0
+
+    weak var delegate: ChatAttachmentCoordinatorDelegate?
+
+    private let client: APIClient
+    private let draftAttachmentStore: any ChatDraftAttachmentStoring
+    private let draftStore: ChatDraftStore?
+    private let attachmentLease: ChatDraftAttachmentLease?
+    private var reservedUploadFilenames: Set<String> = []
+    private var stagingPasteNames: Set<String> = []
+    private var pasteTasks: [UUID: Task<PendingAttachment?, Never>] = [:]
+    let uploadsOnSend: Bool
+
+    init(
+        client: APIClient,
+        draftAttachmentStore: any ChatDraftAttachmentStoring = ChatDraftAttachmentStore.shared,
+        draftStore: ChatDraftStore? = nil,
+        uploadsOnSend: Bool = false
+    ) {
+        self.client = client
+        self.draftAttachmentStore = draftAttachmentStore
+        self.uploadsOnSend = uploadsOnSend
+        let retention = draftStore ?? ((draftAttachmentStore as? ChatDraftAttachmentStore) === ChatDraftAttachmentStore.shared ? .shared : nil)
+        self.draftStore = retention
+        self.attachmentLease = retention?.makeAttachmentLease()
+    }
+
+    private func refreshAttachmentSlots() {
+        attachmentLease?.slotIDs = Set(pendingAttachments.map(\.id)).union(stagingIDs)
+    }
+
+    func protectDraft(_ key: ChatDraftKey) {
+        attachmentLease?.key = key
+    }
+
+    func protectRestoringAttachments(_ records: [ChatDraftAttachment]) {
+        for record in records {
+            if let file = record.file { attachmentLease?.filesByAttachmentID[record.id] = file }
+        }
+    }
+
+    @discardableResult
+    func uploadAttachment(data: Data, filename: String, previewData: Data? = nil,
+                          isClipboardPaste: Bool = false) async -> PendingAttachment? {
+        let attachment = uploadsOnSend
+            ? await stageForSend(data: data, filename: filename, isClipboardPaste: isClipboardPaste)
+            : await uploadForWebui(data: data, filename: filename, previewData: previewData, isClipboardPaste: isClipboardPaste)
+        if let file = attachment?.draftFileName { await draftStore?.commitStagedAttachments([file]) }
+        return attachment
+    }
+
+    private func uploadForWebui(data: Data, filename: String, previewData: Data?,
+                                isClipboardPaste: Bool) async -> PendingAttachment? {
+        guard data.count <= PendingAttachment.maximumUploadBytes else {
+            uploadAttachmentErrorMessage = PendingAttachment.uploadTooLargeMessage(filename: filename)
+            return nil
+        }
+
+        guard pendingAttachments.count + stagingIDs.count < ChatDraftStore.maximumAttachmentCount else {
+            uploadAttachmentErrorMessage = String(localized: "A draft can have up to 10 attachments.")
+            return nil
+        }
+        let stagingID = UUID()
+        stagingIDs.insert(stagingID)
+        defer { stagingIDs.remove(stagingID) }
+        guard let draftFileName = await saveDraftCopy(data, filename: filename, attachmentID: stagingID) else {
+            return nil
+        }
+        guard let attachment = await performUpload(
+            data: data,
+            filename: filename,
+            previewData: previewData,
+            draftFileName: draftFileName,
+            draftAttachmentID: stagingID,
+            reportsErrors: true,
+            isClipboardPaste: isClipboardPaste
+        ), !Task.isCancelled else {
+            attachmentLease?.filesByAttachmentID[stagingID] = nil
+            await deleteUnreferencedCopy(draftFileName)
+            return nil
+        }
+        pendingAttachments.append(attachment)
+        return attachment
+    }
+
+    @discardableResult
+    func stagePastedText(_ text: String) -> Task<PendingAttachment?, Never> {
+        setUploadAttachmentError(nil)
+        let filename = ComposerLargePaste.filename(avoiding: stagingPasteNames.union(pendingAttachments.map(\.name)))
+        stagingPasteNames.insert(filename)
+        activeUploadCount += 1
+        let id = UUID()
+        let limit = uploadsOnSend ? BotAttachmentUpload.maximumFileBytes : PendingAttachment.maximumUploadBytes
+        let task = Task { () -> PendingAttachment? in
+            defer {
+                stagingPasteNames.remove(filename)
+                pasteTasks[id] = nil
+            }
+            let data = await Task.detached { text.utf8.count <= limit ? Data(text.utf8) : nil }.value
+            activeUploadCount = max(activeUploadCount - 1, 0)
+            guard !Task.isCancelled else { return nil }
+            guard let data else {
+                uploadAttachmentErrorMessage = uploadsOnSend
+                    ? BotAttachmentFailure.limit.localizedDescription
+                    : PendingAttachment.uploadTooLargeMessage(filename: filename)
+                return nil
+            }
+            return await uploadAttachment(data: data, filename: filename, isClipboardPaste: true)
+        }
+        pasteTasks[id] = task
+        return task
+    }
+
+    func cancelPastedTextStaging() {
+        pasteTasks.values.forEach { $0.cancel() }
+    }
+
+    func stagedPasteText(_ attachment: PendingAttachment) async -> StagedPasteText? {
+        guard let file = attachment.draftFileName,
+              let data = try? await draftAttachmentStore.data(named: file) else { return nil }
+        return await Task.detached { StagedPasteText(data: data) }.value
+    }
+
+    func replaceStagedPaste(_ attachment: PendingAttachment, with text: String) async -> String? {
+        let refusal = await replaceStagedPasteCopy(attachment, with: text)
+        if refusal == nil, let file = pendingAttachments.first(where: { $0.id == attachment.id })?.draftFileName {
+            await draftStore?.commitStagedAttachments([file])
+        }
+        return refusal
+    }
+
+    private func replaceStagedPasteCopy(_ attachment: PendingAttachment, with text: String) async -> String? {
+        let isCurrent = { (staged: PendingAttachment, file: String?) in staged.id == attachment.id && staged.draftFileName == file }
+        let notSaved = String(localized: "Your original text is unchanged. Try again shortly.")
+        let gone = String(localized: "This attachment is no longer in the message.")
+        guard let old = attachment.draftFileName, pendingAttachments.contains(where: { isCurrent($0, old) }) else { return gone }
+
+        activeUploadCount += 1
+        defer {
+            activeUploadCount = max(activeUploadCount - 1, 0)
+            refreshAttachmentSlots()
+        }
+        let limit = BotAttachmentUpload.maximumFileBytes
+        let data = await Task.detached { text.utf8.count <= limit ? Data(text.utf8) : nil }.value
+        let others = pendingAttachments.reduce(stagingBytes) { $1.id == attachment.id ? $0 : $0 + ($1.size ?? limit) }
+        guard let data, others + data.count <= BotAttachmentUpload.maximumTotalBytes else {
+            return BotAttachmentFailure.limit.localizedDescription
+        }
+        stagingBytes += data.count
+        defer { stagingBytes -= data.count }
+
+        let banner = uploadAttachmentErrorMessage
+        guard let file = await saveDraftCopy(data, filename: attachment.name, attachmentID: attachment.id,
+                                             maximumBytes: limit) else {
+            uploadAttachmentErrorMessage = banner
+            return notSaved
+        }
+        guard let index = pendingAttachments.firstIndex(where: { isCurrent($0, old) }) else {
+            attachmentLease?.filesByAttachmentID[attachment.id] = pendingAttachments.first { $0.id == attachment.id }?.draftFileName
+            await deleteUnreferencedCopy(file)
+            return gone
+        }
+
+        let original = pendingAttachments[index]
+        let edited = PendingAttachment(
+            id: original.id, name: original.name, path: original.path, mime: original.mime,
+            size: data.count, isImage: original.isImage, draftFileName: file,
+            isClipboardPaste: original.isClipboardPaste
+        )
+        pendingAttachments[index] = edited
+        let key = attachmentLease?.key
+        if let key { draftStore?.replaceAttachmentRecord(ChatDraftAttachment(pending: edited), for: key) }
+        attachmentLease?.files.insert(old)
+        do {
+            try await draftStore?.flush()
+        } catch {
+            if let index = pendingAttachments.firstIndex(where: { isCurrent($0, file) }) { pendingAttachments[index] = original }
+            if let key { draftStore?.replaceAttachmentRecord(ChatDraftAttachment(pending: original), for: key) }
+            attachmentLease?.filesByAttachmentID[attachment.id] = old
+            attachmentLease?.files.remove(old)
+            await deleteUnreferencedCopy(file)
+            return notSaved
+        }
+        attachmentLease?.files.remove(old)
+        await deleteUnreferencedCopy(old)
+        return nil
+    }
+
+    @discardableResult
+    func reuploadDraftAttachment(data: Data, draftAttachment: ChatDraftAttachment) async -> PendingAttachment? {
+        if let file = draftAttachment.file { attachmentLease?.filesByAttachmentID[draftAttachment.id] = file }
+        if uploadsOnSend {
+            let attachment = PendingAttachment(
+                id: draftAttachment.id, name: draftAttachment.name, path: "", mime: draftAttachment.mime,
+                size: draftAttachment.size, isImage: draftAttachment.isImage,
+                thumbnailData: draftAttachment.isImage ? await Self.thumbnail(of: data) : nil,
+                draftFileName: draftAttachment.file,
+                isClipboardPaste: draftAttachment.isClipboardPaste
+            )
+            pendingAttachments.append(attachment)
+            return attachment
+        }
+        guard let attachment = await performUpload(
+            data: data,
+            filename: draftAttachment.name,
+            previewData: draftAttachment.isImage ? data : nil,
+            draftFileName: draftAttachment.file,
+            draftAttachmentID: draftAttachment.id,
+            reportsErrors: false,
+            isClipboardPaste: draftAttachment.isClipboardPaste
+        ) else {
+            return nil
+        }
+        pendingAttachments.append(attachment)
+        return attachment
+    }
+
+    private func stageForSend(data: Data, filename: String, isClipboardPaste: Bool) async -> PendingAttachment? {
+        let stagingID = UUID()
+        stagingIDs.insert(stagingID)
+        activeUploadCount += 1
+        defer {
+            stagingIDs.remove(stagingID)
+            activeUploadCount = max(activeUploadCount - 1, 0)
+        }
+        let skip = { (reason: SkippedBotAttachment.Reason) -> PendingAttachment? in
+            self.reportAttachmentError(SkippedBotAttachment(name: filename, reason: reason), filename: filename)
+            return nil
+        }
+        guard pendingAttachments.count + stagingIDs.count <= HermexAttachmentPickerPolicy.maximumBotAttachments else {
+            return skip(.tooMany)
+        }
+        guard !data.isEmpty else { return skip(.unreadable) }
+        guard data.count <= BotAttachmentUpload.maximumFileBytes else { return skip(.fileTooLarge) }
+        let prepared: (data: Data, name: String, mime: String, image: Bool)
+        do {
+            prepared = try await Task.detached { try BotAttachmentUpload.prepare(data: data, filename: filename) }.value
+        } catch {
+            return skip(error as? BotAttachmentFailure == .limit ? .fileTooLarge : .unreadable)
+        }
+        let staged = pendingAttachments.reduce(stagingBytes) { $0 + ($1.size ?? BotAttachmentUpload.maximumFileBytes) }
+        guard staged + prepared.data.count <= BotAttachmentUpload.maximumTotalBytes else { return skip(.messageTooLarge) }
+        stagingBytes += prepared.data.count
+        defer { stagingBytes -= prepared.data.count }
+        guard let file = await saveDraftCopy(prepared.data, filename: prepared.name, attachmentID: stagingID,
+                                             maximumBytes: BotAttachmentUpload.maximumFileBytes) else { return nil }
+        let thumbnail = prepared.image ? await Self.thumbnail(of: prepared.data) : nil
+        guard !Task.isCancelled else {
+            await deleteDraftCopy(named: file, attachmentID: stagingID)
+            return nil
+        }
+        let attachment = PendingAttachment(
+            id: stagingID, name: prepared.name, path: "", mime: prepared.mime, size: prepared.data.count,
+            isImage: prepared.image, thumbnailData: thumbnail, draftFileName: file, isClipboardPaste: isClipboardPaste
+        )
+        pendingAttachments.append(attachment)
+        return attachment
+    }
+
+    private func saveDraftCopy(_ data: Data, filename: String, attachmentID: UUID,
+                               maximumBytes: Int = PendingAttachment.maximumUploadBytes) async -> String? {
+        let draftFileName: String
+        do {
+            if let draftStore, let attachmentLease {
+                draftFileName = try await draftStore.stageAttachment(
+                    data: data, filename: filename, lease: attachmentLease, attachmentID: attachmentID,
+                    maximumFileBytes: maximumBytes
+                )
+            } else {
+                draftFileName = try await draftAttachmentStore.save(data: data, suggestedFilename: filename)
+            }
+        } catch is CancellationError {
+            return nil
+        } catch let error as ChatDraftStorageError {
+            switch error {
+            case .attachmentLimit:
+                uploadAttachmentErrorMessage = String(localized: "A draft can have up to 10 attachments.")
+            case .unavailable:
+                uploadAttachmentErrorMessage = String(localized: "Attachment storage is busy. Try again shortly.")
+            }
+            return nil
+        } catch {
+            uploadAttachmentErrorMessage = String(localized: "Could not save the attachment on this device.")
+            return nil
+        }
+        attachmentLease?.filesByAttachmentID[attachmentID] = draftFileName
+        attachmentLease?.files.remove(draftFileName)
+        return draftFileName
+    }
+
+    func outgoingAttachments(_ attachments: [PendingAttachment]) -> [HermesChatTurnCoordinator.OutgoingAttachment] {
+        attachments.map { attachment in
+            HermesChatTurnCoordinator.OutgoingAttachment(
+                id: attachment.id, name: attachment.name, mime: attachment.mime, isImage: attachment.isImage,
+                isClipboardPaste: attachment.isClipboardPaste
+            ) { [draftAttachmentStore] in
+                guard let file = attachment.draftFileName else { throw BotAttachmentFailure.unreadable }
+                let data = try await draftAttachmentStore.data(named: file)
+                guard !data.isEmpty, data.count <= BotAttachmentUpload.maximumFileBytes else { throw BotAttachmentFailure.limit }
+                return data
+            }
+        }
+    }
+
+    func consumeSentAttachments(_ sent: [PendingAttachment]) async {
+        let ids = Set(sent.map(\.id))
+        pendingAttachments.removeAll { ids.contains($0.id) }
+        for attachment in sent {
+            guard let file = attachment.draftFileName else { continue }
+            await deleteDraftCopy(named: file, attachmentID: attachment.id)
+        }
+    }
+
+    nonisolated private static func thumbnail(of data: Data) async -> Data? {
+        await ImagePreviewDownsampler.previewDataAsync(from: data, maxPixelSize: ImagePreviewDownsampler.attachmentMaxPixelSize)
+    }
+
+    func uploadStandaloneAttachment(data: Data, filename: String) async -> PendingAttachment? {
+        await performUpload(
+            data: data,
+            filename: filename,
+            previewData: nil,
+            draftFileName: nil,
+            draftAttachmentID: nil,
+            reportsErrors: true
+        )
+    }
+
+    private func performUpload(
+        data: Data,
+        filename: String,
+        previewData: Data?,
+        draftFileName: String?,
+        draftAttachmentID: UUID?,
+        reportsErrors: Bool,
+        isClipboardPaste: Bool = false
+    ) async -> PendingAttachment? {
+        guard delegate?.attachmentIsViewingCachedData != true else {
+            if reportsErrors {
+                uploadAttachmentErrorMessage = String(localized: "Reconnect to the server to upload attachments.")
+            }
+            return nil
+        }
+
+        guard data.count <= PendingAttachment.maximumUploadBytes else {
+            if reportsErrors {
+                uploadAttachmentErrorMessage = PendingAttachment.uploadTooLargeMessage(filename: filename)
+            }
+            return nil
+        }
+
+        guard let sessionID = delegate?.attachmentSessionID else {
+            if reportsErrors {
+                uploadAttachmentErrorMessage = String(localized: "The server did not provide a session ID.")
+            }
+            return nil
+        }
+
+        let displayFilename = ChatDraftAttachmentStore.normalizedFilename(filename)
+        let uploadFilename = reserveUploadFilename(preferredFilename: displayFilename)
+
+        activeUploadCount += 1
+        defer {
+            releaseReservedUploadFilename(uploadFilename)
+            activeUploadCount = max(activeUploadCount - 1, 0)
+        }
+
+        do {
+            let response = try await client.uploadFile(sessionID: sessionID, data: data, filename: uploadFilename)
+            if let errorMessage = response.error {
+                if reportsErrors {
+                    uploadAttachmentErrorMessage = errorMessage
+                }
+                return nil
+            }
+
+            guard let path = response.path, !path.isEmpty else {
+                if reportsErrors {
+                    uploadAttachmentErrorMessage = String(localized: "The server did not return the uploaded file path.")
+                }
+                return nil
+            }
+
+            return PendingAttachment(
+                id: draftAttachmentID ?? UUID(),
+                name: displayFilename,
+                path: path,
+                mime: response.mime ?? "application/octet-stream",
+                size: response.size,
+                isImage: response.isImage ?? false,
+                thumbnailData: response.isImage == true ? await Self.thumbnail(of: previewData ?? data) : nil,
+                draftFileName: draftFileName,
+                isClipboardPaste: isClipboardPaste
+            )
+        } catch {
+            if reportsErrors {
+                uploadAttachmentErrorMessage = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    func clearPendingAttachments() {
+        pendingAttachments.removeAll()
+        setUploadAttachmentError(nil)
+    }
+
+    func removePendingAttachment(id: UUID) {
+        pendingAttachments.removeAll { $0.id == id }
+    }
+
+    func setUploadAttachmentError(_ message: String?) {
+        skippedAttachments = []
+        uploadAttachmentErrorMessage = message
+    }
+
+    func reportAttachmentError(_ error: Error, filename: String) {
+        let skipped: SkippedBotAttachment
+        if let error = error as? SkippedBotAttachment {
+            skipped = error
+        } else if uploadsOnSend {
+            skipped = SkippedBotAttachment(name: filename, reason: .unreadable)
+        } else {
+            uploadAttachmentErrorMessage = error.localizedDescription
+            return
+        }
+        skippedAttachments.append(skipped)
+        uploadAttachmentErrorMessage = SkippedBotAttachment.summary(skippedAttachments)
+    }
+
+    func deleteDraftCopy(named fileName: String, attachmentID: UUID) async {
+        attachmentLease?.filesByAttachmentID[attachmentID] = nil
+        if let key = attachmentLease?.key {
+            draftStore?.removeAttachmentReference(id: attachmentID, for: key)
+        }
+        await deleteUnreferencedCopy(fileName)
+    }
+
+    private func deleteUnreferencedCopy(_ fileName: String) async {
+        if let draftStore {
+            await draftStore.deleteAttachmentIfUnreferenced(fileName)
+        } else {
+            await draftAttachmentStore.delete(named: fileName)
+        }
+    }
+
+    func attachmentImageData(path: String) async -> Data? {
+        guard let data = await attachmentRawData(path: path) else { return nil }
+        return await Self.thumbnail(of: data)
+    }
+
+    func attachmentRawData(path: String) async -> Data? {
+        guard let sessionID = delegate?.attachmentSessionID else { return nil }
+        return try? await client.rawFileData(sessionID: sessionID, path: path)
+    }
+
+    func transcriptMediaThumbnail(for reference: TranscriptMediaReference) async throws -> Data? {
+        guard reference.isRasterImageCandidate || reference.isVideoCandidate else { return nil }
+        guard let sessionID = delegate?.attachmentSessionID else { return nil }
+
+        if reference.isVideoCandidate {
+            let data = try await client.transcriptMediaData(
+                for: reference,
+                sessionID: sessionID,
+                limit: TranscriptVideoPoster.maximumDownloadBytes
+            )
+            return await TranscriptVideoPoster.posterData(
+                fromVideoData: data,
+                fileExtension: reference.exportFileExtension ?? "mp4"
+            )
+        }
+        let data = try await client.transcriptMediaData(
+            for: reference,
+            sessionID: sessionID,
+            limit: BotArtifactBuffer.maximumBytes
+        )
+        return await Self.thumbnail(of: data) ?? data
+    }
+
+    func transcriptMediaData(for reference: TranscriptMediaReference) async -> Data? {
+        guard let sessionID = delegate?.attachmentSessionID else { return nil }
+        return try? await client.transcriptMediaData(for: reference, sessionID: sessionID)
+    }
+
+    func prepareForSend(localMessageID: String) -> ChatAttachmentSendPreparation {
+        let attachmentsForSend = pendingAttachments
+        let messageAttachments = attachmentsForSend.map { pending in
+            MessageAttachment(
+                name: pending.name,
+                path: pending.path,
+                mime: pending.mime,
+                size: pending.size,
+                isImage: pending.isImage
+            )
+        }
+
+        keepLocalPreviews(of: attachmentsForSend, forMessageID: localMessageID)
+        pendingAttachments.removeAll()
+        return ChatAttachmentSendPreparation(
+            attachments: attachmentsForSend,
+            messageAttachments: messageAttachments
+        )
+    }
+
+    func restorePendingAttachments(_ attachments: [PendingAttachment]) {
+        protectRestoringAttachments(attachments.map(ChatDraftAttachment.init(pending:)))
+        guard !attachments.isEmpty else { return }
+        let existingIDs = Set(pendingAttachments.map(\.id))
+        pendingAttachments = attachments.filter { !existingIDs.contains($0.id) } + pendingAttachments
+    }
+
+    func appendPendingAttachments(_ attachments: [PendingAttachment]) {
+        protectRestoringAttachments(attachments.map(ChatDraftAttachment.init(pending:)))
+        guard !attachments.isEmpty else { return }
+        pendingAttachments += attachments
+    }
+
+    func consumePendingAttachments() -> [PendingAttachment] {
+        let attachments = pendingAttachments
+        pendingAttachments.removeAll()
+        return attachments
+    }
+
+    func replacePendingAttachments(_ attachments: [PendingAttachment]) {
+        protectRestoringAttachments(attachments.map(ChatDraftAttachment.init(pending:)))
+        pendingAttachments = attachments
+    }
+
+    func removeLocalPreviews(messageID: String) {
+        localAttachmentPreviews[messageID] = nil
+    }
+
+    func keepLocalPreviews(of attachments: [PendingAttachment], forMessageID messageID: String) {
+        var previews: [String: Data] = [:]
+        for attachment in attachments {
+            previews[attachment.path.isEmpty ? attachment.name : attachment.path] = attachment.thumbnailData
+        }
+        if !previews.isEmpty { localAttachmentPreviews[messageID] = previews }
+    }
+
+    func removeAllLocalPreviews() {
+        localAttachmentPreviews.removeAll()
+    }
+
+    func mergeLocalAttachmentPreviews(_ previews: [String: [String: Data]]) {
+        localAttachmentPreviews.merge(previews) { current, _ in current }
+    }
+
+    private func reserveUploadFilename(preferredFilename: String) -> String {
+        var existingKeys = reservedUploadFilenames
+        for attachment in pendingAttachments {
+            existingKeys.insert(Self.filenameKey(attachment.name))
+            let uploadedFilename = URL(fileURLWithPath: attachment.path).lastPathComponent
+            if !uploadedFilename.isEmpty {
+                existingKeys.insert(Self.filenameKey(uploadedFilename))
+            }
+        }
+
+        var candidate = preferredFilename
+        while existingKeys.contains(Self.filenameKey(candidate)) {
+            candidate = Self.uniquedAttachmentFilename(preferredFilename)
+        }
+
+        reservedUploadFilenames.insert(Self.filenameKey(candidate))
+        return candidate
+    }
+
+    private func releaseReservedUploadFilename(_ filename: String) {
+        reservedUploadFilenames.remove(Self.filenameKey(filename))
+    }
+
+    nonisolated private static func filenameKey(_ filename: String) -> String {
+        ChatDraftAttachmentStore.normalizedFilename(filename).lowercased()
+    }
+
+    nonisolated private static func uniquedAttachmentFilename(_ filename: String) -> String {
+        let normalized = ChatDraftAttachmentStore.normalizedFilename(filename)
+        let url = URL(fileURLWithPath: normalized)
+        let fileExtension = url.pathExtension
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let safeBaseName = baseName.isEmpty ? "attachment" : baseName
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+
+        guard !fileExtension.isEmpty else {
+            return "\(safeBaseName)-\(suffix)"
+        }
+
+        return "\(safeBaseName)-\(suffix).\(fileExtension)"
+    }
+}

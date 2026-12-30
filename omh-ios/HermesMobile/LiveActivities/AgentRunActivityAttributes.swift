@@ -1,0 +1,481 @@
+import ActivityKit
+import Foundation
+
+struct AgentRunActivityAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        var sessionID: String
+        var sessionTitle: String
+        var schemaVersion = 1
+        var rawStatus: String
+        var tool: String?
+        var toolCalls: Int?
+        var status: AgentRunActivityStatus {
+            get {
+                guard schemaVersion <= 1 else { return .starting }
+                switch rawStatus {
+                case "running":
+                    guard let tool else { return .thinking }
+                    switch AgentRunActivitySanitizer.toolKind(name: tool) {
+                    case .command: return .runningCommand
+                    case .search: return .searchingFiles
+                    case .files: return .readingFiles
+                    case .generic: return .usingTool
+                    }
+                case "waiting": return .waiting
+                case "done": return .complete
+                default: return AgentRunActivityStatus(rawValue: rawStatus) ?? .starting
+                }
+            }
+            set { rawStatus = newValue.rawValue }
+        }
+        var currentActivity: String
+        var responseExcerpt: String
+        var startedAt: Date
+        var updatedAt: Date
+        var isStale: Bool
+        var isFinal: Bool
+        var errorSummary: String?
+        var chips: [String]?
+        var updateTimeIsKnown = true
+
+        init(
+            sessionID: String,
+            sessionTitle: String,
+            status: AgentRunActivityStatus,
+            currentActivity: String,
+            responseExcerpt: String = "",
+            startedAt: Date,
+            updatedAt: Date,
+            isStale: Bool = false,
+            isFinal: Bool = false,
+            errorSummary: String? = nil
+        ) {
+            self.sessionID = sessionID
+            self.sessionTitle = AgentRunActivitySanitizer.sessionTitle(sessionTitle)
+            self.rawStatus = status.rawValue
+            self.currentActivity = AgentRunActivitySanitizer.activityLine(currentActivity)
+            self.responseExcerpt = AgentRunActivitySanitizer.responseExcerpt(responseExcerpt)
+            self.startedAt = startedAt
+            self.updatedAt = updatedAt
+            self.isStale = isStale
+            self.isFinal = isFinal
+            self.errorSummary = errorSummary.map(AgentRunActivitySanitizer.activityLine)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case schemaVersion = "v", rawStatus = "status", tool, toolCalls = "tool_calls"
+            case pushStartedAt = "started_at", pushUpdatedAt = "updated_at"
+            case sessionID, sessionTitle, currentActivity, responseExcerpt, startedAt, updatedAt
+            case isStale, isFinal, errorSummary, chips, updatedAtEstimated
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+            rawStatus = try c.decodeIfPresent(String.self, forKey: .rawStatus) ?? "unknown"
+            tool = try c.decodeIfPresent(String.self, forKey: .tool)
+            toolCalls = try c.decodeIfPresent(Int.self, forKey: .toolCalls)
+            sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID) ?? ""
+            sessionTitle = try c.decodeIfPresent(String.self, forKey: .sessionTitle) ?? ""
+            let unixStart = try c.decodeIfPresent(Double.self, forKey: .pushStartedAt)
+            startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+                ?? unixStart.map(Date.init(timeIntervalSince1970:)) ?? .distantPast
+            let unixUpdate = try c.decodeIfPresent(Double.self, forKey: .pushUpdatedAt)
+            let knownUpdate = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
+                ?? unixUpdate.map(Date.init(timeIntervalSince1970:))
+            updatedAt = knownUpdate ?? Date()
+            let estimated = try c.decodeIfPresent(Bool.self, forKey: .updatedAtEstimated) ?? false
+            updateTimeIsKnown = knownUpdate != nil && !estimated
+            isStale = try c.decodeIfPresent(Bool.self, forKey: .isStale) ?? false
+            isFinal = try c.decodeIfPresent(Bool.self, forKey: .isFinal)
+                ?? (schemaVersion <= 1 && ["done", "failed"].contains(rawStatus))
+            responseExcerpt = try c.decodeIfPresent(String.self, forKey: .responseExcerpt) ?? ""
+            errorSummary = try c.decodeIfPresent(String.self, forKey: .errorSummary)
+            chips = try c.decodeIfPresent([String].self, forKey: .chips)
+            currentActivity = try c.decodeIfPresent(String.self, forKey: .currentActivity) ?? ""
+            if currentActivity.isEmpty {
+                if schemaVersion <= 1, rawStatus == "running", let tool,
+                   case .generic(let label) = AgentRunActivitySanitizer.toolKind(name: tool) {
+                    currentActivity = String(localized: "Using \(label)")
+                } else { currentActivity = status.title }
+            }
+            if schemaVersion > 1 {
+                currentActivity = AgentRunActivityStatus.starting.title
+                responseExcerpt = ""
+                chips = nil
+                isFinal = false
+            } else if let toolCalls, chips == nil, toolCalls > 0 {
+                chips = [String(localized: "\(toolCalls) tools")]
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(schemaVersion, forKey: .schemaVersion)
+            try c.encode(rawStatus, forKey: .rawStatus)
+            try c.encodeIfPresent(tool, forKey: .tool)
+            try c.encodeIfPresent(toolCalls, forKey: .toolCalls)
+            try c.encode(sessionID, forKey: .sessionID)
+            try c.encode(sessionTitle, forKey: .sessionTitle)
+            try c.encode(currentActivity, forKey: .currentActivity)
+            try c.encode(responseExcerpt, forKey: .responseExcerpt)
+            try c.encode(startedAt, forKey: .startedAt)
+            try c.encode(updatedAt, forKey: .updatedAt)
+            if !updateTimeIsKnown { try c.encode(true, forKey: .updatedAtEstimated) }
+            try c.encode(isStale, forKey: .isStale)
+            try c.encode(isFinal, forKey: .isFinal)
+            try c.encodeIfPresent(errorSummary, forKey: .errorSummary)
+            try c.encodeIfPresent(chips, forKey: .chips)
+        }
+
+        var detailChips: [AgentRunDetailChip] {
+            let counts = (chips ?? []).map(AgentRunDetailChip.text)
+            if isFinal { return status == .complete ? counts + [.openReply] : counts }
+            let addsToTimer = updatedAt.timeIntervalSince(startedAt) > Self.freshnessAfterStart
+            return updateTimeIsKnown && addsToTimer ? counts + [.updated(updatedAt)] : counts
+        }
+
+        static let freshnessAfterStart: TimeInterval = 10
+
+        func presented(attributes: AgentRunActivityAttributes, systemIsStale: Bool) -> Self {
+            var value = self
+            if value.sessionID.isEmpty { value.sessionID = attributes.sessionID }
+            if value.sessionTitle.isEmpty { value.sessionTitle = attributes.sessionTitle }
+            if value.startedAt == .distantPast { value.startedAt = attributes.startedAt }
+            value.isStale = value.isStale || systemIsStale
+            return value
+        }
+
+    }
+
+    var sessionID: String
+    var sessionTitle: String
+    var streamID: String?
+    var startedAt: Date
+    var bot: AgentRunActivityBot?
+    var server: URL?
+    var destinationURL: URL?
+    var pushSessionID: String?
+    var requestedPush: Bool?
+
+    init(sessionID: String, sessionTitle: String, streamID: String? = nil, startedAt: Date,
+         bot: AgentRunActivityBot? = nil, server: URL? = nil, destinationURL: URL? = nil,
+         pushSessionID: String? = nil, requestedPush: Bool? = nil) {
+        self.sessionID = sessionID
+        self.sessionTitle = AgentRunActivitySanitizer.sessionTitle(sessionTitle)
+        self.streamID = streamID?.nonEmpty
+        self.startedAt = startedAt
+        self.bot = bot
+        self.server = server
+        self.destinationURL = destinationURL
+        self.pushSessionID = pushSessionID
+        self.requestedPush = requestedPush
+    }
+}
+
+enum AgentRunDetailChip: Hashable {
+    case text(String)
+    case updated(Date)
+    case openReply
+}
+
+struct AgentRunActivityBot: Codable, Hashable {
+    let key: String
+    let destinationURL: URL
+    var avatarFile: String?
+    var pushSessionID: String? = nil
+
+    func streamID(turn: String) -> String { "\(key)#\(turn)" }
+}
+
+enum AgentRunActivityAvatarFile {
+    static var directory: URL? {
+        AppGroup.container?.appendingPathComponent("LiveActivityAvatars", isDirectory: true)
+    }
+
+    static func url(named name: String?) -> URL? {
+        guard let name, !name.isEmpty, !name.contains("/") else { return nil }
+        return directory?.appendingPathComponent(name)
+    }
+}
+
+enum AgentRunActivityStatus: String, Codable, Hashable, CaseIterable {
+    case starting
+    case thinking
+    case usingTool
+    case searchingFiles
+    case readingFiles
+    case runningCommand
+    case responding
+    case waiting
+    case waitingForApproval
+    case waitingForClarification
+    case complete
+    case failed
+    case cancelled
+
+    var title: String {
+        switch self {
+        case .starting:
+            String(localized: "Starting")
+        case .thinking:
+            String(localized: "Thinking")
+        case .usingTool:
+            String(localized: "Using tool")
+        case .searchingFiles:
+            String(localized: "Searching files")
+        case .readingFiles:
+            String(localized: "Reading files")
+        case .runningCommand:
+            String(localized: "Running command")
+        case .responding:
+            String(localized: "Responding")
+        case .waiting:
+            String(localized: "Waiting for you")
+        case .waitingForApproval:
+            String(localized: "Waiting for approval")
+        case .waitingForClarification:
+            String(localized: "Needs clarification")
+        case .complete:
+            String(localized: "Complete")
+        case .failed:
+            String(localized: "Failed")
+        case .cancelled:
+            String(localized: "Cancelled")
+        }
+    }
+}
+
+enum AgentRunCompactPresentation: Equatable {
+    case working, approval, clarification, waiting, complete, failed, cancelled, staleWork
+
+    init(state: AgentRunActivityAttributes.ContentState) {
+        switch state.status {
+        case .waitingForApproval: self = .approval
+        case .waitingForClarification: self = .clarification
+        case .waiting: self = .waiting
+        case .complete: self = .complete
+        case .failed: self = .failed
+        case .cancelled: self = .cancelled
+        case .starting, .thinking, .usingTool, .searchingFiles, .readingFiles, .runningCommand, .responding:
+            self = state.isStale ? .staleWork : .working
+        }
+    }
+}
+
+enum AgentRunActivityToolKind: Equatable {
+    case generic(String)
+    case search
+    case files
+    case command
+}
+
+enum AgentRunActivitySanitizer {
+    static let maximumSessionTitleCharacters = 42
+    static let maximumActivityCharacters = 64
+    static let maximumExcerptCharacters = 140
+    static let maximumExcerptSourceLength = 2_048
+    static let maximumToolLabelCharacters = 28
+    static let maximumChips = 3
+    static let maximumChipCharacters = 24
+
+    static func chips(_ rawValues: [String]) -> [String] {
+        rawValues.map { trimmed(normalizedSingleLine($0), limit: maximumChipCharacters) }
+            .filter { !$0.isEmpty }
+            .prefix(maximumChips).map { $0 }
+    }
+
+    static func sessionTitle(_ rawValue: String) -> String {
+        let normalized = normalizedSingleLine(rawValue)
+        return trimmed(normalized.isEmpty ? String(localized: "Hermes session") : normalized, limit: maximumSessionTitleCharacters)
+    }
+
+    static func activityLine(_ rawValue: String) -> String {
+        trimmed(normalizedSingleLine(rawValue), limit: maximumActivityCharacters)
+    }
+
+    static func responseExcerpt(_ rawValue: String) -> String {
+        let normalized = normalizedSingleLine(rawValue)
+        return trimmed(normalized, limit: maximumExcerptCharacters)
+    }
+
+    static func toolKind(name: String?) -> AgentRunActivityToolKind {
+        let label = toolLabel(name)
+        let lowercasedName = (name ?? "").lowercased()
+        let lowercasedLabel = label.lowercased()
+        let haystack = "\(lowercasedName) \(lowercasedLabel)"
+
+        if haystack.contains("shell")
+            || haystack.contains("bash")
+            || haystack.contains("terminal")
+            || haystack.contains("exec")
+            || haystack.contains("command")
+            || haystack.contains("xcodebuild")
+            || haystack.contains("simctl") {
+            return .command
+        }
+
+        if haystack.contains("search")
+            || haystack.contains("grep")
+            || haystack.contains("ripgrep")
+            || haystack.contains("rg")
+            || haystack.contains("find") {
+            return .search
+        }
+
+        if haystack.contains("read")
+            || haystack.contains("file")
+            || haystack.contains("list")
+            || haystack.contains("glob")
+            || haystack.contains("workspace") {
+            return .files
+        }
+
+        return .generic(label)
+    }
+
+    static func toolLabel(_ rawValue: String?) -> String {
+        let fallback = String(localized: "tool")
+        guard let rawValue else { return fallback }
+
+        let noPathSeparators = rawValue
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .last
+            .map(String.init) ?? rawValue
+        let words = noPathSeparators
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        let normalized = normalizedSingleLine(words)
+        return trimmed(normalized.isEmpty ? fallback : normalized, limit: maximumToolLabelCharacters)
+    }
+
+    private static func normalizedSingleLine(_ rawValue: String) -> String {
+        rawValue
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func trimmed(_ value: String, limit: Int) -> String {
+        guard value.count > limit else { return value }
+        guard limit > 3 else {
+            return String(value.prefix(limit))
+        }
+
+        let endIndex = value.index(value.startIndex, offsetBy: limit - 3)
+        return String(value[..<endIndex]) + "..."
+    }
+}
+
+enum AgentLiveActivityReusePolicy {
+    static func canReuseActivity(
+        existingSessionID: String,
+        existingStreamID: String?,
+        requestedSessionID: String,
+        requestedStreamID: String?
+    ) -> Bool {
+        existingSessionID == requestedSessionID
+            && existingStreamID?.nonEmpty == requestedStreamID?.nonEmpty
+    }
+}
+
+extension AgentRunActivityAttributes.ContentState {
+    static func initial(sessionID: String, sessionTitle: String, startedAt: Date = Date()) -> Self {
+        Self(
+            sessionID: sessionID,
+            sessionTitle: sessionTitle,
+            status: .starting,
+            currentActivity: String(localized: "Starting response"),
+            startedAt: startedAt,
+            updatedAt: startedAt
+        )
+    }
+
+    func changed(_ change: (inout Self) -> Void) -> Self {
+        var next = self
+        change(&next)
+        next.updatedAt = Date()
+        next.updateTimeIsKnown = true
+        return next
+    }
+
+    mutating func show(_ status: AgentRunActivityStatus, _ activity: String? = nil) {
+        schemaVersion = 1
+        toolCalls = nil
+        self.status = status
+        currentActivity = AgentRunActivitySanitizer.activityLine(activity ?? status.title)
+        isStale = false
+    }
+
+    mutating func showTool(_ name: String?) {
+        switch AgentRunActivitySanitizer.toolKind(name: name) {
+        case .command: show(.runningCommand)
+        case .search: show(.searchingFiles)
+        case .files: show(.readingFiles)
+        case .generic(let label): show(.usingTool, String(localized: "Using \(label)"))
+        }
+    }
+
+    mutating func showExcerpt(_ text: String) {
+        let excerpt = AgentRunActivitySanitizer.responseExcerpt(text)
+        guard !excerpt.isEmpty else { return }
+        show(.responding, String(localized: "Writing response"))
+        responseExcerpt = excerpt
+    }
+
+    mutating func goStale() {
+        if currentActivity.isEmpty { currentActivity = String(localized: "Latest status shown") }
+        isStale = true
+    }
+
+    func final(_ status: AgentRunActivityStatus, _ activity: String, errorSummary: String? = nil) -> Self {
+        changed { state in
+            state.show(status, activity)
+            state.isFinal = true
+            state.errorSummary = errorSummary.map(AgentRunActivitySanitizer.activityLine)
+        }
+    }
+}
+
+enum AgentRunStaleBotPresentation {
+    struct Copy: Equatable {
+        var lead: String
+        var action: String
+        var isPendingInput: Bool
+    }
+
+    static func presentation(state: AgentRunActivityAttributes.ContentState, isBot: Bool) -> Copy? {
+        guard isBot, state.isStale else { return nil }
+        switch state.status {
+        case .waitingForApproval, .waitingForClarification:
+            return Copy(lead: state.status.title,
+                        action: String(localized: "Open to answer"),
+                        isPendingInput: true)
+        default:
+            return Copy(lead: String(localized: "Not connected"),
+                        action: String(localized: "Open to reconnect"),
+                        isPendingInput: false)
+        }
+    }
+
+    static func lockScreenChips(state: AgentRunActivityAttributes.ContentState, isBot: Bool) -> [String] {
+        let counts = state.chips ?? []
+        guard let stale = presentation(state: state, isBot: isBot) else { return counts }
+        return counts + [stale.action]
+    }
+
+    static func expandedCountsLine(state: AgentRunActivityAttributes.ContentState, isBot: Bool) -> String {
+        let stale = presentation(state: state, isBot: isBot)
+        var parts = [stale?.lead ?? state.currentActivity] + (state.chips ?? [])
+        if let stale, stale.isPendingInput {
+            parts.append(stale.action)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func prefersWaitingAnswer(state: AgentRunActivityAttributes.ContentState, isBot: Bool) -> Bool {
+        presentation(state: state, isBot: isBot)?.isPendingInput == true
+    }
+}

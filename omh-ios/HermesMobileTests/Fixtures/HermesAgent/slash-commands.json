@@ -1,0 +1,375 @@
+{
+  "_note": "Replies scripts/local-hermes returned at the pin for #1036 (a quick command `hello` running `echo hermex-quick` and a local skill `demo-skill` configured), recorded by hand. The skill directory is redacted, the catalog's `categories` (its `pairs` again, grouped) left out, and its rows cut to the commands the tests use plus one skill of each origin. The `rollback.*` replies (#1728) were recorded from a copy of scripts/local-hermes with checkpoints on, whose stub writes files: the list and a whole-tree restore that rewound the newest turn on a Webapp (`--gateway`), one that rewound none on a dashboard, and a Webapp's restore of a hash it doesn't hold. The folder is redacted to `/workspace`.",
+  "command.dispatch demo-skill": {
+    "display": "/demo-skill do it",
+    "message": "[IMPORTANT: The user has invoked the \"demo-skill\" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\n---\nname: demo-skill\ndescription: A demo skill for Hermex tests\n---\nSay hello from the demo skill.\n\n[Skill directory: <skills>/demo-skill]",
+    "name": "demo-skill",
+    "type": "skill"
+  },
+  "commands.catalog": {
+    "canon": {
+      "/approvals": "/approvals",
+      "/bg": "/bg",
+      "/branch": "/branch",
+      "/btw": "/btw",
+      "/clear": "/clear",
+      "/compact": "/compress",
+      "/compose": "/prompt",
+      "/compress": "/compress",
+      "/context": "/context",
+      "/ctx": "/context",
+      "/fork": "/branch",
+      "/goal": "/goal",
+      "/hello": "/hello",
+      "/model": "/model",
+      "/new": "/new",
+      "/personality": "/personality",
+      "/prompt": "/prompt",
+      "/q": "/queue",
+      "/queue": "/queue",
+      "/reset": "/new",
+      "/resume": "/resume",
+      "/retry": "/retry",
+      "/rollback": "/rollback",
+      "/sessions": "/sessions",
+      "/steer": "/steer",
+      "/stop": "/stop",
+      "/title": "/title",
+      "/undo": "/undo",
+      "/yolo": "/yolo"
+    },
+    "commands": {
+      "/approvals": {
+        "argument_mode": "options",
+        "desktop": null
+      },
+      "/bg": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/branch": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/btw": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/clear": {
+        "argument_mode": null,
+        "desktop": "terminal"
+      },
+      "/compact": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/compose": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/compress": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/context": {
+        "argument_mode": "options",
+        "desktop": null
+      },
+      "/ctx": {
+        "argument_mode": "options",
+        "desktop": null
+      },
+      "/fork": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/goal": {
+        "argument_mode": "mixed",
+        "desktop": null
+      },
+      "/model": {
+        "argument_mode": "text",
+        "desktop": "hidden"
+      },
+      "/new": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/personality": {
+        "argument_mode": "options",
+        "desktop": null
+      },
+      "/prompt": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/q": {
+        "argument_mode": "mixed",
+        "desktop": null
+      },
+      "/queue": {
+        "argument_mode": "mixed",
+        "desktop": null
+      },
+      "/reset": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/resume": {
+        "argument_mode": "mixed",
+        "desktop": null
+      },
+      "/retry": {
+        "argument_mode": null,
+        "desktop": null
+      },
+      "/rollback": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/sessions": {
+        "argument_mode": null,
+        "desktop": null
+      },
+      "/steer": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/stop": {
+        "argument_mode": null,
+        "desktop": null
+      },
+      "/title": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/undo": {
+        "argument_mode": "text",
+        "desktop": null
+      },
+      "/yolo": {
+        "argument_mode": null,
+        "desktop": null
+      }
+    },
+    "pairs": [
+      [
+        "/new",
+        "Start a new session (fresh session ID + history) (usage: /new [name])"
+      ],
+      [
+        "/clear",
+        "Clear screen and start a new session"
+      ],
+      [
+        "/retry",
+        "Retry the last message (resend to agent)"
+      ],
+      [
+        "/prompt",
+        "Compose your next prompt in $EDITOR (markdown), then send it (usage: /prompt [initial text])"
+      ],
+      [
+        "/undo",
+        "Back up N user turns and re-prompt (default 1) (usage: /undo [N])"
+      ],
+      [
+        "/title",
+        "Set a title for the current session (usage: /title [name])"
+      ],
+      [
+        "/branch",
+        "Branch the current session (new thread on Discord/Telegram/Slack/Matrix; --here stays here) (usage: /branch [--here] [name])"
+      ],
+      [
+        "/compress",
+        "Compress conversation context (add 'here [N]' to keep recent N turns; --preview shows what would happen) (usage: /compress [here [N] | focus topic | --preview|--dry-run])"
+      ],
+      [
+        "/rollback",
+        "List or restore filesystem checkpoints (restores keep your hand-edits; --all overrides) (usage: /rollback [number] [--all])"
+      ],
+      [
+        "/stop",
+        "Kill all running background processes"
+      ],
+      [
+        "/bg",
+        "Run a prompt in a separate background session (usage: /bg <prompt>)"
+      ],
+      [
+        "/btw",
+        "Ask a side question about the current conversation without interrupting it (usage: /btw <question>)"
+      ],
+      [
+        "/queue",
+        "Queue a prompt for the next turn, or list/edit/rm/move/clear queued prompts (usage: /queue [<prompt>|list|edit N <prompt>|rm N|move A B|clear])"
+      ],
+      [
+        "/steer",
+        "Inject a message after the next tool call without interrupting (usage: /steer <prompt>)"
+      ],
+      [
+        "/goal",
+        "Set a standing goal Hermes works on across turns until achieved (usage: /goal [text | draft <text> | show | gate add <cmd> | pause | resume | clear | status | wait <pid> | unwait])"
+      ],
+      [
+        "/context",
+        "Show detailed context window view with usage gauge, category breakdown, compression stats, and throughput (usage: /context [all])"
+      ],
+      [
+        "/resume",
+        "Resume a previously-named session (usage: /resume [name])"
+      ],
+      [
+        "/sessions",
+        "Browse and resume previous sessions"
+      ],
+      [
+        "/model",
+        "Switch model (session-scoped; --global to persist) (usage: /model [model] [--provider name] [--reasoning level] [--global|--session] [--refresh])"
+      ],
+      [
+        "/personality",
+        "Set a predefined personality (usage: /personality [name])"
+      ],
+      [
+        "/yolo",
+        "Toggle YOLO mode (skip all dangerous command approvals)"
+      ],
+      [
+        "/approvals",
+        "Show or set the persistent dangerous-command approval mode (usage: /approvals [manual|smart|off])"
+      ],
+      [
+        "/hello",
+        "Say hello"
+      ],
+      [
+        "/airtable",
+        "Airtable REST API via curl. Records CRUD, filters, upserts."
+      ],
+      [
+        "/demo-skill",
+        "A demo skill for Hermex tests"
+      ]
+    ],
+    "skill_count": 2,
+    "skills": {
+      "/airtable": {
+        "origin": "bundled",
+        "usage": 0
+      },
+      "/demo-skill": {
+        "origin": "local",
+        "usage": 1
+      }
+    },
+    "sub": {
+      "/approvals": [
+        "manual",
+        "smart",
+        "off"
+      ],
+      "/context": [
+        "all"
+      ],
+      "/queue": [
+        "list",
+        "edit",
+        "rm",
+        "move",
+        "clear",
+        "add"
+      ]
+    },
+    "warning": ""
+  },
+  "complete.slash /approvals ": {
+    "items": [
+      {
+        "display": "manual",
+        "kind": "command",
+        "meta": "",
+        "text": "manual"
+      },
+      {
+        "display": "smart",
+        "kind": "command",
+        "meta": "",
+        "text": "smart"
+      },
+      {
+        "display": "off",
+        "kind": "command",
+        "meta": "",
+        "text": "off"
+      }
+    ],
+    "replace_from": 11
+  },
+  "slash.exec /context (nothing sent yet)": {
+    "output": "  (._.) No active agent -- send a message first."
+  },
+  "slash.exec /demo-skill do it": {
+    "code": 4018,
+    "message": "skill command: use command.dispatch for /demo-skill"
+  },
+  "slash.exec /hello": {
+    "output": "hermex-quick"
+  },
+  "slash.exec /queue hi": {
+    "message": "hi",
+    "type": "send"
+  },
+  "slash.exec /steer": {
+    "code": 4004,
+    "message": "usage: /steer <prompt>"
+  },
+  "rollback.list": {
+    "enabled": true,
+    "checkpoints": [
+      {
+        "hash": "515ded2d65922df21f6886151cb0070c3e13eb7d",
+        "timestamp": "2026-11-16T22:12:22+00:00",
+        "message": "before write_file"
+      },
+      {
+        "hash": "f76d6da0d996b05ada1e8e40a20788064402fc55",
+        "timestamp": "2026-11-16T22:12:21+00:00",
+        "message": "before write_file"
+      }
+    ]
+  },
+  "rollback.restore whole tree, rewound": {
+    "success": true,
+    "restored_to": "86a4811f",
+    "reason": "before write_file",
+    "directory": "/workspace",
+    "restored_files": [
+      "other.txt"
+    ],
+    "skipped_user_edits": [
+      "notes.txt"
+    ],
+    "skipped_oversize": [],
+    "history_removed": 4
+  },
+  "rollback.restore whole tree, nothing rewound": {
+    "success": true,
+    "restored_to": "9ebf0c7f",
+    "reason": "pre-rollback snapshot (restoring to ee262282)",
+    "directory": "/workspace",
+    "restored_files": [
+      "other.txt"
+    ],
+    "skipped_user_edits": [],
+    "skipped_oversize": [],
+    "history_removed": 0
+  },
+  "rollback.restore unknown hash": {
+    "success": false,
+    "error": "Checkpoint 'deadbeef' not found",
+    "debug": "fatal: Not a valid object name deadbeef"
+  }
+}

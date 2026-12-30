@@ -1,0 +1,116 @@
+import XCTest
+@testable import HermesMobile
+
+final class APIClientSessionListTests: APIClientTestCase {
+    func testSessionsDecodesDelegationAndReadOnlyMetadataTolerantly() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/sessions")
+            return apiTestJSONResponse("""
+            {
+              "sessions": [
+                {
+                  "session_id": "subagent-child",
+                  "source_tag": "subagent",
+                  "raw_source": "subagent",
+                  "session_source": "other",
+                  "source_label": "Subagent",
+                  "parent_session_id": "parent-1",
+                  "relationship_type": "child_session",
+                  "read_only": true
+                },
+                {
+                  "session_id": "legacy-read-only",
+                  "is_read_only": true
+                },
+                {
+                  "session_id": "older-server-row"
+                }
+              ]
+            }
+            """, for: request)
+        }
+
+        let response = try await client.sessions()
+        let sessions = try XCTUnwrap(response.sessions)
+        let child = try XCTUnwrap(sessions.first)
+
+        XCTAssertEqual(child.sourceTag, "subagent")
+        XCTAssertEqual(child.rawSource, "subagent")
+        XCTAssertEqual(child.sessionSource, "other")
+        XCTAssertEqual(child.sourceLabel, "Subagent")
+        XCTAssertEqual(child.parentSessionId, "parent-1")
+        XCTAssertEqual(child.relationshipType, "child_session")
+        XCTAssertEqual(child.readOnly, true)
+        XCTAssertNil(child.isReadOnly)
+        XCTAssertTrue(child.isDelegatedSubagentSession)
+        XCTAssertTrue(child.isSessionReadOnly)
+
+        XCTAssertTrue(sessions[1].isSessionReadOnly)
+        XCTAssertNil(sessions[2].sourceTag)
+        XCTAssertNil(sessions[2].parentSessionId)
+        XCTAssertNil(sessions[2].readOnly)
+        XCTAssertFalse(sessions[2].isDelegatedSubagentSession)
+        XCTAssertFalse(sessions[2].isSessionReadOnly)
+    }
+    func testSessionListSurvivesOneMalformedRow() async throws {
+        let client = makeClient { request in
+            apiTestJSONResponse("""
+            {"sessions": [
+              {"session_id": "good-1", "title": "Fine", "message_count": 3},
+              {"session_id": "drifted", "title": "Odd", "message_count": "12", "created_at": "not-a-number"},
+              {"session_id": 42},
+              {"title": "Missing server identity"},
+              {"session_id": "   ", "title": "Blank server identity"},
+              {"session_id": "good-2", "title": "Also fine"}
+            ]}
+            """, for: request)
+        }
+
+        let response = try await client.sessions()
+        let ids = (response.sessions ?? []).compactMap(\.sessionId)
+
+        XCTAssertEqual(response.sessions?.count, 6)
+        XCTAssertEqual(ids, ["good-1", "drifted", "42", "   ", "good-2"])
+        XCTAssertNil(response.sessions?[3].sessionId)
+        XCTAssertEqual(response.sessions?[4].sessionId, "   ")
+        XCTAssertEqual(
+            response.sessions?.first(where: { $0.sessionId == "drifted" })?.messageCount,
+            12,
+            "A numeric string still reads as a count."
+        )
+        XCTAssertEqual(
+            response.sessions?.first(where: { $0.sessionId == "42" })?.sessionId,
+            "42",
+            "A numeric id is coerced rather than dropped."
+        )
+    }
+
+    func testHermesSessionPageDecodesTolerantlyAndSkipsAnUnreadableRow() throws {
+        let page = try JSONDecoder().decode(HermesSessionPage.self, from: Data("""
+        {"sessions": [
+          {"id": "20261005_101500_a1b2c3", "title": "Plan the launch", "preview": "Help me plan...",
+           "last_active": 1791200000.5, "started_at": 1791190000.0, "pinned": true, "archived": false,
+           "unread": true, "model": "stub", "cwd": "/Users/someone/work", "message_count": 4,
+           "profile": "research", "parent_session_id": null, "_lineage_root_id": "20261001_090000_root01",
+           "_lineage_ids": ["20261001_090000_root01"], "billing_mode": null, "hidden": 0, "future_field": {"x": 1}},
+          {"id": "20261005_111500_d4e5f6"},
+          {"title": "A row without an id"},
+          "not a row"
+        ], "total": 500, "limit": 100, "offset": 0, "storage": {}}
+        """.utf8))
+
+        XCTAssertEqual(page.count, 4)
+        XCTAssertEqual(page.rows.map(\.id), ["20261005_101500_a1b2c3", "20261005_111500_d4e5f6"])
+        XCTAssertEqual(page.rows[0], HermesSessionRow(
+            id: "20261005_101500_a1b2c3", title: "Plan the launch", preview: "Help me plan...", lastActive: 1791200000.5,
+            startedAt: 1791190000.0, pinned: true, archived: false, unread: true, hidden: false, model: "stub", cwd: "/Users/someone/work",
+            messageCount: 4, profile: "research", parentSessionID: nil, lineageRootID: "20261001_090000_root01"
+        ))
+        XCTAssertEqual(page.rows[1], HermesSessionRow(id: "20261005_111500_d4e5f6"))
+        var pages = HermesSessionPages()
+        pages.append(page)
+        XCTAssertFalse(pages.hasMore, "four rows is a short page, whatever `total` says")
+        XCTAssertThrowsError(try JSONDecoder().decode(HermesSessionPage.self, from: Data(#"{"detail": "busy"}"#.utf8)),
+                             "a reply without its list is a failed read, not an empty Profile")
+    }
+}

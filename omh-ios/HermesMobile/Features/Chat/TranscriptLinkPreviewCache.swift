@@ -1,0 +1,58 @@
+import Foundation
+
+struct TranscriptLinkPreviewSnapshot: Equatable {
+    let title: String?
+    let displayURL: URL?
+    let imageData: Data?
+
+    init(title: String? = nil, displayURL: URL? = nil, imageData: Data? = nil) {
+        self.title = title?.nonEmpty
+        self.displayURL = displayURL
+        self.imageData = imageData
+    }
+}
+
+enum TranscriptLinkPreviewCache {
+    private final class Box {
+        let snapshot: TranscriptLinkPreviewSnapshot
+        init(_ snapshot: TranscriptLinkPreviewSnapshot) { self.snapshot = snapshot }
+    }
+
+    private nonisolated(unsafe) static let storage: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 96
+        return cache
+    }()
+
+    static func snapshot(for url: URL) -> TranscriptLinkPreviewSnapshot? {
+        cacheKey(for: url).flatMap { storage.object(forKey: $0 as NSString)?.snapshot }
+    }
+
+    static func store(_ snapshot: TranscriptLinkPreviewSnapshot, for url: URL) {
+        guard let key = cacheKey(for: url) else { return }
+        storage.setObject(Box(snapshot), forKey: key as NSString)
+    }
+
+    static func cacheKey(for url: URL) -> String? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased(),
+              !host.isEmpty
+        else {
+            return nil
+        }
+
+        components.scheme = scheme
+        components.host = host
+        components.fragment = nil
+
+        if scheme == "http", components.port == 80 {
+            components.port = nil
+        } else if scheme == "https", components.port == 443 {
+            components.port = nil
+        }
+
+        return components.url?.absoluteString
+    }
+}

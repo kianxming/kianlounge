@@ -1,0 +1,43 @@
+{
+  "captured_at" : "2026-12-08T21:30:34Z",
+  "hermes_agent_sha" : "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+  "reply" : {
+    "behind_running" : {
+      "admission_id" : "396b174965fc4bbaab5e2fb968279cf9",
+      "authority_epoch" : 1,
+      "execution_generation" : null,
+      "outcome" : null,
+      "ref" : {
+        "profile_id" : "fixture-redacted",
+        "session_id" : "local-ebb8399ddf9111c011f620479d71fea9aefe658e76e351cb0eeec524bc9ba8df"
+      },
+      "sequence" : 3,
+      "status" : "queued"
+    },
+    "cancelled" : {
+      "admission_id" : "1d9528a23e4346469b15ac1c2fa1b4f7",
+      "authority_epoch" : 1,
+      "execution_generation" : null,
+      "outcome" : "cancelled",
+      "ref" : {
+        "profile_id" : "fixture-redacted",
+        "session_id" : "local-ebb8399ddf9111c011f620479d71fea9aefe658e76e351cb0eeec524bc9ba8df"
+      },
+      "sequence" : 4,
+      "status" : "terminal"
+    },
+    "idle" : {
+      "admission_id" : "2268f629e3264f79b11f09a107fbedcb",
+      "authority_epoch" : 1,
+      "execution_generation" : null,
+      "outcome" : null,
+      "ref" : {
+        "profile_id" : "fixture-redacted",
+        "session_id" : "local-ebb8399ddf9111c011f620479d71fea9aefe658e76e351cb0eeec524bc9ba8df"
+      },
+      "sequence" : 2,
+      "status" : "queued"
+    }
+  },
+  "version" : "1.0.0"
+}

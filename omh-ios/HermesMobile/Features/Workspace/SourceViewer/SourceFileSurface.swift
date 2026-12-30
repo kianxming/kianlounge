@@ -1,0 +1,151 @@
+import SwiftUI
+import UIKit
+
+struct SourceFileSurface: View {
+    let content: String
+    let targetLine: Int?
+    let isRefreshing: Bool
+    let onRefresh: () -> Void
+    let onAddToPrompt: ((String) -> Void)?
+    let onReturnToChat: (() -> Void)?
+
+    private let path: String
+    @State private var viewModel: SourceFileViewModel
+    @State private var scrollTarget: ReviewDiffScrollTarget?
+    @AppStorage(CodeDisplaySettings.wrapsLinesKey) private var wrapsLines = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        content: String,
+        path: String,
+        serverLanguage: String?,
+        targetLine: Int? = nil,
+        isRefreshing: Bool = false,
+        onRefresh: @escaping () -> Void = {},
+        onAddToPrompt: ((String) -> Void)? = nil,
+        onReturnToChat: (() -> Void)? = nil
+    ) {
+        self.content = content
+        self.targetLine = targetLine
+        self.isRefreshing = isRefreshing
+        self.onRefresh = onRefresh
+        self.onAddToPrompt = onAddToPrompt
+        self.onReturnToChat = onReturnToChat
+        self.path = path
+        _viewModel = State(initialValue: SourceFileViewModel(path: path, serverLanguage: serverLanguage))
+    }
+
+    private var selectedRowIDs: Set<String> { viewModel.selection.selectedRowIDs(in: viewModel.rows) }
+
+    var body: some View {
+        ReviewDiffSurface(
+            rows: viewModel.rows,
+            rowsVersion: viewModel.rowsVersion,
+            collapsedFileIDs: [],
+            viewedFileIDs: [],
+            selectedRowIDs: selectedRowIDs,
+            isRefreshing: isRefreshing,
+            scrollTarget: scrollTarget,
+            presentation: .source,
+            wrapsLines: wrapsLines,
+            tokensByRowID: viewModel.highlights.tokensByRowID,
+            tokensVersion: viewModel.highlights.tokensVersion,
+            onVisibleRowRangeChange: { viewModel.highlights.visibleRowRangeChanged($0) },
+            onToggleFile: { _ in },
+            onToggleViewed: { _ in },
+            onLinePress: handleLinePress,
+            onRefresh: onRefresh
+        )
+        .safeAreaInset(edge: .bottom) {
+            let selected = selectedRowIDs
+            if !selected.isEmpty {
+                selectionBar(count: selected.count)
+            } else if viewModel.commentComposer.addedCount > 0 {
+                ReviewCommentStatusBar(addedCount: viewModel.commentComposer.addedCount, onReturnToChat: onReturnToChat)
+            }
+        }
+        .sheet(item: $viewModel.commentComposer.context) { context in
+            ReviewCommentSheet(context: context, onAdd: addComment)
+        }
+        .onChange(of: isRefreshing) {
+            if isRefreshing { viewModel.dropSelection() }
+        }
+        .task(id: content) {
+            await viewModel.load(content: content)
+            seedTargetLineIfNeeded()
+        }
+        .onChange(of: colorScheme, initial: true) {
+            viewModel.highlights.setAppearance(.init(isDark: colorScheme == .dark))
+        }
+    }
+
+    private func selectionBar(count: Int) -> some View {
+        HStack(spacing: 12) {
+            Text(count == 1 ? String(localized: "1 line selected") : String(localized: "\(count) lines selected"))
+                .font(AppFont.footnote(weight: .semibold))
+                .foregroundStyle(.appSecondary)
+            Spacer(minLength: 8)
+            Button("Clear") { viewModel.selection.clear() }
+                .font(AppFont.footnote())
+            if onAddToPrompt != nil {
+                Button(action: copySelection) {
+                    Text("Copy")
+                        .font(AppFont.footnote(weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                prominentButton("Comment…") {
+                    viewModel.commentComposer.context = viewModel.selection.sourceCommentContext(
+                        in: viewModel.rows, path: path, language: viewModel.language
+                    )
+                }
+            } else {
+                prominentButton("Copy", action: copySelection)
+            }
+        }
+        .tint(.primary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.appMaterial(.bar))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func prominentButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(AppFont.footnote(weight: .semibold))
+                .foregroundStyle(Color(.appCanvas))
+        }
+        .buttonStyle(.appProminent)
+    }
+
+    private func seedTargetLineIfNeeded() {
+        guard let targetLine, scrollTarget == nil, viewModel.selection.isEmpty,
+              targetLine >= 1, targetLine <= viewModel.rows.count else { return }
+        let rowID = SourceFileRows.rowID(forLineIndex: targetLine - 1)
+        viewModel.selection.tap(rowID: rowID, fileID: SourceFileRows.fileID)
+        scrollTarget = ReviewDiffScrollTarget(anchor: .row(rowID))
+    }
+
+    private func handleLinePress(_ press: ReviewDiffLinePress) {
+        switch press.gesture {
+        case .tap: viewModel.selection.tap(rowID: press.rowID, fileID: press.fileID)
+        case .longPress: viewModel.selection.longPress(rowID: press.rowID, fileID: press.fileID)
+        }
+        AppHaptics.play(.selection)
+    }
+
+    private func addComment(_ comment: String) {
+        guard let markdown = viewModel.commentComposer.add(comment: comment) else { return }
+        onAddToPrompt?(markdown)
+        AppHaptics.play(.light)
+        viewModel.selection.clear()
+    }
+
+    private func copySelection() {
+        let selected = viewModel.selection.selectedRows(in: viewModel.rows)
+        guard !selected.isEmpty else { return }
+        UIPasteboard.general.string = selected.compactMap { $0.line?.content }.joined(separator: "\n")
+        AppHaptics.play(.light)
+        viewModel.selection.clear()
+    }
+}

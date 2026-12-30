@@ -1,0 +1,326 @@
+import Foundation
+
+enum KanbanBackend: Sendable {
+    case webui
+    case hermes
+}
+
+protocol KanbanDataClient: Sendable {
+    var backend: KanbanBackend { get }
+    var offersOnlyMine: Bool { get }
+    @MainActor func makeEventStream(server: URL) -> any KanbanEventStreamingClient
+    func kanbanConfiguration() async throws -> KanbanConfiguration
+    func kanbanBoards() async throws -> KanbanBoardsResponse
+    func createKanbanBoard(_ request: KanbanCreateBoardRequest) async throws -> KanbanWriteReply
+    func editKanbanBoard(_ request: KanbanEditBoardRequest) async throws -> KanbanWriteReply
+    func archiveKanbanBoard(_ request: KanbanBoardMutationRequest) async throws -> KanbanWriteReply
+    func makeKanbanBoardActive(_ request: KanbanBoardMutationRequest) async throws -> KanbanWriteReply
+    func dispatchKanban(_ request: KanbanDispatchRequest) async throws -> KanbanDispatchResult
+    func kanbanBoard(_ request: KanbanBoardRequest) async throws -> KanbanBoardSnapshot
+    func kanbanStats(board: String) async throws -> KanbanStats
+    func kanbanAssignees(board: String) async throws -> KanbanAssigneeHistory
+    func kanbanEvents(_ request: KanbanEventsRequest) async throws -> KanbanEventsEnvelope
+    func kanbanCardDetail(_ request: KanbanCardDetailRequest) async throws -> KanbanCardDetailEnvelope
+    func kanbanWorkerLog(_ request: KanbanWorkerLogRequest) async throws -> KanbanWorkerLog
+    func addKanbanComment(_ request: KanbanAddCommentRequest) async throws -> KanbanAddCommentResponse
+    func createKanbanCard(_ request: KanbanCreateCardRequest) async throws -> KanbanCardMutationEnvelope
+    func performKanbanBulkAction(_ request: KanbanBulkActionRequest) async throws -> KanbanWriteReply
+    func editKanbanCard(_ request: KanbanEditCardRequest) async throws -> KanbanCardMutationEnvelope
+    func setKanbanCardStatus(_ request: KanbanCardStatusRequest) async throws -> KanbanCardMutationEnvelope
+    func blockKanbanCard(_ request: KanbanCardActionRequest) async throws -> KanbanCardMutationEnvelope
+    func unblockKanbanCard(_ request: KanbanCardActionRequest) async throws -> KanbanCardMutationEnvelope
+    func addKanbanDependency(_ request: KanbanDependencyMutationRequest) async throws -> KanbanDependencyMutationEnvelope
+    func removeKanbanDependency(_ request: KanbanDependencyMutationRequest) async throws -> KanbanDependencyMutationEnvelope
+    func reclaimKanbanCard(cardID: String, board: String) async throws -> KanbanWorkerStopResult
+    func terminateKanbanRun(runID: Int, board: String) async throws -> KanbanWorkerStopResult
+    func kanbanModelOptions() async throws -> [ModelCatalogGroup]
+}
+
+extension KanbanDataClient {
+    var backend: KanbanBackend { .webui }
+    var offersOnlyMine: Bool { true }
+
+    @MainActor func makeEventStream(server: URL) -> any KanbanEventStreamingClient {
+        KanbanEventStreamClient(server: server)
+    }
+}
+
+extension APIClient: KanbanDataClient {
+    func kanbanConfiguration() async throws -> KanbanConfiguration {
+        try await kanbanJSON(endpoint: .kanbanConfig)
+    }
+
+    func kanbanBoards() async throws -> KanbanBoardsResponse {
+        try await kanbanJSON(endpoint: .kanbanBoards)
+    }
+
+    func createKanbanBoard(_ request: KanbanCreateBoardRequest) async throws -> KanbanWriteReply {
+        try await kanbanJSON(
+            endpoint: .kanbanCreateBoard,
+            method: "POST",
+            body: request
+        )
+    }
+
+    func editKanbanBoard(_ request: KanbanEditBoardRequest) async throws -> KanbanWriteReply {
+        try await kanbanJSON(
+            endpoint: .kanbanEditBoard(request),
+            method: "PATCH",
+            body: request
+        )
+    }
+
+    func archiveKanbanBoard(_ request: KanbanBoardMutationRequest) async throws -> KanbanWriteReply {
+        try await kanbanJSON(
+            endpoint: .kanbanArchiveBoard(request),
+            method: "DELETE"
+        )
+    }
+
+    func makeKanbanBoardActive(_ request: KanbanBoardMutationRequest) async throws -> KanbanWriteReply {
+        try await kanbanJSON(
+            endpoint: .kanbanMakeBoardActive(request),
+            method: "POST"
+        )
+    }
+
+    func dispatchKanban(_ request: KanbanDispatchRequest) async throws -> KanbanDispatchResult {
+        let result: KanbanDispatchResult = try await kanbanJSON(
+            endpoint: .kanbanDispatch(request),
+            method: "POST"
+        )
+        guard result.hasKnownCategory else {
+            throw KanbanDispatchResponseError.missingResultCategories
+        }
+        return result
+    }
+
+    func kanbanBoard(_ request: KanbanBoardRequest) async throws -> KanbanBoardSnapshot {
+        try await kanbanJSON(endpoint: .kanbanBoard(request))
+    }
+
+    func kanbanStats(board: String) async throws -> KanbanStats {
+        try await kanbanJSON(endpoint: .kanbanStats(board: board))
+    }
+
+    func kanbanAssignees(board: String) async throws -> KanbanAssigneeHistory {
+        try await kanbanJSON(endpoint: .kanbanAssignees(board: board))
+    }
+
+    func kanbanEvents(_ request: KanbanEventsRequest) async throws -> KanbanEventsEnvelope {
+        try await kanbanJSON(endpoint: .kanbanEvents(request))
+    }
+
+    func kanbanCardDetail(_ request: KanbanCardDetailRequest) async throws -> KanbanCardDetailEnvelope {
+        try await kanbanJSON(endpoint: .kanbanCardDetail(request))
+    }
+
+    func kanbanWorkerLog(_ request: KanbanWorkerLogRequest) async throws -> KanbanWorkerLog {
+        try await kanbanJSON(endpoint: .kanbanWorkerLog(request))
+    }
+
+    func addKanbanComment(_ request: KanbanAddCommentRequest) async throws -> KanbanAddCommentResponse {
+        try await kanbanJSON(
+            endpoint: .kanbanAddComment(request),
+            method: "POST",
+            body: KanbanCommentBody(body: request.body)
+        )
+    }
+
+    func createKanbanCard(_ request: KanbanCreateCardRequest) async throws -> KanbanCardMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanCreateCard(request),
+            method: "POST",
+            body: KanbanCreateCardBody(request: request)
+        )
+    }
+
+    func performKanbanBulkAction(_ request: KanbanBulkActionRequest) async throws -> KanbanWriteReply {
+        try await kanbanJSON(
+            endpoint: .kanbanBulkAction(request),
+            method: "POST",
+            body: KanbanBulkActionBody(request: request)
+        )
+    }
+
+    func editKanbanCard(_ request: KanbanEditCardRequest) async throws -> KanbanCardMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanEditCard(request),
+            method: "PATCH",
+            body: KanbanEditCardBody(request: request)
+        )
+    }
+
+    func setKanbanCardStatus(_ request: KanbanCardStatusRequest) async throws -> KanbanCardMutationEnvelope {
+        guard request.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "running" else {
+            throw KanbanRequestError.runningStatusRequiresDispatcher
+        }
+        return try await kanbanJSON(
+            endpoint: .kanbanCardStatus(request),
+            method: "PATCH",
+            body: KanbanStatusBody(status: request.status)
+        )
+    }
+
+    func blockKanbanCard(_ request: KanbanCardActionRequest) async throws -> KanbanCardMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanBlockCard(request),
+            method: "POST",
+            body: KanbanActionBody(reason: request.reason)
+        )
+    }
+
+    func unblockKanbanCard(_ request: KanbanCardActionRequest) async throws -> KanbanCardMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanUnblockCard(request),
+            method: "POST",
+            body: KanbanActionBody(reason: nil)
+        )
+    }
+
+    func addKanbanDependency(_ request: KanbanDependencyMutationRequest) async throws -> KanbanDependencyMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanAddDependency(request),
+            method: "POST",
+            body: KanbanDependencyBody(request: request)
+        )
+    }
+
+    func removeKanbanDependency(_ request: KanbanDependencyMutationRequest) async throws -> KanbanDependencyMutationEnvelope {
+        try await kanbanJSON(
+            endpoint: .kanbanRemoveDependency(request),
+            method: "POST",
+            body: KanbanDependencyBody(request: request)
+        )
+    }
+
+    func reclaimKanbanCard(cardID _: String, board _: String) async throws -> KanbanWorkerStopResult {
+        throw BotFailure.unsupported
+    }
+
+    func terminateKanbanRun(runID _: Int, board _: String) async throws -> KanbanWorkerStopResult {
+        throw BotFailure.unsupported
+    }
+
+    func kanbanModelOptions() async throws -> [ModelCatalogGroup] {
+        throw BotFailure.unsupported
+    }
+
+    private func kanbanJSON<Response: Decodable>(
+        endpoint: Endpoint,
+        method: String = "GET",
+        body: (any Encodable)? = nil
+    ) async throws -> Response {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let (data, response) = try await sendDataReturningResponse(
+            endpoint: endpoint,
+            method: method,
+            encodedBody: try body.map { try encoder.encode($0) }
+        )
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        guard contentType.hasPrefix("application/json") else {
+            throw KanbanResponseError.nonJSONContentType
+        }
+        return try decode(Response.self, from: data)
+    }
+}
+
+private struct KanbanCommentBody: Encodable {
+    let body: String
+}
+
+private struct KanbanBulkActionBody: Encodable {
+    let request: KanbanBulkActionRequest
+
+    enum CodingKeys: String, CodingKey {
+        case ids, archive, status, assignee, priority
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(request.cardIDs, forKey: .ids)
+        switch request.action {
+        case let .changeStatus(status):
+            try container.encode(status, forKey: .status)
+        case .complete:
+            try container.encode("done", forKey: .status)
+        case let .assignProfile(profile):
+            try container.encode(profile ?? "", forKey: .assignee)
+        case let .setPriority(priority):
+            try container.encode(priority, forKey: .priority)
+        case .archiveCards:
+            try container.encode(true, forKey: .archive)
+        }
+    }
+}
+
+enum KanbanRequestError: Error, Equatable {
+    case runningStatusRequiresDispatcher
+}
+
+private struct KanbanStatusBody: Encodable {
+    let status: String
+}
+
+private struct KanbanActionBody: Encodable {
+    let reason: String?
+}
+
+private struct KanbanDependencyBody: Encodable {
+    let parentID: String
+    let childID: String
+
+    init(request: KanbanDependencyMutationRequest) {
+        parentID = request.prerequisiteID
+        childID = request.dependentID
+    }
+}
+
+private struct KanbanCreateCardBody: Encodable {
+    let title: String
+    let body: String?
+    let status: String
+    let priority: Int?
+    let assignee: String?
+    let tenant: String?
+    let workspaceKind: String
+    let workspacePath: String?
+    let skills: [String]?
+    let maxRuntimeSeconds: Int?
+    let parents: [String]?
+    let idempotencyKey: String
+
+    init(request: KanbanCreateCardRequest) {
+        title = request.title
+        body = request.body
+        status = request.status
+        priority = request.priority
+        assignee = request.assignee
+        tenant = request.tenant
+        workspaceKind = request.workspaceKind ?? "scratch"
+        workspacePath = request.workspacePath
+        skills = request.skills
+        maxRuntimeSeconds = request.maxRuntimeSeconds
+        parents = request.prerequisiteID.map { [$0] }
+        idempotencyKey = request.idempotencyKey
+    }
+}
+
+private struct KanbanEditCardBody: Encodable {
+    let request: KanbanEditCardRequest
+
+    enum CodingKeys: String, CodingKey {
+        case title, body, tenant, priority, assignee, status
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(request.title, forKey: .title)
+        try container.encode(request.body, forKey: .body)
+        try container.encode(request.priority, forKey: .priority)
+        try container.encode(request.tenant, forKey: .tenant)
+        try container.encode(request.assignee, forKey: .assignee)
+        try container.encodeIfPresent(request.status, forKey: .status)
+    }
+}

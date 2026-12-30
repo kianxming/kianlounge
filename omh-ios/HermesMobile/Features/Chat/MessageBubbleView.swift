@@ -1,0 +1,807 @@
+import SwiftUI
+
+struct MessageBubbleView: View {
+    @State private var responseReach = ScrollReach.nearby
+    @State private var userBubbleFold: UserBubbleFold?
+    var promptExpansion = TranscriptDisclosure()
+    @Environment(\.chatDisclosureToggled) private var chatDisclosureToggled
+    @Environment(\.chatFindMatch) private var chatFindMatch
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.composerChipCatalog) private var composerChipCatalog
+    @Environment(\.chatWorkspaceRoot) private var chatWorkspaceRoot
+    @Environment(\.resolvesBareMediaPaths) private var resolvesBareMediaPaths
+    @AppStorage(ChatTranscriptDisplaySettings.hidesAttachmentPathsKey) private var hidesAttachmentPaths = true
+    @AppStorage(ChatTranscriptDisplaySettings.showsResponseSpeedKey) private var showsResponseSpeed = false
+
+    let message: ChatMessage
+    var loadAttachmentImage: ((String) async -> Data?)?
+    var attachmentAudio: AttachmentAudioSource?
+    var loadTranscriptMediaImage: TranscriptMediaImageLoader?
+    var loadTranscriptMediaData: ((TranscriptMediaReference) async -> Data?)?
+    let transcriptMediaCacheNamespace: String
+    var localAttachmentPreviews: [String: Data]?
+    var onPreviewAttachment: ((MessageAttachmentPreview, [MessageAttachmentPreview]) -> Void)?
+    var onPreviewTranscriptMedia: ((TranscriptMediaReference, [TranscriptMediaReference]) -> Void)?
+    var isStreaming = false
+    var liveTokensPerSecond: Double?
+    var onAskHermex: (String) -> Void = { _ in }
+    var contextMenuActions: [ChatMessageActionItem] = []
+    var contextMenuTime: String?
+    var textOnly = false
+    var isQueued = false
+    var renderID: String?
+
+    var body: some View {
+        let _ = RenderProbe.hit(.messageBubble)
+        if isLocalNotice {
+            localNoticeRow
+        } else if isLocalAssistant {
+            localAssistantRow
+        } else if message.isSteerMessage {
+            steerBubble
+        } else if isUserMessage {
+            userMessageRow
+        } else if textOnly {
+            MarkdownRenderer(content: message.content ?? "")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            assistantMessageRow
+        }
+    }
+
+    private var userMessageRow: some View {
+        let previewURL = linkPreviewURL
+        let text = userBubbleText
+        let hasVisibleText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let bodyFont = userBubbleBodyFont
+        let mayFold = hasVisibleText && UserBubbleFoldPolicy.mayFold(text: text, font: bodyFont)
+        let folds = mayFold && userBubbleFold?.folds(text, at: dynamicTypeSize) == true
+
+        return VStack(alignment: .trailing, spacing: 8) {
+            if !textOnly, let attachments = message.attachments, !attachments.isEmpty {
+                attachmentPreviews
+            }
+
+            if hasVisibleText || previewURL != nil {
+                HStack(alignment: .bottom, spacing: 0) {
+                    Spacer(minLength: userBubbleLeadingGutter)
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if hasVisibleText {
+                            userBubble(text: text, folds: folds, bodyFont: bodyFont)
+                        }
+                        linkPreview(previewURL)
+                    }
+                    .chatMessageContextMenu(contextMenuActions, title: contextMenuTime)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .background {
+            if mayFold {
+                Color.clear
+                    .onChange(of: chatFindMatch, initial: true) {
+                        if chatFindMatch?.selected == true { userBubbleIsExpanded = true }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth in
+                        measureUserBubbleFold(text, rowWidth: rowWidth, bodyFont: bodyFont)
+                    }
+                    .onChange(of: text) {
+                        measureUserBubbleFold(text, rowWidth: userBubbleFold?.rowWidth, bodyFont: bodyFont)
+                    }
+                    .onChange(of: dynamicTypeSize) {
+                        measureUserBubbleFold(text, rowWidth: userBubbleFold?.rowWidth, bodyFont: bodyFont)
+                    }
+                    .onChange(of: AppFontSettings.shared.family) {
+                        measureUserBubbleFold(text, rowWidth: userBubbleFold?.rowWidth, bodyFont: bodyFont)
+                    }
+            }
+        }
+    }
+
+    private func measureUserBubbleFold(_ text: String, rowWidth: CGFloat?, bodyFont: UIFont) {
+        guard let rowWidth else { return }
+        let lineCount = UserBubbleFoldPolicy.lineCount(
+            text: text,
+            width: rowWidth - userBubbleLeadingGutter - 2 * Self.userBubbleHorizontalPadding,
+            font: bodyFont,
+            limit: UserBubbleFoldPolicy.maximumUnfoldedLines + 1
+        )
+        userBubbleFold = UserBubbleFold(
+            text: text,
+            rowWidth: rowWidth,
+            dynamicTypeSize: dynamicTypeSize,
+            wrapsPastLimit: UserBubbleFoldPolicy.folds(lineCount: lineCount)
+        )
+    }
+
+    private var steerBubble: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Label {
+                Text("Steer")
+                    .font(AppFont.caption(weight: .semibold))
+            } icon: {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.appSecondary)
+
+            if !message.steerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(message.steerText)
+                    .responseSelectableText(message.steerText)
+                    .font(AppFont.callout())
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.12),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(
+                                Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.3),
+                                lineWidth: 0.5
+                            )
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(String(localized: "Steering hint"))
+        .accessibilityValue(message.steerText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private var assistantMessageRow: some View {
+        let segments = TranscriptMediaSegmentCache.segments(
+            in: messageText,
+            workspaceRoot: chatWorkspaceRoot,
+            resolvesBarePaths: resolvesBareMediaPaths,
+            isStreaming: isStreaming
+        )
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if showsAssistantTurnHeaderForThisMessage {
+                assistantTurnHeader
+            }
+
+            if isStreaming {
+                assistantContent(segments: segments)
+            } else {
+                ResponseTextSelection(
+                    identity: message.assistantDisplayText,
+                    inputs: SettledReplyInputs(
+                        workspaceRoot: chatWorkspaceRoot,
+                        resolvesBarePaths: resolvesBareMediaPaths,
+                        cacheNamespace: transcriptMediaCacheNamespace
+                    ),
+                    reach: responseReach,
+                    onAskHermex: onAskHermex
+                ) {
+                    assistantContent(segments: segments)
+                }
+                .onGeometryChange(for: ScrollReach.self) { geometry in
+                    guard let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return .visible }
+                    return ScrollReach.of(frame: CGRect(origin: .zero, size: geometry.size), viewport: viewport)
+                } action: { responseReach = $0 }
+            }
+
+            linkPreview(linkPreviewURL)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func assistantContent(segments: [TranscriptMediaSegment]) -> some View {
+        if let reason = message.failedTurnErrorText {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(verbatim: reason)
+                    .responseSelectableText(reason, separator: "\n\n")
+                    .font(AppFont.body())
+                    .foregroundStyle(.appPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .responseTextSelectionPolicy()
+                assistantBody(segments: segments)
+            }
+        } else {
+            assistantBody(segments: segments)
+        }
+    }
+
+    @ViewBuilder
+    private func assistantBody(segments: [TranscriptMediaSegment]) -> some View {
+        if segments.containsTranscriptMedia {
+            TranscriptMediaContentView(
+                segments: segments,
+                cacheNamespace: transcriptMediaCacheNamespace,
+                loadMediaImage: loadTranscriptMediaImage,
+                loadMediaData: loadTranscriptMediaData,
+                onPreviewMedia: onPreviewTranscriptMedia.map { preview in
+                    { preview($0, segments.mediaReferences) }
+                },
+                isStreaming: isStreaming
+            )
+        } else {
+            MarkdownRenderer(content: messageText, isStreaming: isStreaming)
+        }
+    }
+
+    private var assistantTurnHeader: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "sparkle")
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+
+            if let speed = assistantResponseSpeedText {
+                Text(speed)
+                    .foregroundStyle(.appSecondary)
+            }
+        }
+        .font(AppFont.footnote())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(assistantTurnHeaderAccessibilityLabel)
+    }
+
+    private var showsAssistantTurnHeaderForThisMessage: Bool {
+        ChatTranscriptDisplaySettings.showsAssistantTurnHeader(
+            role: message.role,
+            hasTextContent: hasVisibleAssistantText,
+            showsResponseSpeed: showsResponseSpeed,
+            hasResponseSpeed: assistantResponseSpeedText != nil
+        )
+    }
+
+    private var hasVisibleAssistantText: Bool {
+        guard let content = message.content else { return false }
+        return !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var assistantResponseSpeedText: String? {
+        guard showsResponseSpeed else { return nil }
+        return ResponseSpeedFormatter.compactText(isStreaming ? liveTokensPerSecond : message.turnTps)
+    }
+
+    private var assistantTurnHeaderAccessibilityLabel: String {
+        guard let speed = assistantResponseSpeedAccessibilityText else {
+            return String(localized: "Assistant")
+        }
+        return String(localized: "Assistant, \(speed)")
+    }
+
+    private var assistantResponseSpeedAccessibilityText: String? {
+        guard showsResponseSpeed else { return nil }
+        return ResponseSpeedFormatter.accessibilityText(isStreaming ? liveTokensPerSecond : message.turnTps)
+    }
+
+    private var localNoticeRow: some View {
+        localStatusRow(
+            iconName: "checkmark.circle.fill",
+            iconColor: .green
+        )
+    }
+
+    private var localAssistantRow: some View {
+        localStatusRow(
+            iconName: "command.circle.fill",
+            iconColor: .accentColor
+        )
+    }
+
+    private func localStatusRow(iconName: String, iconColor: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: iconName)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(iconColor)
+                .frame(width: 28, height: 28)
+                .background(iconColor.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Circle())
+
+            MarkdownRenderer(content: messageText, isStreaming: isStreaming)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.markdownTableEdgeFadeColor, nil)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .background(.appMaterial(.thinMaterial), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color(.appSeparator).opacity(colorScheme == .dark ? 0.42 : 0.28), lineWidth: 0.5)
+        )
+        .padding(.vertical, 4)
+    }
+
+    private func userBubble(text: String, folds: Bool, bodyFont: UIFont) -> some View {
+        let isFolded = folds && !userBubbleIsExpanded
+        let quote = isFolded ? UserBubbleFoldPolicy.quotedPrompt(in: text) : nil
+        let visibleText = quote?.prompt ?? text
+        let chips = textOnly ? [] : userBubbleChips(in: visibleText)
+        let promptMatches = chips.isEmpty ? nil : chatFindMatch?.offsets(in: visibleText)
+        let visibleChips = chatFindMatch?.selected == true || promptMatches != nil ? [] : chips
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let quote {
+                HStack(spacing: 5) {
+                    Image(systemName: "text.quote")
+                    Text(verbatim: quote.preview).lineLimit(1)
+                }
+                .font(AppFont.footnote())
+                .foregroundStyle(userBubbleForeground.opacity(0.75))
+                .accessibilityHidden(true)
+            }
+            ComposerChipTextLine.text(visibleText, tokens: visibleChips, style: chipStyle)
+                .font(AppFont.body())
+                .accessibilityValue(Text(verbatim: contextMenuTime ?? ""))
+                .lineLimit(isFolded ? UserBubbleFoldPolicy.visibleLines - (quote == nil ? 0 : 2) : nil)
+                .textSelection(.enabled)
+                .overlay(alignment: .bottom) {
+                    if isFolded && quote == nil {
+                        LinearGradient(
+                            colors: [userBubbleBackground.opacity(0), userBubbleBackground],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: bodyFont.lineHeight)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel(
+                    chips.isEmpty || quote != nil
+                        ? Text(verbatim: text)
+                        : Text(verbatim: ComposerChipTokenizer.spokenText(in: text, tokens: chips))
+                )
+                .responseSelectableText(visibleChips.isEmpty ? visibleText : "", matchOffsets: promptMatches)
+
+            if folds {
+                userBubbleFoldToggle
+            }
+        }
+        .padding(.horizontal, Self.userBubbleHorizontalPadding)
+        .padding(.vertical, 10)
+        .background(userBubbleBackground, in: userBubbleShape)
+        .foregroundStyle(userBubbleForeground)
+        .overlay(
+            userBubbleShape.stroke(chatFindMatch?.selected == true ? Color(.appAccent) : userBubbleBorder,
+                                   lineWidth: chatFindMatch?.selected == true ? 1.5 : 0.5)
+        )
+    }
+
+    private var userBubbleIsExpanded: Bool {
+        get { promptExpansion[promptExpansionKey] == true }
+        nonmutating set { promptExpansion[promptExpansionKey] = newValue }
+    }
+
+    private var promptExpansionKey: TranscriptDisclosures.Key {
+        .prompt("\(renderID ?? message.id):\(message.content?.hashValue ?? 0)")
+    }
+
+    private var userBubbleFoldToggle: some View {
+        Button {
+            chatDisclosureToggled()
+            userBubbleIsExpanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                if userBubbleIsExpanded {
+                    Text("Show Less")
+                } else {
+                    Text("Show More")
+                }
+                Image(systemName: userBubbleIsExpanded ? "chevron.up" : "chevron.down")
+                    .accessibilityHidden(true)
+            }
+            .font(AppFont.subheadline(weight: .semibold))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.chatTactile(.compactControl))
+        .foregroundStyle(.tint)
+    }
+
+    private func userBubbleChips(in text: String) -> [ComposerChipToken] {
+        guard !composerChipCatalog.isEmpty else { return [] }
+        return ComposerChipTokenizer.tokens(in: text, catalog: composerChipCatalog, isComplete: true)
+    }
+
+    private var chipStyle: ComposerChipTextStyle {
+        ComposerChipTextStyle(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast,
+            layoutDirection: layoutDirection,
+            dynamicTypeSize: dynamicTypeSize,
+            displayScale: displayScale,
+            appearance: appearance
+        )
+    }
+
+    private var linkPreviewURL: URL? {
+        guard !textOnly, !isQueued else { return nil }
+        return TranscriptLinkPreviewEligibility.previewURL(for: message, isStreaming: isStreaming)
+    }
+
+    @ViewBuilder
+    private func linkPreview(_ url: URL?) -> some View {
+        if let url {
+            TranscriptLinkPreviewView(url: url)
+                .frame(maxWidth: 300)
+        }
+    }
+
+    private var attachmentPreviews: some View {
+        let allItems = attachmentsWithPreviews
+        let audioItems = allItems.filter { attachmentAudio?.playsInline($0.attachment) == true }
+        let gridItems = allItems.filter { attachmentAudio?.playsInline($0.attachment) != true }
+        let spacing: CGFloat = 8
+        let cellSize: CGFloat = 118
+
+        return VStack(alignment: .trailing, spacing: spacing) {
+            ForEach(audioItems.indices, id: \.self) { index in
+                let attachment = audioItems[index].attachment
+                inlineAudioPlayer(for: attachment, localData: audioItems[index].localData)
+                .id(attachment.path ?? attachment.name ?? "\(index)")
+            }
+
+            ForEach(Array(stride(from: 0, to: gridItems.count, by: 2)), id: \.self) { start in
+                HStack(spacing: spacing) {
+                    ForEach(start..<min(start + 2, gridItems.count), id: \.self) { index in
+                        GridAttachmentCell(
+                            attachment: gridItems[index].attachment,
+                            localData: gridItems[index].localData,
+                            cacheNamespace: transcriptMediaCacheNamespace,
+                            loadAttachmentImage: loadAttachmentImage,
+                            onPreviewAttachment: onPreviewAttachment.map { preview in { preview(($0, $1), gridItems) } },
+                            size: cellSize
+                        )
+                        .frame(width: cellSize, height: cellSize)
+                    }
+                }
+            }
+        }
+        .frame(width: 2 * cellSize + spacing, alignment: .trailing)
+        .chatMessageContextMenu(contextMenuActions, title: contextMenuTime)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    func inlineAudioPlayer(for attachment: MessageAttachment, localData: Data?) -> InlineAudioPlayerView {
+        InlineAudioPlayerView(
+            title: attachment.displayName ?? String(localized: "Audio"),
+            load: audioLoader(for: attachment),
+            loadKey: attachmentAudio?.loadKey,
+            onOpen: attachmentAudio?.openAction(
+                for: attachment,
+                localData: localData,
+                onPreview: onPreviewAttachment.map { preview in { preview(($0, $1), []) } }
+            )
+        )
+    }
+
+    private func audioLoader(for attachment: MessageAttachment) -> () async -> Data? {
+        let load = attachmentAudio?.load
+        return {
+            guard let resolvedPath = attachment.resolvedPath, let load else { return nil }
+            return await load(resolvedPath)
+        }
+    }
+
+    private var attachmentsWithPreviews: [MessageAttachmentPreview] {
+        guard let attachments = message.attachments else { return [] }
+        return attachments.map { attachment in
+            let key = attachment.path ?? attachment.name ?? ""
+            let localData = localAttachmentPreviews?[key]
+            return (attachment, localData)
+        }
+    }
+
+    private var isUserMessage: Bool {
+        message.role == "user"
+    }
+
+    private var isLocalNotice: Bool {
+        message.role == "local_notice"
+    }
+
+    private var isLocalAssistant: Bool {
+        message.role == "local_assistant"
+    }
+
+    private var userBubbleLeadingGutter: CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 20 : 32
+    }
+
+    private static let userBubbleHorizontalPadding: CGFloat = 14
+
+    private var userBubbleBodyFont: UIFont {
+        .app(forTextStyle: .body, at: dynamicTypeSize)
+    }
+
+    private var userBubbleShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 20, bottomLeadingRadius: 20,
+            bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous
+        )
+    }
+
+    private var userBubbleBackground: Color {
+        let fill = Color(.appUserBubble)
+        return isQueued ? fill.mix(with: Color(.appCanvas), by: 0.45) : fill
+    }
+
+    private var userBubbleForeground: Color {
+        Color(.appText)
+    }
+
+    private var userBubbleBorder: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.04)
+    }
+
+    private var messageText: String {
+        guard let content = message.content, !content.isEmpty else {
+            return " "
+        }
+
+        return content
+    }
+
+    private var userBubbleText: String {
+        let content = message.content ?? ""
+        guard !textOnly, hidesAttachmentPaths else { return content }
+        return MessageAttachment.contentWithoutAttachedFilesMarker(in: content)
+    }
+}
+
+private struct UserBubbleFold {
+    let text: String
+    let rowWidth: CGFloat
+    let dynamicTypeSize: DynamicTypeSize
+    let wrapsPastLimit: Bool
+
+    func folds(_ text: String, at dynamicTypeSize: DynamicTypeSize) -> Bool {
+        wrapsPastLimit && dynamicTypeSize == self.dynamicTypeSize && text == self.text
+    }
+}
+
+private extension [TranscriptMediaSegment] {
+    var containsTranscriptMedia: Bool {
+        contains { segment in
+            if case .media = segment {
+                return true
+            }
+            return false
+        }
+    }
+
+    var mediaReferences: [TranscriptMediaReference] {
+        compactMap { segment in
+            if case let .media(reference) = segment {
+                return reference
+            }
+            return nil
+        }
+    }
+}
+
+typealias MessageAttachmentPreview = (attachment: MessageAttachment, localData: Data?)
+
+struct AttachmentAudioSource: Equatable {
+    let load: (String) async -> Data?
+    let isHost: Bool
+    var loadKey: Int? = 0
+
+    static func == (lhs: AttachmentAudioSource, rhs: AttachmentAudioSource) -> Bool {
+        lhs.isHost == rhs.isHost && lhs.loadKey == rhs.loadKey
+    }
+
+    func playsInline(_ attachment: MessageAttachment) -> Bool {
+        guard attachment.inferredIsAudio else { return false }
+        return !isHost || attachment.path?.isEmpty == false
+    }
+
+    func openAction(
+        for attachment: MessageAttachment,
+        localData: Data?,
+        onPreview: ((MessageAttachment, Data?) -> Void)?
+    ) -> (() -> Void)? {
+        guard isHost, let onPreview else { return nil }
+        return { onPreview(attachment, localData) }
+    }
+}
+
+private struct GridAttachmentCell: View {
+    let attachment: MessageAttachment
+    let localData: Data?
+    let cacheNamespace: String
+    let loadAttachmentImage: ((String) async -> Data?)?
+    let onPreviewAttachment: ((MessageAttachment, Data?) -> Void)?
+    let size: CGFloat
+
+    var body: some View {
+        if let onPreviewAttachment {
+            Button {
+                onPreviewAttachment(attachment, localData)
+            } label: {
+                cellContent
+            }
+            .buttonStyle(.chatTactile(.thumbnail))
+            .accessibilityLabel("Open attachment \(fileDisplayName)")
+        } else {
+            cellContent
+        }
+    }
+
+    @ViewBuilder
+    private var cellContent: some View {
+        if attachment.inferredIsImage {
+            imageCell
+        } else {
+            fileCell
+        }
+    }
+
+    @ViewBuilder
+    private var imageCell: some View {
+        ZStack {
+            if let localData, let uiImage = UIImage(data: localData) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+            } else if let path = attachment.resolvedPath, let loadAttachmentImage {
+                RemoteAttachmentImage(
+                    path: path,
+                    cacheNamespace: cacheNamespace,
+                    loadAttachmentImage: loadAttachmentImage
+                )
+                .frame(width: size, height: size)
+                .clipped()
+            } else {
+                AttachmentPlaceholder()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color(.appSeparator).opacity(0.25), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Image attachment \(attachmentAccessibilityName)")
+    }
+
+    private var fileCell: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(.appSurface))
+
+            VStack(spacing: 5) {
+                FileIcon.resolve(attachment.name ?? "").image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+
+                Text(fileDisplayName)
+                    .font(AppFont.caption2(weight: .medium))
+                    .foregroundStyle(Color(.appText))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: size - 18)
+
+                Text(fileExtensionLabel)
+                    .font(AppFont.fixed(size: 11, weight: .bold))
+                    .foregroundStyle(.appSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(.appSeparator).opacity(0.25), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("File attachment \(fileDisplayName), \(fileExtensionLabel)")
+    }
+
+    private var fileExtensionLabel: String {
+        let ext = URL(fileURLWithPath: attachment.name ?? "").pathExtension.uppercased()
+        return ext.isEmpty ? String(localized: "FILE") : String(ext.prefix(5))
+    }
+
+    private var fileDisplayName: String {
+        attachment.displayName ?? String(localized: "File")
+    }
+
+    private var attachmentAccessibilityName: String {
+        fileDisplayName == String(localized: "File") ? String(localized: "image") : fileDisplayName
+    }
+}
+
+private struct AttachmentPlaceholder: View {
+    var isLoading = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color(.appFill))
+            .overlay {
+                if isLoading {
+                    ProgressView().tint(Color(.appTextTertiary))
+                } else {
+                    Image(systemName: "photo").font(.system(size: 24)).foregroundStyle(Color(.appTextTertiary))
+                }
+            }
+    }
+}
+
+private struct RemoteAttachmentImage: View {
+    let path: String
+    let cacheNamespace: String
+    let loadAttachmentImage: (String) async -> Data?
+    @State private var image: UIImage?
+    @State private var didAttempt = false
+    @State private var admittedImageKey: AttachmentImageCacheKey?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                AttachmentPlaceholder(isLoading: !didAttempt)
+            }
+        }
+        .loadsOnceVisible(id: imageCacheKey) { admittedImageKey = $0 }
+        .task(id: admittedImageKey) {
+            guard admittedImageKey == imageCacheKey else { return }
+            image = nil
+            didAttempt = false
+            let path = path
+            let loaded = await TranscriptImageCache.shared.image(forKey: imageCacheKey.cacheKey) {
+                await loadAttachmentImage(path)
+            }
+            guard !Task.isCancelled else { return }
+            image = loaded
+            didAttempt = true
+        }
+    }
+
+    private var imageCacheKey: AttachmentImageCacheKey {
+        AttachmentImageCacheKey(namespace: cacheNamespace, path: path)
+    }
+}
+
+struct AttachmentImageCacheKey: Hashable {
+    let namespace: String
+    let path: String
+
+    var cacheKey: String {
+        "attachment|\(namespace.utf8.count)|\(namespace)|\(path)"
+    }
+}
+
+enum ResponseSpeedFormatter {
+    static func compactText(_ tokensPerSecond: Double?, locale: Locale = .autoupdatingCurrent) -> String? {
+        guard let tokensPerSecond, tokensPerSecond.isFinite, tokensPerSecond > 0 else { return nil }
+        let value = tokensPerSecond.formatted(
+            .number.locale(locale).precision(.fractionLength(1))
+        )
+        return "\(value) t/s"
+    }
+
+    static func accessibilityText(
+        _ tokensPerSecond: Double?,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String? {
+        guard let compact = compactText(tokensPerSecond, locale: locale) else { return nil }
+        let value = compact.dropLast(4)
+        return "\(value) \(String(localized: "tokens per second"))"
+    }
+}
+
+private struct SettledReplyInputs: Hashable {
+    let workspaceRoot: String?
+    let resolvesBarePaths: Bool
+    let cacheNamespace: String
+}

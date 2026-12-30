@@ -1,0 +1,35 @@
+Hermex third-party notices
+
+This folder contains license notices for third-party code and assets bundled
+with the iOS app.
+
+- LDSwiftEventSource / swift-eventsource 3.4.0
+  See LDSwiftEventSource-LICENSE.txt.
+- MarkdownUI / swift-markdown-ui 2.4.1
+  See MarkdownUI-LICENSE.txt.
+- Highlightr 2.3.0
+  See Highlightr-LICENSE.txt.
+- SwiftMath 1.8.0
+  See SwiftMath-LICENSE.txt.
+- KeychainAccess 4.2.2
+  See KeychainAccess-LICENSE.txt.
+- NetworkImage 6.0.1
+  See NetworkImage-LICENSE.txt.
+- swift-cmark / cmark-gfm 0.9.0
+  See swift-cmark-COPYING.txt.
+- Lucide icons
+  See LucideIcons-LICENSE.txt.
+- Pele 1.13.0 (Mermaid diagram engine, dist/pele.global.js, unmodified)
+  See Pele-LICENSE.txt.
+- Open Bot Avatar (avatar paths and eye positions, design prompt adapted)
+  See OpenBotAvatar-LICENSE.txt.
+- Bloub (eye shapes of the drawn bot faces, from its measured catalogue)
+  See Bloub-LICENSE.txt.
+- T3 Code (diff canvas, ported from T3ReviewDiffView.swift; some file icons)
+  See T3Code-LICENSE.txt.
+- Pierre / @pierre/trees (file icons, modified)
+  See Pierre-LICENSE.txt.
+- DM Sans (font, unmodified)
+  See DMSans-LICENSE.txt.
+- Lora (font, unmodified)
+  See Lora-LICENSE.txt.

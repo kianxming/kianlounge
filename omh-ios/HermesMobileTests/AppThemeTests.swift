@@ -1,0 +1,383 @@
+import SwiftUI
+import XCTest
+import UserNotifications
+@testable import HermesMobile
+
+final class AppThemeTests: XCTestCase {
+    func testHeaderLogoColorNormalizesStoredHexValues() {
+        XCTAssertEqual(HeaderLogoColor.normalizedHex("#5b7cff"), "#5B7CFF")
+        XCTAssertEqual(HeaderLogoColor.normalizedHex(" ff3b30 "), "#FF3B30")
+        XCTAssertNil(HeaderLogoColor.normalizedHex("#123"))
+        XCTAssertNil(HeaderLogoColor.normalizedHex("#GG0000"))
+    }
+
+    func testHeaderLogoColorFormatsRGBComponentsAsHex() {
+        XCTAssertEqual(HeaderLogoColor.hexString(red: 1, green: 0, blue: 0.5), "#FF0080")
+        XCTAssertEqual(HeaderLogoColor.hexString(red: -0.2, green: 1.2, blue: 0), "#00FF00")
+    }
+
+    func testSessionIdentityInitialsPreferStoredValueThenDisplayName() {
+        XCTAssertEqual(
+            SessionIdentitySettings.displayInitials(
+                displayName: "Ada Lovelace",
+                storedInitials: " hm ",
+                fallbackFullName: "Fallback Person"
+            ),
+            "HM"
+        )
+        XCTAssertEqual(
+            SessionIdentitySettings.displayInitials(
+                displayName: "Ada Lovelace",
+                storedInitials: "",
+                fallbackFullName: "Fallback Person"
+            ),
+            "AL"
+        )
+    }
+
+    func testSessionIdentityInitialsNormalizeUserInput() {
+        XCTAssertEqual(SessionIdentitySettings.normalizedInitials(" u-z!9 "), "UZ9")
+        XCTAssertEqual(SessionIdentitySettings.normalizedInitials("abcd"), "ABC")
+    }
+}
+
+final class ChatLayoutDirectionSettingsTests: XCTestCase {
+    func testRightToLeftLanguageDetectionUsesPrimaryPreferredLanguage() {
+        XCTAssertTrue(ChatTranscriptDisplaySettings.isRightToLeftLanguage(preferredLanguages: ["ar-SA", "en-US"]))
+        XCTAssertFalse(ChatTranscriptDisplaySettings.isRightToLeftLanguage(preferredLanguages: ["de", "ar"]))
+    }
+}
+
+final class CodeBlockWrappingSettingsTests: XCTestCase {
+    func testPlainSegmentsRejoinLosslessly() throws {
+        let longLine = String(repeating: "abcde", count: 240)
+        let lines = CodeText.plain(longLine).lines
+
+        XCTAssertEqual(lines.count, 1)
+        let segments = try XCTUnwrap(lines.first).segments
+        XCTAssertGreaterThan(segments.count, 1, "A 1200-char line should split into multiple segments")
+        XCTAssertEqual(segments.map(\.string).joined(), longLine)
+    }
+
+    func testHighlightedSegmentsRejoinLosslesslyPreservingAttributes() throws {
+        let prefix = String(repeating: "x", count: CodeText.maxSegmentLength - 1)
+        let source = prefix + "🧭" + String(repeating: "x", count: 1200)
+        let attributed = NSMutableAttributedString(string: source)
+        attributed.addAttribute(.kern, value: NSNumber(value: 3), range: NSRange(location: 480, length: 40))
+
+        let lines = CodeText.highlighted(attributed).lines
+        XCTAssertEqual(lines.count, 1)
+
+        let rejoined = NSMutableAttributedString()
+        for case let .highlighted(segment) in try XCTUnwrap(lines.first).segments {
+            rejoined.append(segment)
+        }
+
+        XCTAssertEqual(rejoined, attributed)
+    }
+}
+
+final class ResponseCompletionOutcomeTests: XCTestCase {
+    func testOnlyCompletedAndFailedRunsHaveAnAlertOutcome() {
+        XCTAssertEqual(ResponseCompletionOutcome(.complete), .completed)
+        XCTAssertEqual(ResponseCompletionOutcome(.failed), .failed)
+        XCTAssertNil(ResponseCompletionOutcome(.cancelled))
+        XCTAssertNil(ResponseCompletionOutcome(.waitingForApproval))
+    }
+}
+
+@MainActor
+final class ResponseCompletionNotificationServiceTests: XCTestCase {
+    private let serverA = URL(string: "https://a.example.com")!
+    private let serverB = URL(string: "https://b.example.com")!
+
+    func testRequestCarriesTitleOutcomeAndServerHash() {
+        let request = ResponseCompletionNotificationRequest(
+            sessionID: "session-abc", server: serverA, title: "  Deploy notes\n", outcome: .failed)
+
+        XCTAssertEqual(request.title, "Deploy notes")
+        XCTAssertEqual(request.body, "Response failed")
+        XCTAssertEqual(request.userInfo, [
+            "session_id": "session-abc",
+            "server_hash": "93d446a9d8ca42b500faf019713f245eaf0377bd89add0676ece0b22d3ebfb02",
+            "source": "local"
+        ])
+        XCTAssertEqual(request.identifier, "run-alert-93d446a9d8ca42b5-session-abc")
+    }
+
+    func testSchedulesAFailedRunInTheBackground() async {
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
+
+        let didSchedule = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
+            .failed,
+            sessionID: "session-abc",
+            title: "Deploy notes",
+            server: serverA,
+            preferenceEnabled: true,
+            sceneIsActive: false,
+            isPushPaired: { _ in false },
+            scheduler: scheduler
+        )
+
+        XCTAssertTrue(didSchedule)
+        XCTAssertEqual(scheduler.authorizationStatusCallCount, 1)
+        XCTAssertEqual(scheduler.scheduledRequests, [ResponseCompletionNotificationRequest(
+            sessionID: "session-abc", server: serverA, title: "Deploy notes", outcome: .failed)])
+    }
+
+    @MainActor
+    func testSkipsARunEndSupersededWhileItWaited() async {
+        var latestRunEnd = 1
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized) {
+            latestRunEnd = 2
+        }
+
+        let didSchedule = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
+            .completed,
+            sessionID: "session-abc",
+            title: "Deploy notes",
+            server: serverA,
+            preferenceEnabled: true,
+            sceneIsActive: false,
+            isCurrent: { latestRunEnd == 1 },
+            isPushPaired: { _ in false },
+            scheduler: scheduler
+        )
+
+        XCTAssertFalse(didSchedule)
+        XCTAssertTrue(scheduler.scheduledRequests.isEmpty)
+    }
+
+    func testDoesNotScheduleInTheForeground() async {
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
+
+        let didSchedule = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
+            .completed,
+            sessionID: "session-abc",
+            title: "Deploy notes",
+            server: serverA,
+            preferenceEnabled: true,
+            sceneIsActive: true,
+            isPushPaired: { _ in false },
+            scheduler: scheduler
+        )
+
+        XCTAssertFalse(didSchedule)
+        XCTAssertEqual(scheduler.authorizationStatusCallCount, 1)
+        XCTAssertTrue(scheduler.scheduledRequests.isEmpty)
+    }
+
+    func testDoesNotScheduleWhenPreferenceOrPermissionDisallows() async {
+        let cases: [(preferenceEnabled: Bool, status: UNAuthorizationStatus)] = [(false, .authorized), (true, .denied)]
+        for (preferenceEnabled, status) in cases {
+            let didSchedule = await ResponseCompletionNotificationService.scheduleRunEndedIfAllowed(
+                .completed,
+                sessionID: "session-abc",
+                title: "Deploy notes",
+                server: serverA,
+                preferenceEnabled: preferenceEnabled,
+                sceneIsActive: false,
+                isPushPaired: { _ in false },
+                scheduler: SpyResponseCompletionNotificationScheduler(status: status)
+            )
+            XCTAssertFalse(didSchedule)
+        }
+    }
+
+    @MainActor
+    func testEnableAsksWhenIOSReportsThePermissionAsNotRequested() async throws {
+        let defaults = UserDefaults.ephemeral()
+        let scheduler = SpyResponseCompletionNotificationScheduler(
+            status: .notDetermined, requestAuthorizationResult: true, statusAfterRequest: .authorized)
+
+        let status = await ResponseCompletionNotificationService.enable(defaults: defaults, scheduler: scheduler)
+
+        XCTAssertEqual(status, .authorized)
+        XCTAssertEqual(scheduler.requestAuthorizationCallCount, 1)
+        XCTAssertTrue(defaults.bool(forKey: ResponseCompletionNotifications.isEnabledKey))
+    }
+
+    @MainActor
+    func testEnableStaysOffWhenTheFirstPromptIsRefused() async throws {
+        let defaults = UserDefaults.ephemeral()
+        let scheduler = SpyResponseCompletionNotificationScheduler(
+            status: .notDetermined, requestAuthorizationResult: false, statusAfterRequest: .denied)
+
+        let status = await ResponseCompletionNotificationService.enable(defaults: defaults, scheduler: scheduler)
+
+        XCTAssertEqual(status, .denied)
+        XCTAssertEqual(scheduler.requestAuthorizationCallCount, 1)
+        XCTAssertFalse(defaults.bool(forKey: ResponseCompletionNotifications.isEnabledKey))
+    }
+
+    @MainActor
+    func testEnableTurnsOffWithoutAPromptWhenPermissionIsDenied() async throws {
+        let defaults = UserDefaults.ephemeral()
+        defaults.set(true, forKey: ResponseCompletionNotifications.isEnabledKey)
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .denied, requestAuthorizationResult: true)
+
+        let status = await ResponseCompletionNotificationService.enable(defaults: defaults, scheduler: scheduler)
+
+        XCTAssertEqual(status, .denied)
+        XCTAssertEqual(scheduler.requestAuthorizationCallCount, 0)
+        XCTAssertFalse(defaults.bool(forKey: ResponseCompletionNotifications.isEnabledKey))
+    }
+
+    @MainActor
+    func testEnableTurnsOnWithoutAPromptWhenAlreadyAllowed() async throws {
+        let defaults = UserDefaults.ephemeral()
+        let scheduler = SpyResponseCompletionNotificationScheduler(status: .authorized)
+
+        let status = await ResponseCompletionNotificationService.enable(defaults: defaults, scheduler: scheduler)
+
+        XCTAssertEqual(status, .authorized)
+        XCTAssertEqual(scheduler.requestAuthorizationCallCount, 0)
+        XCTAssertTrue(defaults.bool(forKey: ResponseCompletionNotifications.isEnabledKey))
+    }
+}
+
+final class SpyResponseCompletionNotificationScheduler: ResponseCompletionNotificationScheduling {
+    private var status: UNAuthorizationStatus
+    private let requestAuthorizationResult: Bool
+    private let statusAfterRequest: UNAuthorizationStatus?
+    private let duringAuthorizationStatus: () -> Void
+    private(set) var authorizationStatusCallCount = 0
+    private(set) var requestAuthorizationCallCount = 0
+    private(set) var scheduledRequests: [ResponseCompletionNotificationRequest] = []
+
+    init(
+        status: UNAuthorizationStatus,
+        requestAuthorizationResult: Bool = false,
+        statusAfterRequest: UNAuthorizationStatus? = nil,
+        duringAuthorizationStatus: @escaping () -> Void = {}
+    ) {
+        self.status = status
+        self.requestAuthorizationResult = requestAuthorizationResult
+        self.statusAfterRequest = statusAfterRequest
+        self.duringAuthorizationStatus = duringAuthorizationStatus
+    }
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        authorizationStatusCallCount += 1
+        duringAuthorizationStatus()
+        return status
+    }
+
+    func requestAuthorization() async -> Bool {
+        requestAuthorizationCallCount += 1
+        if let statusAfterRequest { status = statusAfterRequest }
+        return requestAuthorizationResult
+    }
+
+    func schedule(_ request: ResponseCompletionNotificationRequest) async {
+        scheduledRequests.append(request)
+    }
+}
+
+final class CodeWrapMigrationTests: XCTestCase {
+    func testEitherSettingBeingOnStaysOn() throws {
+        let defaults = UserDefaults.ephemeral()
+        let legacyKey = "workspace.sourceViewer.wrapsLines"
+
+        defaults.set(true, forKey: legacyKey)
+        CodeDisplaySettings.migrateWrapSetting(defaults: defaults)
+        XCTAssertTrue(defaults.bool(forKey: CodeDisplaySettings.wrapsLinesKey))
+        XCTAssertNil(defaults.object(forKey: legacyKey))
+
+        defaults.set(false, forKey: legacyKey)
+        CodeDisplaySettings.migrateWrapSetting(defaults: defaults)
+        XCTAssertTrue(defaults.bool(forKey: CodeDisplaySettings.wrapsLinesKey), "A legacy off doesn't undo chat's on")
+    }
+}
+
+@MainActor
+final class AppearanceTextAndCodeSizeTests: XCTestCase {
+    private func settle(_ window: UIWindow) async {
+        for _ in 0..<3 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            window.layoutIfNeeded()
+            _ = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+        }
+    }
+
+    func testAStopResizesTheSceneAndTheFirstStopFollowsTheIPhone() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        defer {
+            UserDefaults.standard.removeObject(forKey: AppTextSize.storageKey)
+            AppTextSize.applyStoredSize(to: scene)
+        }
+
+        let stop = try XCTUnwrap(AppTextSize.stops.firstIndex(of: .accessibility3))
+        UserDefaults.standard.set(stop, forKey: AppTextSize.storageKey)
+        AppTextSize.applyStoredSizeToConnectedScenes()
+        XCTAssertEqual(scene.traitOverrides.preferredContentSizeCategory, .accessibilityExtraLarge)
+
+        UserDefaults.standard.set(0, forKey: AppTextSize.storageKey)
+        AppTextSize.applyStoredSizeToConnectedScenes()
+        XCTAssertFalse(scene.traitOverrides.contains(UITraitPreferredContentSizeCategory.self))
+    }
+
+    func testCustomCodeSizeResizesASettledReplysCodeBlock() async throws {
+        let reply = ChatMessage(
+            role: "assistant",
+            content: "```swift\nlet value = 1\nlet other = 2\n```",
+            timestamp: 1,
+            messageId: "custom-code-size"
+        )
+        UserDefaults.standard.removeObject(forKey: CodeDisplaySettings.customSizeKey)
+        let controller = UIHostingController(
+            rootView: MessageBubbleView(message: reply, transcriptMediaCacheNamespace: "custom-code-size")
+                .environment(\.dynamicTypeSize, .large)
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            UserDefaults.standard.removeObject(forKey: CodeDisplaySettings.customSizeKey)
+        }
+        func height() -> CGFloat { controller.sizeThatFits(in: CGSize(width: 390, height: 2000)).height }
+
+        await settle(window)
+        let followingText = height()
+        XCTAssertGreaterThan(followingText, 0)
+
+        UserDefaults.standard.set(28.0, forKey: CodeDisplaySettings.customSizeKey)
+        await settle(window)
+        XCTAssertGreaterThan(height(), followingText)
+
+        UserDefaults.standard.removeObject(forKey: CodeDisplaySettings.customSizeKey)
+        await settle(window)
+        XCTAssertEqual(height(), followingText, accuracy: 0.5)
+    }
+
+    func testWrapSettingControlsToolOutput() async throws {
+        let toolCall = ToolCall(
+            name: "terminal",
+            preview: String(repeating: "output ", count: 60),
+            args: nil,
+            isCompleted: true
+        )
+        let controller = UIHostingController(rootView: ToolCallDetailBodyView(toolCall: toolCall, status: .success, renderID: toolCall.presentationID))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            UserDefaults.standard.removeObject(forKey: CodeDisplaySettings.wrapsLinesKey)
+        }
+        func height() -> CGFloat { controller.sizeThatFits(in: CGSize(width: 390, height: 2000)).height }
+
+        UserDefaults.standard.set(false, forKey: CodeDisplaySettings.wrapsLinesKey)
+        await settle(window)
+        let unwrapped = height()
+
+        UserDefaults.standard.set(true, forKey: CodeDisplaySettings.wrapsLinesKey)
+        await settle(window)
+        XCTAssertGreaterThan(height(), unwrapped + 60, "Wrapped, the line takes several rows")
+    }
+}

@@ -1,0 +1,584 @@
+import XCTest
+@testable import HermesMobile
+
+final class FileBrowserViewModelTests: APIClientTestCase {
+    private let defaults = UserDefaults.ephemeral()
+
+    private final class RequestLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: [String] = []
+        private var failing: Set<String>
+
+        init(failing: Set<String> = []) {
+            self.failing = failing
+        }
+
+        func record(_ path: String) {
+            lock.lock(); defer { lock.unlock() }
+            paths.append(path)
+        }
+
+        func shouldFail(_ path: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return failing.contains(path)
+        }
+
+        func setFailing(_ paths: Set<String>) {
+            lock.lock(); defer { lock.unlock() }
+            failing = paths
+        }
+
+        var listedPaths: [String] {
+            lock.lock(); defer { lock.unlock() }
+            return paths
+        }
+    }
+
+    private func session(id: String = "s1", workspace: String = "/tmp/ws") throws -> SessionSummary {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(
+            SessionSummary.self,
+            from: Data(#"{"session_id": "\#(id)", "title": "T", "workspace": "\#(workspace)"}"#.utf8)
+        )
+    }
+
+    private func entryJSON(_ name: String, path: String, isDirectory: Bool) -> String {
+        #"{"name": "\#(name)", "path": "\#(path)", "type": "\#(isDirectory ? "dir" : "file")", "is_dir": \#(isDirectory)}"#
+    }
+
+    private func listingJSON(for path: String) -> String? {
+        switch path {
+        case ".":
+            return #"{"path": ".", "entries": [\#(entryJSON(".git", path: ".git", isDirectory: true)), \#(entryJSON("src", path: "src", isDirectory: true)), \#(entryJSON("README.md", path: "README.md", isDirectory: false))]}"#
+        case ".git":
+            return #"{"path": ".git", "entries": [\#(entryJSON("HEAD", path: ".git/HEAD", isDirectory: false))]}"#
+        case "src":
+            return #"{"path": "src", "entries": [\#(entryJSON("Chat", path: "src/Chat", isDirectory: true))]}"#
+        case "src/Chat":
+            return #"{"path": "src/Chat", "entries": [\#(entryJSON("ChatView.swift", path: "src/Chat/ChatView.swift", isDirectory: false))]}"#
+        default:
+            return nil
+        }
+    }
+
+    private func listedPath(in request: URLRequest) -> String {
+        let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+        return components?.queryItems?.first { $0.name == "path" }?.value ?? "."
+    }
+
+    private func makeListingClient(log: RequestLog) -> APIClient {
+        makeClient { [self] request in
+            XCTAssertEqual(request.url?.path, "/api/list")
+            let path = listedPath(in: request)
+            log.record(path)
+            if log.shouldFail(path) {
+                return apiTestJSONResponse(#"{"error": "boom"}"#, for: request, status: 500)
+            }
+            guard let json = listingJSON(for: path) else {
+                return apiTestJSONResponse(#"{"error": "not found"}"#, for: request, status: 404)
+            }
+            return apiTestJSONResponse(json, for: request)
+        }
+    }
+
+    @MainActor
+    private func makeViewModel(
+        client: APIClient,
+        server: String = "https://example.test",
+        workspace: String = "/tmp/ws"
+    ) throws -> FileBrowserViewModel {
+        FileBrowserViewModel(
+            files: WebUIWorkspaceFileClient(session: try session(workspace: workspace), server: try XCTUnwrap(URL(string: server)),
+                                            apiClient: client),
+            defaults: defaults
+        )
+    }
+
+    private func saveWebUIExpansion(_ paths: Set<String>) throws {
+        let files = WebUIWorkspaceFileClient(sessionID: "s1", workspace: "/tmp/ws", server: try XCTUnwrap(URL(string: "https://example.test")))
+        FileTreeExpansionStore(scope: files.scope, defaults: defaults).save(paths)
+    }
+
+    @MainActor
+    func testFirstLoadOpensVisibleTopLevelFoldersAndSkipsHiddenOnes() async throws {
+        let log = RequestLog()
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+
+        await viewModel.loadInitialRootIfNeeded()
+
+        XCTAssertEqual(log.listedPaths, [".", "src"])
+        XCTAssertEqual(viewModel.expandedPaths, ["src"])
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), [".git", "src", "src/Chat", "README.md"])
+        XCTAssertEqual(viewModel.childCount(of: "src"), 1)
+        XCTAssertNil(viewModel.childCount(of: ".git"))
+        XCTAssertFalse(viewModel.isLoadingRoot)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    @MainActor
+    func testOpeningAFolderListsItOnceAndClosingKeepsItsChildren() async throws {
+        let log = RequestLog()
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+        await viewModel.loadInitialRootIfNeeded()
+
+        await viewModel.toggleDirectory(".git")
+        XCTAssertTrue(viewModel.isExpanded(".git"))
+        XCTAssertTrue(viewModel.visibleNodes(matching: "").map(\.node.path).contains(".git/HEAD"))
+
+        await viewModel.toggleDirectory(".git")
+        XCTAssertFalse(viewModel.isExpanded(".git"))
+        XCTAssertFalse(viewModel.visibleNodes(matching: "").map(\.node.path).contains(".git/HEAD"))
+
+        await viewModel.toggleDirectory(".git")
+        XCTAssertEqual(log.listedPaths.filter { $0 == ".git" }.count, 1)
+    }
+
+    @MainActor
+    func testFailedFolderListingIsRecordedAndTappingRetries() async throws {
+        let log = RequestLog(failing: ["src"])
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+
+        await viewModel.loadInitialRootIfNeeded()
+
+        XCTAssertNotNil(viewModel.loadFailure(for: "src"))
+        XCTAssertTrue(viewModel.isExpanded("src"))
+        XCTAssertNil(viewModel.errorMessage, "A folder failure must not read as a root failure")
+
+        log.setFailing([])
+        await viewModel.toggleDirectory("src")
+
+        XCTAssertNil(viewModel.loadFailure(for: "src"))
+        XCTAssertTrue(viewModel.isExpanded("src"))
+        XCTAssertEqual(viewModel.childCount(of: "src"), 1)
+    }
+
+    @MainActor
+    func testRefreshRelistsRootAndOpenFoldersOnly() async throws {
+        let log = RequestLog()
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+        await viewModel.loadInitialRootIfNeeded()
+        await viewModel.toggleDirectory("src/Chat")
+        await viewModel.toggleDirectory("src")
+
+        let before = log.listedPaths.count
+        await viewModel.refresh()
+
+        XCTAssertEqual(Array(log.listedPaths.dropFirst(before)), ["."], "Collapsed folders are not re-listed")
+        XCTAssertEqual(viewModel.expandedPaths, ["src/Chat"])
+    }
+
+    @MainActor
+    func testSelectingAFileOpensAndListsEveryAncestor() async throws {
+        let log = RequestLog()
+        try saveWebUIExpansion([])
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+        await viewModel.loadInitialRootIfNeeded()
+        XCTAssertEqual(log.listedPaths, ["."])
+
+        await viewModel.select(path: "src/Chat/ChatView.swift")
+
+        XCTAssertEqual(viewModel.selectedPath, "src/Chat/ChatView.swift")
+        XCTAssertEqual(log.listedPaths, [".", "src", "src/Chat"])
+        XCTAssertEqual(viewModel.expandedPaths, ["src", "src/Chat"])
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), [".git", "src", "src/Chat", "src/Chat/ChatView.swift", "README.md"])
+    }
+
+    @MainActor
+    func testExpansionIsRememberedPerServerAndWorkspace() async throws {
+        let log = RequestLog()
+        let first = try makeViewModel(client: makeListingClient(log: log))
+        await first.loadInitialRootIfNeeded()
+        await first.toggleDirectory("src")
+        await first.toggleDirectory(".git")
+        XCTAssertEqual(first.expandedPaths, [".git"])
+
+        let sameServer = try makeViewModel(client: makeListingClient(log: log))
+        await sameServer.loadInitialRootIfNeeded()
+        XCTAssertEqual(sameServer.expandedPaths, [".git"])
+
+        let otherServer = try makeViewModel(client: makeListingClient(log: log), server: "https://other.test")
+        await otherServer.loadInitialRootIfNeeded()
+        XCTAssertEqual(otherServer.expandedPaths, ["src"], "Another server starts from the default expansion")
+
+        let otherWorkspace = try makeViewModel(client: makeListingClient(log: log), workspace: "/tmp/other")
+        await otherWorkspace.loadInitialRootIfNeeded()
+        XCTAssertEqual(otherWorkspace.expandedPaths, ["src"], "Another workspace on the same server starts from the default expansion")
+    }
+
+    @MainActor
+    func testPressDownPrefetchesTextFilesAndOpeningKeepsOnlyThatFile() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/file")
+            return apiTestJSONResponse(#"{"path": "README.md", "content": "hi"}"#, for: request)
+        }
+        let viewModel = try makeViewModel(client: client)
+
+        viewModel.prefetchFile(at: "logo.png")
+        XCTAssertNil(viewModel.prefetchedFile(at: "logo.png"), "Images are not fetched as text")
+        for path in ["report.pdf", "notes.rtf", "archive.zip"] {
+            viewModel.prefetchFile(at: path)
+            XCTAssertNil(viewModel.prefetchedFile(at: path), "\(path) opens in Quick Look or No Preview, never as text")
+        }
+
+        viewModel.prefetchFile(at: "notes.txt")
+        let stale = try XCTUnwrap(viewModel.prefetchedFile(at: "notes.txt"))
+        viewModel.prefetchFile(at: "README.md")
+        XCTAssertTrue(stale.isCancelled, "A newer press-down replaces the older prefetch")
+        XCTAssertNil(viewModel.prefetchedFile(at: "notes.txt"))
+
+        let handedOver = try XCTUnwrap(viewModel.takePrefetch(for: "README.md"))
+        let file = try await handedOver.value
+        XCTAssertEqual(file.content, "hi")
+        XCTAssertNil(viewModel.prefetchedFile(at: "README.md"), "A handed-over prefetch leaves the table")
+
+        viewModel.prefetchFile(at: "README.md")
+        let fresh = try XCTUnwrap(viewModel.prefetchedFile(at: "README.md"))
+        XCTAssertNotEqual(fresh, handedOver, "Reopening the same file starts a new fetch instead of reusing the old response")
+        _ = try await fresh.value
+    }
+
+    @MainActor
+    func testStaleRootListingNeverOverwritesANewerOne() async throws {
+        func listing(_ name: String) -> BotJSON {
+            .object(["path": .string("."), "entries": .array([.object(["name": .string(name), "path": .string(name), "type": .string("file")])])])
+        }
+        var requests = 0
+        let configuration = HermesHostFixture.configuration { _ in
+            requests += 1
+            return requests == 1 ? .park : .json(200, listing("new.txt"))
+        }
+        let held = expectation(description: "the first root listing is held")
+        HermesHostFixture.onPark = { held.fulfill() }
+        let server = try XCTUnwrap(URL(string: "https://example.test"))
+        let viewModel = try makeViewModel(client: APIClient(baseURL: server, session: URLSession(configuration: configuration)))
+
+        let slowLoad = Task { await viewModel.loadInitialRootIfNeeded() }
+        await fulfillment(of: [held], timeout: 5)
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.tree.rootNodes.map(\.name), ["new.txt"])
+
+        HermesHostFixture.releaseParked(.json(200, listing("old.txt")))
+        await slowLoad.value
+
+        XCTAssertEqual(viewModel.tree.rootNodes.map(\.name), ["new.txt"])
+        XCTAssertFalse(viewModel.isLoadingRoot)
+    }
+
+    @MainActor
+    func testCancelledRootRequestDoesNotSurfaceAnErrorAndLoadsAgain() async throws {
+        let log = RequestLog()
+        let client = makeClient { [self] request in
+            log.record(listedPath(in: request))
+            guard log.listedPaths.count > 1 else { throw URLError(.cancelled) }
+            return apiTestJSONResponse(#"{"path": ".", "entries": []}"#, for: request)
+        }
+        let viewModel = try makeViewModel(client: client)
+
+        await viewModel.loadInitialRootIfNeeded()
+
+        XCTAssertFalse(viewModel.isLoadingRoot)
+        XCTAssertNil(viewModel.errorMessage)
+
+        await viewModel.loadInitialRootIfNeeded()
+
+        XCTAssertTrue(viewModel.tree.isRootLoaded)
+    }
+
+    @MainActor
+    func testAHermesTreeOpensClosedAndNamesChildrenRelatively() async throws {
+        let cwd = HermesWorkspaceFileClientTests.cwd
+        let files = HermesWorkspaceFileClientTests.client { request in
+            switch HermesWorkspaceFileClientTests.queryPath(request) {
+            case cwd: HermesWorkspaceFileClientTests.listing(cwd, [("src", true), ("README.md", false)])
+            case cwd + "/src": HermesWorkspaceFileClientTests.listing(cwd + "/src", [("Chat", true), ("main.swift", false)])
+            default: nil
+            }
+        }
+        let viewModel = FileBrowserViewModel(files: files, defaults: defaults)
+
+        await viewModel.loadInitialRootIfNeeded()
+
+        XCTAssertEqual(HermesWorkspaceFileClientTests.fileRequests.map(HermesWorkspaceFileClientTests.queryPath), [cwd])
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), ["src", "README.md"])
+
+        await viewModel.toggleDirectory("src")
+
+        XCTAssertEqual(HermesWorkspaceFileClientTests.fileRequests.map(HermesWorkspaceFileClientTests.queryPath),
+                       [cwd, cwd + "/src"])
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), ["src", "src/Chat", "src/main.swift", "README.md"])
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    @MainActor
+    func testAMissingHermesFolderShowsItsStateAndAMissingSubfolderFailsItsRow() async throws {
+        let cwd = HermesWorkspaceFileClientTests.cwd
+        let rootGone = RequestLog()
+        let missing = HermesHostFixture.Reply.json(200, .object(["entries": .array([]), "error": .string("ENOENT")]))
+        let files = HermesWorkspaceFileClientTests.client { request in
+            switch HermesWorkspaceFileClientTests.queryPath(request) {
+            case cwd: rootGone.shouldFail(cwd) ? missing : HermesWorkspaceFileClientTests.listing(cwd, [("src", true)])
+            case cwd + "/src": missing
+            default: nil
+            }
+        }
+        let viewModel = FileBrowserViewModel(files: files, defaults: defaults)
+
+        await viewModel.loadInitialRootIfNeeded()
+        await viewModel.toggleDirectory("src")
+
+        XCTAssertEqual(viewModel.loadFailure(for: "src"), "This folder is no longer on the server.")
+        XCTAssertNil(viewModel.errorMessage, "A missing subfolder is not the root's failure")
+
+        rootGone.setFailing([cwd])
+        await viewModel.refresh()
+
+        XCTAssertEqual(viewModel.errorMessage, "This folder is no longer on the server.")
+        XCTAssertFalse(viewModel.tree.isRootLoaded, "No rows from the folder that is gone")
+    }
+
+    @MainActor
+    func testAFirstListingInFlightWhenTheFolderDisappearsNeverLands() async throws {
+        let cwd = HermesWorkspaceFileClientTests.cwd
+        let parked = expectation(description: "src's first listing is in flight")
+        HermesHostFixture.onPark = { parked.fulfill() }
+        var rootIsGone = false
+        var srcParks = true
+        let files = HermesWorkspaceFileClientTests.client { request in
+            switch HermesWorkspaceFileClientTests.queryPath(request) {
+            case cwd: return rootIsGone ? .json(200, .object(["entries": .array([]), "error": .string("ENOENT")]))
+                : HermesWorkspaceFileClientTests.listing(cwd, [("src", true)])
+            case cwd + "/src": return srcParks ? .park : HermesWorkspaceFileClientTests.listing(cwd + "/src", [("new.swift", false)])
+            default: return nil
+            }
+        }
+        FileTreeExpansionStore(scope: files.scope, defaults: defaults).save([])
+        let viewModel = FileBrowserViewModel(files: files, defaults: defaults)
+        await viewModel.loadInitialRootIfNeeded()
+        let staleOpen = Task { await viewModel.toggleDirectory("src") }
+        await fulfillment(of: [parked], timeout: 5)
+        await viewModel.toggleDirectory("src")
+
+        HermesHostFixture.script { rootIsGone = true }
+        await viewModel.refresh()
+        HermesHostFixture.script { rootIsGone = false; srcParks = false }
+        await viewModel.refresh()
+        HermesHostFixture.releaseParked(HermesWorkspaceFileClientTests.listing(cwd + "/src", [("old.swift", false)]))
+        await staleOpen.value
+
+        XCTAssertFalse(viewModel.tree.isLoaded("src"), "The listing from before the folder disappeared is stale")
+        await viewModel.toggleDirectory("src")
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), ["src", "src/new.swift"])
+    }
+
+    @MainActor
+    func testAFolderChangeDropsTheOldTreeAndAStaleListing() async throws {
+        let old = HermesWorkspaceFileClientTests.cwd
+        let new = "/Users/agent/projects/moved"
+        let parked = expectation(description: "the old folder's src listing is in flight")
+        HermesHostFixture.onPark = { parked.fulfill() }
+        let script: (URLRequest) -> HermesHostFixture.Reply? = { request in
+            if request.url?.path == "/api/fs/read-text" { return .json(200, .object(["text": .string("hi")])) }
+            switch HermesWorkspaceFileClientTests.queryPath(request) {
+            case old: return HermesWorkspaceFileClientTests.listing(old, [("src", true), ("notes.txt", false)])
+            case old + "/src": return .park
+            case new: return HermesWorkspaceFileClientTests.listing(new, [("src", true)])
+            case new + "/src": return HermesWorkspaceFileClientTests.listing(new + "/src", [("new.swift", false)])
+            default: return nil
+            }
+        }
+        let oldFiles = HermesWorkspaceFileClientTests.client(script)
+        let newFiles = HermesWorkspaceFileClientTests.client(context: HermesWorkspaceFileClientTests.context(cwd: new), script)
+        FileTreeExpansionStore(scope: oldFiles.scope, defaults: defaults).save([])
+        FileTreeExpansionStore(scope: newFiles.scope, defaults: defaults).save([])
+        let viewModel = FileBrowserViewModel(files: oldFiles, defaults: defaults)
+        await viewModel.loadInitialRootIfNeeded()
+        viewModel.prefetchFile(at: "notes.txt")
+        let prefetch = try XCTUnwrap(viewModel.prefetchedFile(at: "notes.txt"))
+        let staleOpen = Task { await viewModel.toggleDirectory("src") }
+        await fulfillment(of: [parked], timeout: 5)
+
+        await viewModel.switchWorkspace(to: newFiles)
+        HermesHostFixture.releaseParked(HermesWorkspaceFileClientTests.listing(old + "/src", [("old.swift", false)]))
+        await staleOpen.value
+
+        XCTAssertTrue(prefetch.isCancelled)
+        XCTAssertNil(viewModel.prefetchedFile(at: "notes.txt"))
+        XCTAssertEqual(viewModel.expandedPaths, [], "The new folder's own expansion, not the old one's")
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), ["src"])
+        XCTAssertFalse(viewModel.tree.isLoaded("src"), "The old folder's src listing is stale")
+        XCTAssertFalse(viewModel.isLoading("src"))
+
+        await viewModel.toggleDirectory("src")
+        XCTAssertEqual(viewModel.visibleNodes(matching: "").map(\.node.path), ["src", "src/new.swift"])
+    }
+
+    @MainActor
+    func testHermesExpansionIsKeptPerServerProfileAndSession() async throws {
+        let cwd = HermesWorkspaceFileClientTests.cwd
+        let script: (URLRequest) -> HermesHostFixture.Reply? = { request in
+            guard request.url?.path == "/api/fs/list" else { return nil }
+            return HermesWorkspaceFileClientTests.queryPath(request) == cwd
+                ? HermesWorkspaceFileClientTests.listing(cwd, [("src", true)]) : .json(200, .object(["entries": .array([])]))
+        }
+        let first = FileBrowserViewModel(files: HermesWorkspaceFileClientTests.client(script), defaults: defaults)
+        await first.loadInitialRootIfNeeded()
+        await first.toggleDirectory("src")
+        XCTAssertEqual(first.expandedPaths, ["src"])
+
+        let others = [
+            HermesWorkspaceFileClientTests.context(storedKey: "20261008_101600_def456"),
+            HermesWorkspaceFileClientTests.context(profile: "default"),
+            HermesWorkspaceFileClientTests.context(server: URL(string: "https://other.example")!)
+        ]
+        for context in others {
+            let other = FileBrowserViewModel(files: HermesWorkspaceFileClientTests.client(context: context, script), defaults: defaults)
+            await other.loadInitialRootIfNeeded()
+            XCTAssertEqual(other.expandedPaths, [], "\(context) starts with every folder closed")
+        }
+        let same = FileBrowserViewModel(files: HermesWorkspaceFileClientTests.client(script), defaults: defaults)
+        await same.loadInitialRootIfNeeded()
+        XCTAssertEqual(same.expandedPaths, ["src"], "The same chat and folder remembers its layout")
+    }
+
+    private func hit(_ path: String, isDirectory: Bool = false) -> ComposerFilePathSearch.Match {
+        ComposerFilePathSearch.Match(path: path, name: String(path.split(separator: "/").last ?? ""),
+                                     parentPath: ComposerFilePathSearch.Match.parentPath(of: path), isDirectory: isDirectory)
+    }
+
+    @MainActor
+    private func searchingViewModel() -> FileBrowserViewModel {
+        FileBrowserViewModel(files: nil, defaults: defaults, searchDebounce: {})
+    }
+
+    @MainActor
+    func testWorkspaceSearchSettlesOnTheLastQuery() async {
+        let viewModel = searchingViewModel()
+        let gate = QueryGate()
+        let started = expectation(description: "the older query is in flight")
+        let older = Task { @MainActor in
+            await viewModel.searchWorkspace("Sou", in: "scope") { _ in
+                started.fulfill()
+                await gate.wait()
+                return [self.hit("Sources/Old.swift")]
+            }
+        }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "Source", in: "scope", hiding: []), .searching)
+
+        await viewModel.searchWorkspace("Source", in: "scope") { [self] query in [hit("Sources/\(query).swift")] }
+        gate.open()
+        await older.value
+
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "Source", in: "scope", hiding: []),
+                       .found([hit("Sources/Source.swift")]))
+    }
+
+    @MainActor
+    func testShortAndPathShapedQueriesNeverAskTheHost() async {
+        let viewModel = searchingViewModel()
+        var asked: [String] = []
+        for query in ["S", "HermesMobile/Fe"] {
+            await viewModel.searchWorkspace(query, in: "scope") { asked.append($0); return [] }
+            XCTAssertNil(viewModel.workspaceSearchState(for: query, in: "scope", hiding: []), query)
+        }
+        XCTAssertEqual(asked, [])
+    }
+
+    @MainActor
+    func testSSHSearchKeepsLoadedMatchesWithoutClaimingToSearchUnopenedFolders() async {
+        let context = HermesWorkspaceFileClientTests.context(terminalBackend: nil)
+        let files = HermesWorkspaceFileClientTests.client(context: context) { request in
+            switch request.url?.path {
+            case "/api/config": return .json(200, .object(["terminal": .object(["backend": .string("ssh")])]))
+            case "/api/fs/list": return HermesWorkspaceFileClientTests.listing(context.cwd, [("Notes", true), ("report.txt", false)])
+            default: return nil
+            }
+        }
+        let viewModel = FileBrowserViewModel(files: files, defaults: defaults, searchDebounce: {})
+        await viewModel.loadInitialRootIfNeeded()
+
+        await viewModel.searchWorkspace("report", in: files.scope) { _ in
+            XCTFail("The gateway returns empty completions for SSH folders")
+            return []
+        }
+
+        let shown = viewModel.visibleNodes(matching: "report")
+        XCTAssertEqual(shown.map(\.node.path), ["report.txt"])
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "report", in: files.scope, hiding: shown), .openFoldersOnly)
+    }
+
+    @MainActor
+    func testAFailedWorkspaceSearchIsUnavailableNotEmpty() async {
+        let viewModel = searchingViewModel()
+
+        await viewModel.searchWorkspace("GitDiff", in: "scope") { _ in throw URLError(.notConnectedToInternet) }
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "GitDiff", in: "scope", hiding: []), .unavailable)
+
+        await viewModel.searchWorkspace("GitDiff", in: "scope") { _ in [] }
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "GitDiff", in: "scope", hiding: []), .found([]))
+    }
+
+    @MainActor
+    func testWorkspaceHitsAreFilesTheTreeDoesNotShow() async throws {
+        let viewModel = FileBrowserViewModel(files: WebUIWorkspaceFileClient(session: try session(), server: try XCTUnwrap(URL(string: "https://example.test")),
+                                                                             apiClient: makeListingClient(log: RequestLog())),
+                                             defaults: defaults, searchDebounce: {})
+        await viewModel.loadInitialRootIfNeeded()
+        await viewModel.toggleDirectory("src/Chat")
+        let shown = viewModel.visibleNodes(matching: "Chat")
+
+        await viewModel.searchWorkspace("Chat", in: "scope") { [self] _ in
+            [hit("src/Chat", isDirectory: true), hit("src/Chat/ChatView.swift"), hit("docs/Chat Notes.md")]
+        }
+
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "Chat", in: "scope", hiding: shown), .found([hit("docs/Chat Notes.md")]))
+    }
+
+    @MainActor
+    func testAnotherWorkspacesAnswerNeverShows() async {
+        let viewModel = searchingViewModel()
+        await viewModel.searchWorkspace("GitDiff", in: "old") { [self] _ in [hit("GitDiff.swift")] }
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "GitDiff", in: "old", hiding: []), .found([hit("GitDiff.swift")]))
+
+        XCTAssertEqual(viewModel.workspaceSearchState(for: "GitDiff", in: "new", hiding: []), .searching)
+    }
+
+    @MainActor
+    func testOpeningAWorkspaceHitListsNoFolders() async throws {
+        let log = RequestLog()
+        try saveWebUIExpansion([])
+        let viewModel = try makeViewModel(client: makeListingClient(log: log))
+        await viewModel.loadInitialRootIfNeeded()
+        viewModel.prefetchFile(at: "README.md")
+        let prefetch = try XCTUnwrap(viewModel.prefetchedFile(at: "README.md"))
+
+        let node = try XCTUnwrap(viewModel.openWorkspaceHit(hit("src/Chat/ChatView.swift")))
+
+        XCTAssertEqual(node.entry.path, "src/Chat/ChatView.swift")
+        XCTAssertFalse(node.isDirectory)
+        XCTAssertTrue(prefetch.isCancelled)
+        XCTAssertEqual(viewModel.expandedPaths, [])
+        XCTAssertEqual(log.listedPaths, ["."])
+    }
+
+    @MainActor
+    func testWorkspaceHitPreviewLoadsAndCopiesTheExactPath() async throws {
+        let path = " report.txt "
+        let client = makeClient { [self] request in
+            XCTAssertEqual(request.url?.path, "/api/file")
+            XCTAssertEqual(listedPath(in: request), path)
+            return apiTestJSONResponse(#"{"content":"Selected file"}"#, for: request)
+        }
+        let files = WebUIWorkspaceFileClient(sessionID: "s1", workspace: "/tmp/ws",
+                                             server: try XCTUnwrap(URL(string: "https://example.test")), apiClient: client)
+        let browser = FileBrowserViewModel(files: files, defaults: defaults)
+        let node = try XCTUnwrap(browser.openWorkspaceHit(hit(path)))
+        let preview = FilePreviewViewModel(files: files, path: try XCTUnwrap(node.entry.path))
+
+        XCTAssertEqual(preview.copyablePath, path)
+        await preview.load()
+        guard case .text(let file) = preview.preview else { return XCTFail("Expected a text preview") }
+        XCTAssertEqual(file.content, "Selected file")
+    }
+}

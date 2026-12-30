@@ -1,0 +1,145 @@
+import XCTest
+@testable import HermesMobile
+
+final class MarkdownDiffFormatterTests: XCTestCase {
+    private func kinds(_ code: String) -> [MarkdownDiffLineKind] {
+        MarkdownDiffFormatter.parse(code).lines.map(\.kind)
+    }
+
+    func testMultiFileGitDiffCountsDashedLinesInsideCountedHunks() {
+        let document = MarkdownDiffFormatter.parse("""
+        diff --git a/Sources/Store/SessionStore.swift b/Sources/Store/SessionStore.swift
+        index 3f2a9c1..8b41d07 100644
+        --- a/Sources/Store/SessionStore.swift
+        +++ b/Sources/Store/SessionStore.swift
+        @@ -41,8 +41,11 @@ final class SessionStore {
+             func pinned(for server: ServerID) -> [Session] {
+        -        sessions.filter { $0.isPinned }
+        +        sessions
+        +            .filter { $0.serverID == server && $0.isPinned }
+        +            .sorted { $0.updatedAt > $1.updatedAt }
+             }
+
+             func archive(_ id: Session.ID) async throws {
+        -        try await client.send(.archive(id))
+        +        let result = try await client.send(.archive(id))
+        +        guard result.ok else { throw StoreError.rejected }
+                 cache.remove(id)
+             }
+        diff --git a/db/migrations/0042_sessions.sql b/db/migrations/0042_sessions.sql
+        index 91ce0aa..c07d2f4 100644
+        --- a/db/migrations/0042_sessions.sql
+        +++ b/db/migrations/0042_sessions.sql
+        @@ -3,6 +3,6 @@ CREATE TABLE sessions (
+           server_id TEXT NOT NULL,
+           pinned INTEGER NOT NULL DEFAULT 0,
+           updated_at INTEGER NOT NULL
+         );
+        --- TODO: drop after 2.4
+        -CREATE INDEX sessions_pinned ON sessions (pinned);
+        +CREATE INDEX sessions_server_pinned
+        +  ON sessions (server_id, pinned, updated_at DESC);
+        """)
+
+        XCTAssertEqual(document.additions, 7)
+        XCTAssertEqual(document.deletions, 4)
+        XCTAssertEqual(document.lines.filter { $0.kind == .fileHeader }.count, 8)
+        XCTAssertEqual(document.lines.first { $0.text.hasPrefix("--- TODO") }?.kind, .removed)
+        XCTAssertEqual(document.lines[11].kind, .context, "a trimmed blank context line")
+    }
+
+    func testOmittedHunkCountMeansOneLine() {
+        XCTAssertEqual(kinds("""
+        @@ -1 +1 @@
+        -a
+        +b
+        --- a/next
+        """), [.hunk, .removed, .added, .fileHeader])
+    }
+
+    func testMaximalHunkCountsDoNotOverflow() {
+        XCTAssertEqual(kinds("""
+        @@ -1,9223372036854775807 +1,9223372036854775807 @@
+        -a
+        +b
+        --- c
+        """), [.hunk, .removed, .added, .removed])
+    }
+
+    func testBareHunkHeaderFallsBackToPrefixRules() {
+        let document = MarkdownDiffFormatter.parse("""
+        --- a/x
+        +++ b/x
+        @@
+         context
+        -removed
+        +added
+        --- a/y
+        +++ b/y
+        @@
+        -- sql comment
+        +new
+        """)
+
+        XCTAssertEqual(document.lines.map(\.kind), [
+            .fileHeader, .fileHeader, .hunk, .context, .removed, .added,
+            .fileHeader, .fileHeader, .hunk, .removed, .added
+        ])
+        XCTAssertEqual(document.additions, 2)
+        XCTAssertEqual(document.deletions, 2)
+    }
+
+    func testNoNewlineMarkerCountsTowardNeitherSide() {
+        let document = MarkdownDiffFormatter.parse("""
+        @@ -1 +1 @@
+        -old
+        \\ No newline at end of file
+        +new
+        \\ No newline at end of file
+        """)
+
+        XCTAssertEqual(document.lines.map(\.kind), [.hunk, .removed, .note, .added, .note])
+        XCTAssertEqual(document.additions, 1)
+        XCTAssertEqual(document.deletions, 1)
+    }
+
+    func testCRLFInputSplitsIntoLinesWithoutCarriageReturns() {
+        let document = MarkdownDiffFormatter.parse("@@ -1 +1 @@\r\n-a\r\n+b")
+
+        XCTAssertEqual(document.lines.map(\.kind), [.hunk, .removed, .added])
+        XCTAssertEqual(document.lines.map(\.text), ["@@ -1 +1 @@", "-a", "+b"])
+    }
+
+    func testDocumentStylesOnlySettledDiffFencesWithinSizeGuards() {
+        let diff = "@@ -1 +1 @@\n-a\n+b"
+
+        XCTAssertNotNil(MarkdownDiffFormatter.document(for: diff, language: "diff", isStreaming: false))
+        XCTAssertNotNil(MarkdownDiffFormatter.document(for: diff, language: "Patch", isStreaming: false))
+        XCTAssertNil(MarkdownDiffFormatter.document(for: diff, language: "diff", isStreaming: true))
+        XCTAssertNil(MarkdownDiffFormatter.document(for: diff, language: "swift", isStreaming: false))
+        XCTAssertNil(MarkdownDiffFormatter.document(for: diff, language: nil, isStreaming: false))
+
+        let tooManyLines = Array(repeating: "+x", count: MarkdownHighlightPolicy.maxHighlightedCodeLineCount + 1)
+            .joined(separator: "\n")
+        XCTAssertNil(MarkdownDiffFormatter.document(for: tooManyLines, language: "diff", isStreaming: false))
+
+        let longLine = "+" + String(repeating: "x", count: MarkdownHighlightPolicy.maxHighlightedCodeLineLength)
+        XCTAssertNil(MarkdownDiffFormatter.document(for: longLine, language: "diff", isStreaming: false))
+    }
+
+    func testLongDiffCollapsesToTheFirstEightyLinesUntilExpanded() {
+        let long = MarkdownDiffFormatter.parse(
+            Array(repeating: "+x", count: MarkdownDiffFormatter.collapsedLineLimit + 1).joined(separator: "\n")
+        )
+        XCTAssertTrue(long.isCollapsible)
+        XCTAssertEqual(long.visibleLines(showingAll: false).count, 80)
+        XCTAssertEqual(long.visibleLines(showingAll: true).count, 81)
+        XCTAssertEqual(long.additions, 81, "counts cover every line, not just the visible ones")
+
+        let short = MarkdownDiffFormatter.parse(
+            Array(repeating: "+x", count: MarkdownDiffFormatter.collapsedLineLimit).joined(separator: "\n")
+        )
+        XCTAssertFalse(short.isCollapsible)
+        XCTAssertEqual(short.visibleLines(showingAll: false).count, 80)
+    }
+}

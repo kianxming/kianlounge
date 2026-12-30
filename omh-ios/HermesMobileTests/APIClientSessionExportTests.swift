@@ -1,0 +1,47 @@
+import XCTest
+@testable import HermesMobile
+
+final class APIClientSessionExportTests: APIClientTestCase {
+    func testExportSessionReturnsBytesAndHeaderDerivedFilename() async throws {
+        let html = Data("<html><body>hi</body></html>".utf8)
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/session/export")
+            XCTAssertEqual(request.url?.query, "session_id=abc-123&format=html")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertNil(request.httpBody)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "*/*")
+
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: [
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Disposition": "attachment; filename=\"hermes-abc-123.html\""
+                ]
+            )!
+            return (response, html)
+        }
+
+        let file = try await client.exportSession(id: "abc-123", format: .html, fallbackTitle: "Planning")
+
+        XCTAssertEqual(file.data, html)
+        XCTAssertEqual(file.filename, "hermes-abc-123.html")
+    }
+
+    func testFilenameComesFromTheHeaderThenTheTitleThenTheSession() {
+        let cases: [(header: String?, title: String?, format: SessionExportFormat, name: String)] = [
+            ("attachment; filename=export.json", nil, .json, "export.json"),
+            ("attachment; filename=\"../../etc/passwd\"", nil, .html, "passwd"),
+            (nil, "  Fix: build/CI \n pipeline  ", .html, "Fix build CI pipeline.html"),
+            ("inline", "   ", .json, "hermes-s1.json"),
+            (nil, String(repeating: "a", count: 200), .json, String(repeating: "a", count: 80) + ".json")
+        ]
+
+        for (header, title, format, name) in cases {
+            XCTAssertEqual(SessionExportFile.filename(
+                contentDisposition: header, fallbackTitle: title, sessionID: "s1", format: format
+            ), name)
+        }
+    }
+}

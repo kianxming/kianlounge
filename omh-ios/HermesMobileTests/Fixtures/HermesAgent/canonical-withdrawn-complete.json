@@ -1,0 +1,19 @@
+{
+  "captured_at" : "2026-12-08T21:30:34Z",
+  "hermes_agent_sha" : "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+  "reply" : {
+    "admission_id" : "1d9528a23e4346469b15ac1c2fa1b4f7",
+    "authority_epoch" : 1,
+    "payload" : {
+      "admission_id" : "1d9528a23e4346469b15ac1c2fa1b4f7",
+      "content" : "fixture-redacted",
+      "outcome" : "cancelled",
+      "text" : ""
+    },
+    "replay_epoch" : "77a08ae1186d4493a831f8dabba09236",
+    "seq" : 13,
+    "session_id" : "local-ebb8399ddf9111c011f620479d71fea9aefe658e76e351cb0eeec524bc9ba8df",
+    "type" : "message.complete"
+  },
+  "version" : "1.0.0"
+}

@@ -1,0 +1,213 @@
+import SwiftUI
+
+struct SettingsAboutPage: View {
+    let server: ServerAccount?
+
+    @State private var isShowingSupportDetails = false
+    @State private var troubleshootingFailure: NewChatWithContentError?
+    @State private var diagnostics = DiagnosticsModel()
+    @AppStorage(UsageReports.Keys.acceptedVersion) private var acceptedUsageVersion: Int?
+
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? String(localized: "Unknown")
+    }
+
+    private var appBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? String(localized: "Unknown")
+    }
+
+    var body: some View {
+        let report = SupportReport(server: server)
+        AppList {
+            Section {
+                LabeledContent(String(localized: "Version"), value: Self.appVersion)
+                LabeledContent(String(localized: "Build"), value: appBuild)
+            }
+            .id(SettingsTarget.version)
+
+            Section {
+                if server?.kind == .hermes {
+                    Button {
+                        troubleshoot()
+                    } label: {
+                        SettingsLabel(title: String(localized: "Troubleshoot with Hermes"), systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    .foregroundStyle(.appPrimary)
+                    .accessibilityHint(String(localized: "Opens a new chat with your support details for you to review before sending."))
+                }
+                Button {
+                    isShowingSupportDetails = true
+                } label: {
+                    SettingsLabel(title: String(localized: "Copy Support Details"), systemImage: "doc.on.doc")
+                }
+                .foregroundStyle(.appPrimary)
+                NavigationLink {
+                    SettingsDiagnosticsPage(model: diagnostics)
+                } label: {
+                    LabeledContent {
+                        if let count = diagnostics.entries?.count, count > 0 {
+                            Text(count, format: .number)
+                        }
+                    } label: {
+                        SettingsLabel(title: String(localized: "Diagnostics"), systemImage: "stethoscope")
+                    }
+                }
+                SettingsExternalLink(
+                    title: String(localized: "Report a Problem"),
+                    systemImage: "ladybug",
+                    destination: report.issueURL,
+                    accessibilityLabel: String(localized: "Report a Problem, opens in browser")
+                )
+            } header: {
+                Text("Troubleshooting")
+            }
+            .id(SettingsTarget.diagnostics)
+
+            Section {
+                SettingsExternalLink(title: String(localized: "Privacy Policy"), systemImage: "hand.raised", destination: AppConfig.privacyPolicyURL)
+                NavigationLink {
+                    SettingsUsageReportsPage()
+                } label: {
+                    LabeledContent {
+                        Text(acceptedUsageVersion != nil ? String(localized: "On") : String(localized: "Off"))
+                    } label: {
+                        SettingsLabel(title: String(localized: "Usage Reports"), systemImage: "chart.bar")
+                    }
+                }
+                SettingsExternalLink(title: String(localized: "Support"), systemImage: "questionmark.circle", destination: AppConfig.supportURL)
+            }
+            .id(SettingsTarget.support)
+
+            Section {
+                Group {
+                    SettingsExternalLink(
+                        title: String(localized: "Become a supporter"),
+                        systemImage: "heart",
+                        destination: AppConfig.membershipURL,
+                        accessibilityLabel: String(localized: "Become a supporter, opens in browser")
+                    )
+                    SettingsExternalLink(
+                        title: String(localized: "Buy Uzi a coffee"),
+                        systemImage: "cup.and.saucer",
+                        destination: AppConfig.tipURL,
+                        accessibilityLabel: String(localized: "Buy Uzi a coffee, opens in browser")
+                    )
+                }
+                .environment(\.openURL, OpenURLAction { url in
+                    SessionListCardState(card: .tip, defaults: .standard).recordLinkOpened()
+                    return .systemAction(url)
+                })
+
+                SettingsExternalLink(
+                    title: String(localized: "Rate Hermex"),
+                    systemImage: "star",
+                    destination: AppConfig.writeReviewURL,
+                    accessibilityLabel: String(localized: "Rate Hermex, opens the App Store")
+                )
+
+                SettingsExternalLink(
+                    title: String(localized: "Star on GitHub"),
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    destination: AppConfig.repositoryURL,
+                    accessibilityLabel: String(localized: "Star on GitHub, opens GitHub")
+                )
+                .environment(\.openURL, OpenURLAction { url in
+                    SessionListCardState(card: .star, defaults: .standard).recordLinkOpened()
+                    return .systemAction(url)
+                })
+            }
+
+            Section {
+                NavigationLink {
+                    SettingsAcknowledgementsPage()
+                } label: {
+                    SettingsLabel(title: String(localized: "Acknowledgements"), systemImage: "doc.text")
+                }
+            }
+            .id(SettingsTarget.acknowledgements)
+        }
+        .settingsPage(String(localized: "About Hermex"))
+        .task { await diagnostics.observe() }
+        .sheet(isPresented: $isShowingSupportDetails) {
+            SupportDetailsSheet(text: report.text)
+        }
+        .troubleshootingFailureAlert($troubleshootingFailure)
+    }
+
+    private func troubleshoot() {
+        guard let server, let url = URL(string: server.id) else { return }
+        do {
+            try AppIntentRouter.shared.openNewChat(prefilling: SupportReport(server: server).troubleshootingPrompt,
+                                                   server: url, profile: nil, origin: .troubleshooting)
+        } catch {
+            troubleshootingFailure = error as? NewChatWithContentError ?? .storage
+        }
+    }
+}
+
+private struct SupportDetailsSheet: View {
+    let text: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            CopyableReportText(text: text, note: "Read this before you share it. It has no server address, name or credentials.")
+                .navigationTitle(String(localized: "Support Details"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Done")) { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    func troubleshootingFailureAlert(_ failure: Binding<NewChatWithContentError?>) -> some View {
+        alert(String(localized: "Troubleshooting Can’t Open"), isPresented: Binding(isPresenting: failure)) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        } message: {
+            if failure.wrappedValue == .tooManyWaiting {
+                Text("10 texts are already waiting to open. Open or discard them in Sessions, then try again.")
+            } else {
+                Text("Hermex couldn’t save the text. Try again.")
+            }
+        }
+    }
+}
+
+#if DEBUG
+struct SettingsDeveloperPage: View {
+    @AppStorage(UsageReports.Keys.debugForcesCard) private var forcesUsageReportsCard = false
+    @AppStorage(HermexPushUpdateOffers.debugForcesCardKey) private var forcesPluginUpdateCard = false
+
+    var body: some View {
+        AppList {
+            Section {
+                Button(String(localized: "Reset rating prompt state")) {
+                    RatingPromptState.shared.reset()
+                }
+
+                Toggle(isOn: Binding(get: { forcesUsageReportsCard }, set: { isOn in
+                    if isOn { UsageReports.shared.forgetAnswerForTesting() }
+                    forcesUsageReportsCard = isOn
+                })) {
+                    Text(verbatim: "Force usage reports card")
+                }
+
+                Toggle(isOn: $forcesPluginUpdateCard) {
+                    Text(verbatim: "Force plugin update card")
+                }
+
+                NavigationLink {
+                    ThemeGalleryView()
+                } label: {
+                    SettingsLabel(title: "Theme Gallery", systemImage: "paintpalette")
+                }
+            }
+        }
+        .settingsPage("Developer")
+    }
+}
+#endif

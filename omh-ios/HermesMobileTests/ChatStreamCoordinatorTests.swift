@@ -1,0 +1,1865 @@
+import Observation
+import SwiftData
+import XCTest
+@testable import HermesMobile
+
+final class ChatStreamCoordinatorTests: APIClientTestCase {
+    @MainActor
+    func testStartBuildsReplayURLAndStartsLiveActivity() throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        )
+
+        coordinator.start(streamID: "stream-123", replayAfterSeq: 4, recoveryState: .reconnecting)
+
+        let url = try XCTUnwrap(streamClient.startedURLs.first)
+        let query = apiTestQuery(url)
+        XCTAssertEqual(url.path, "/api/chat/stream")
+        XCTAssertEqual(query["stream_id"], "stream-123")
+        XCTAssertEqual(query["replay"], "1")
+        XCTAssertEqual(query["after_seq"], "4")
+        XCTAssertEqual(coordinator.activeStreamID, "stream-123")
+        XCTAssertEqual(coordinator.recoveryState, .reconnecting)
+        XCTAssertTrue(coordinator.isReplayConnection)
+        XCTAssertEqual(delegate.startMonitoringCount, 1)
+        XCTAssertEqual(liveActivityManager.starts, [
+            SpyLiveActivityManager.Start(
+                sessionID: "session-abc",
+                sessionTitle: "Planning",
+                streamID: "stream-123"
+            )
+        ])
+        XCTAssertEqual(liveActivityManager.servers, [URL(string: "https://example.test")!])
+    }
+
+    @MainActor
+    func testSessionLoadSeedsRunStartFromServerAndReEntryKeepsIt() throws {
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient)
+        let serverStart = Date().addingTimeInterval(-95)
+
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-123",
+            preparation: coordinator.prepareForSessionLoad(),
+            usedCacheFallback: false,
+            runStartedAt: serverStart
+        )
+
+        XCTAssertEqual(coordinator.activeStreamID, "stream-123")
+        XCTAssertEqual(coordinator.activeRunStartedAt, serverStart)
+
+        coordinator.start(streamID: "stream-123")
+        XCTAssertEqual(coordinator.activeRunStartedAt, serverStart)
+
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-123",
+            preparation: coordinator.prepareForSessionLoad(),
+            usedCacheFallback: false,
+            runStartedAt: serverStart
+        )
+        XCTAssertEqual(coordinator.activeRunStartedAt, serverStart)
+
+        streamClient.emit(.streamEnd)
+        let ending = try XCTUnwrap(coordinator.latestRunEnding)
+        XCTAssertEqual(ending.startedAt, serverStart)
+        XCTAssertEqual(ending.ending, .completed)
+    }
+
+    @MainActor
+    func testLiveActivityStartsFromTheSeededRunStartRatherThanNow() throws {
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(liveActivityManager: liveActivityManager, delegate: delegate)
+        let serverStart = Date().addingTimeInterval(-95)
+
+        coordinator.start(streamID: "stream-123", runStartedAt: serverStart)
+
+        XCTAssertEqual(liveActivityManager.startedAts, [serverStart])
+
+        let beforeUnseeded = Date()
+        coordinator.start(streamID: "stream-456")
+        let unseeded = try XCTUnwrap(liveActivityManager.startedAts.last)
+        XCTAssertGreaterThanOrEqual(unseeded, beforeUnseeded)
+        XCTAssertLessThanOrEqual(unseeded, Date())
+    }
+
+    @MainActor
+    func testRunStartFallsBackToDiscoveryAndNeverCountsFromTheFuture() throws {
+        let coordinator = makeCoordinator()
+
+        let beforeLoad = Date()
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-123",
+            preparation: coordinator.prepareForSessionLoad(),
+            usedCacheFallback: false
+        )
+        let discovered = try XCTUnwrap(coordinator.activeRunStartedAt)
+        XCTAssertGreaterThanOrEqual(discovered, beforeLoad)
+        XCTAssertLessThanOrEqual(discovered, Date())
+
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-123",
+            preparation: coordinator.prepareForSessionLoad(),
+            usedCacheFallback: false
+        )
+        XCTAssertEqual(coordinator.activeRunStartedAt, discovered)
+
+        coordinator.start(streamID: "stream-456", runStartedAt: Date().addingTimeInterval(600))
+        let clamped = try XCTUnwrap(coordinator.activeRunStartedAt)
+        XCTAssertLessThanOrEqual(clamped, Date())
+
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-456",
+            preparation: coordinator.prepareForSessionLoad(),
+            usedCacheFallback: false,
+            runStartedAt: Date().addingTimeInterval(600)
+        )
+        XCTAssertEqual(coordinator.activeRunStartedAt, clamped)
+    }
+
+    @MainActor
+    func testFreshSendSeedsRunStartFromChatStartResponse() throws {
+        let coordinator = makeCoordinator()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let sentAt = Date()
+
+        let response = try decoder.decode(ChatStartResponse.self, from: Data(#"""
+        {"stream_id": "stream-123", "session_id": "session-abc", "pending_started_at": 1700000000.5}
+        """#.utf8))
+        XCTAssertEqual(response.pendingStartedAt, 1_700_000_000.5)
+
+        coordinator.start(streamID: "stream-123", runStartedAt: response.runStartedAt(sentAt: sentAt))
+        XCTAssertEqual(coordinator.activeRunStartedAt, Date(timeIntervalSince1970: 1_700_000_000.5))
+
+        let withoutStart = try decoder.decode(
+            ChatStartResponse.self,
+            from: Data(#"{"stream_id": "stream-456"}"#.utf8)
+        )
+        XCTAssertNil(withoutStart.pendingStartedAt)
+
+        coordinator.start(streamID: "stream-456", runStartedAt: withoutStart.runStartedAt(sentAt: sentAt))
+        XCTAssertEqual(coordinator.activeRunStartedAt, sentAt)
+    }
+
+    @MainActor
+    func testSessionLoadPreparationBelongsOnlyToCapturedStreamRun() {
+        let coordinator = makeCoordinator()
+
+        coordinator.start(streamID: "stream-old")
+        let preparation = coordinator.prepareForSessionLoad()
+
+        XCTAssertTrue(coordinator.shouldPreserveLocalOptimisticMessages(
+            for: preparation,
+            loadedActiveStreamID: "stream-old"
+        ))
+        XCTAssertFalse(coordinator.shouldPreserveLocalOptimisticMessages(
+            for: preparation,
+            loadedActiveStreamID: nil
+        ))
+        XCTAssertFalse(coordinator.shouldPreserveLocalOptimisticMessages(
+            for: preparation,
+            loadedActiveStreamID: "stream-new"
+        ))
+
+        coordinator.start(streamID: "stream-old")
+
+        XCTAssertTrue(coordinator.shouldPreserveLocalOptimisticMessages(
+            for: preparation,
+            loadedActiveStreamID: "stream-old"
+        ))
+
+        coordinator.start(streamID: "stream-new")
+
+        XCTAssertFalse(coordinator.shouldPreserveLocalOptimisticMessages(
+            for: preparation,
+            loadedActiveStreamID: "stream-old"
+        ))
+    }
+
+    @MainActor
+    func testSuspendSavesLastEventStopsStreamAndMarksLiveActivityStale() throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        )
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.token("Partial answer."), lastEventID: "session-abc:7")
+        coordinator.suspendActiveStreamConnection()
+
+        XCTAssertEqual(coordinator.lastEventID, "session-abc:7")
+        XCTAssertTrue(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.stopCount, 1)
+        XCTAssertEqual(delegate.saveSnapshotCount, 1)
+        XCTAssertEqual(delegate.stopMonitoringClearPromptValues, [true])
+        XCTAssertEqual(liveActivityManager.markStaleCount, 1)
+    }
+
+    @MainActor
+    func testForegroundReconnectSnapshotWithoutCursorDoesNotReplayFromStart() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.restoresSnapshot = true
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+        delegate.onLoadMessages = {
+            let preparation = coordinator.prepareForSessionLoad()
+            coordinator.reconcileSessionLoad(
+                loadedActiveStreamID: "stream-123",
+                preparation: preparation,
+                usedCacheFallback: false
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        let query = apiTestQuery(try XCTUnwrap(streamClient.startedURLs.last))
+        XCTAssertNil(query["replay"])
+        XCTAssertNil(query["after_seq"])
+    }
+
+    @MainActor
+    func testSuccessfulReconnectConfirmsRecoveryAfterTransientStatusFailure() async {
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let delaySeconds = LockedBox<[TimeInterval]>([])
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            delegate: delegate,
+            reconnectDelay: { seconds in
+                delaySeconds.mutate { $0.append(seconds) }
+            }
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            if statusRequestCount.increment() == 1 {
+                throw URLError(.timedOut)
+            }
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertEqual(statusRequestCount.value, 2)
+        XCTAssertEqual(delaySeconds.value, [1])
+        XCTAssertEqual(delegate.recoveryErrors.count, 0)
+        XCTAssertEqual(delegate.confirmedRecoveryCount, 1)
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+    }
+
+    @MainActor
+    func testTransientFailureWaitsForNetworkWhenThePathDrops() async {
+        let isOnline = LockedBox(true)
+        let statusRequestCount = LockedBox(0)
+        let delaySeconds = LockedBox<[TimeInterval]>([])
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            delegate: delegate,
+            reconnectDelay: { seconds in
+                delaySeconds.mutate { $0.append(seconds) }
+            },
+            isOnline: isOnline
+        ) { request in
+            _ = statusRequestCount.increment()
+            isOnline.mutate { $0 = false }
+            throw URLError(.notConnectedToInternet)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertEqual(statusRequestCount.value, 1)
+        XCTAssertEqual(delaySeconds.value, [])
+        XCTAssertEqual(coordinator.recoveryState, .waitingForNetwork)
+        XCTAssertEqual(delegate.recoveryErrors, [])
+        XCTAssertTrue(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testNetworkReturnReconnectsSuspendedStreamOnce() async {
+        let isOnline = LockedBox(true)
+        let isServerReachable = LockedBox(false)
+        let statusRequestCount = LockedBox(0)
+        let reattachProbeStarted = expectation(description: "reattach status probe started")
+        let releaseReattachProbe = DispatchSemaphore(value: 0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            delegate: delegate,
+            isOnline: isOnline
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            _ = statusRequestCount.increment()
+            guard isServerReachable.value else { throw URLError(.cannotConnectToHost) }
+            reattachProbeStarted.fulfill()
+            releaseReattachProbe.wait()
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        await coordinator.reconnectIfNeeded()
+        XCTAssertEqual(statusRequestCount.value, 4)
+        XCTAssertEqual(delegate.recoveryErrors.count, 1)
+
+        isOnline.mutate { $0 = false }
+        await coordinator.networkPathDidChange()
+        XCTAssertEqual(statusRequestCount.value, 4)
+        XCTAssertEqual(coordinator.recoveryState, .waitingForNetwork)
+
+        isOnline.mutate { $0 = true }
+        isServerReachable.mutate { $0 = true }
+        let firstPathChange = Task { @MainActor in
+            await coordinator.networkPathDidChange()
+        }
+        await fulfillment(of: [reattachProbeStarted], timeout: 5)
+
+        let secondPathChangeStarted = expectation(description: "second path change started")
+        let secondPathChange = Task { @MainActor in
+            secondPathChangeStarted.fulfill()
+            await coordinator.networkPathDidChange()
+        }
+        await fulfillment(of: [secondPathChangeStarted], timeout: 5)
+
+        releaseReattachProbe.signal()
+        await firstPathChange.value
+        await secondPathChange.value
+
+        XCTAssertEqual(statusRequestCount.value, 5)
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+    }
+
+    @MainActor
+    func testReconnectKeepsRetryingAfterAnOutageOutlastsTheFirstRound() async {
+        let isTunnelDown = LockedBox(true)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            isTunnelDown.value
+                ? apiTestJSONResponse("{}", for: request, status: 530)
+                : apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        await coordinator.reconnectIfNeeded()
+        await coordinator.retryFailedReconnectIfNeeded(now: Date().addingTimeInterval(6))
+        XCTAssertTrue(coordinator.isConnectionSuspended)
+        XCTAssertEqual(delegate.recoveryErrors.count, 1)
+
+        isTunnelDown.mutate { $0 = false }
+        await coordinator.retryFailedReconnectIfNeeded(now: Date().addingTimeInterval(12))
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+    }
+
+    @MainActor
+    func testLeavingTheChatDuringAReconnectRoundStopsIt() async {
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        var leaveChat: () -> Void = {}
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            reconnectDelay: { _ in await MainActor.run { leaveChat() } }
+        ) { request in
+            statusRequestCount.increment() == 1
+                ? apiTestJSONResponse("{}", for: request, status: 530)
+                : apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        leaveChat = { [weak coordinator] in coordinator?.suspendActiveStreamConnection() }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        await coordinator.reconnectIfNeeded()
+        XCTAssertTrue(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.startedURLs.count, 1)
+
+        await coordinator.reconnectIfNeeded()
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testReconnectSurfacesNonTransientFailuresAfterOneProbe() async {
+        let cases: [(String, (URLRequest) throws -> (HTTPURLResponse, Data))] = [
+            ("unauthorized", { request in
+                apiTestJSONResponse(#"{"error":"nope"}"#, for: request, status: 401)
+            }),
+            ("decoding", { request in
+                apiTestJSONResponse("not-json", for: request)
+            }),
+            ("arbitrary404", { request in
+                apiTestJSONResponse(#"{"error":"endpoint not found"}"#, for: request, status: 404)
+            }),
+        ]
+
+        for (name, handler) in cases {
+            let statusRequestCount = LockedBox(0)
+            let delaySeconds = LockedBox<[TimeInterval]>([])
+            let streamClient = SpySSEStreamingClient()
+            let delegate = CoordinatorDelegateSpy()
+            let coordinator = makeCoordinator(
+                streamClient: streamClient,
+                delegate: delegate,
+                reconnectDelay: { seconds in
+                    delaySeconds.mutate { $0.append(seconds) }
+                }
+            ) { request in
+                XCTAssertEqual(request.url?.path, "/api/chat/stream/status", name)
+                _ = statusRequestCount.increment()
+                return try handler(request)
+            }
+
+            coordinator.start(streamID: "stream-123")
+            coordinator.suspendActiveStreamConnection()
+
+            await coordinator.reconnectIfNeeded()
+
+            XCTAssertEqual(statusRequestCount.value, 1, name)
+            XCTAssertEqual(delaySeconds.value, [], name)
+            XCTAssertEqual(delegate.recoveryErrors.count, 1, name)
+            XCTAssertEqual(delegate.confirmedRecoveryCount, 0, name)
+            XCTAssertTrue(coordinator.isConnectionSuspended, name)
+            XCTAssertEqual(streamClient.startedURLs.count, 1, name)
+        }
+    }
+
+    @MainActor
+    func testReconnectStopsDuringBackoffWhenStreamIsReplaced() async {
+        let statusRequestCount = LockedBox(0)
+        let enteredDelay = expectation(description: "entered reconnect backoff")
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            delegate: delegate,
+            reconnectDelay: { _ in
+                enteredDelay.fulfill()
+                // test-wait: holds the backoff until replacing the stream cancels it.
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            _ = statusRequestCount.increment()
+            throw URLError(.timedOut)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        let reconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        await fulfillment(of: [enteredDelay], timeout: 2)
+
+        coordinator.start(streamID: "stream-new")
+        await reconnect.value
+
+        XCTAssertEqual(statusRequestCount.value, 1)
+        XCTAssertEqual(delegate.recoveryErrors.count, 0)
+        XCTAssertEqual(delegate.confirmedRecoveryCount, 0)
+        XCTAssertEqual(coordinator.activeStreamID, "stream-new")
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testValidStreamActivityConfirmsRecovery() {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.token("Recovered response"))
+        streamClient.emit(.heartbeat)
+
+        XCTAssertEqual(delegate.confirmedRecoveryCount, 2)
+    }
+
+    @MainActor
+    func testConcurrentForegroundReconnectRequestsShareOneRecoveryAttempt() async {
+        let firstStatusStarted = expectation(description: "first stream status request started")
+        let releaseFirstStatus = DispatchSemaphore(value: 0)
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            if statusRequestCount.increment() == 1 {
+                firstStatusStarted.fulfill()
+                releaseFirstStatus.wait()
+            }
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        let firstReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        await fulfillment(of: [firstStatusStarted], timeout: 5)
+
+        let secondReconnectStarted = expectation(description: "second reconnect request started")
+        let secondReconnectReturned = LockedBox(0)
+        let secondReconnect = Task { @MainActor in
+            secondReconnectStarted.fulfill()
+            await coordinator.reconnectIfNeeded()
+            _ = secondReconnectReturned.increment()
+        }
+        await fulfillment(of: [secondReconnectStarted], timeout: 5)
+
+        XCTAssertEqual(statusRequestCount.value, 1)
+        XCTAssertEqual(secondReconnectReturned.value, 0)
+
+        releaseFirstStatus.signal()
+        await firstReconnect.value
+        await secondReconnect.value
+
+        XCTAssertEqual(secondReconnectReturned.value, 1)
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+    }
+
+    @MainActor
+    func testJoiningReconnectRepeatsInFlightNilContextLoadWithModelContext() async throws {
+        let firstLoadSuspended = expectation(description: "nil-context transcript load suspended")
+        let joiningReconnectStarted = expectation(description: "joining reconnect request started")
+        var releaseFirstLoad: CheckedContinuation<Void, Never>?
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            _ = statusRequestCount.increment()
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        delegate.onLoadMessages = {
+            guard delegate.loadMessagesCount == 1 else { return }
+            await withCheckedContinuation { continuation in
+                releaseFirstLoad = continuation
+                firstLoadSuspended.fulfill()
+            }
+        }
+        let modelContext = try makeModelContext()
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        let firstReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        await fulfillment(of: [firstLoadSuspended], timeout: 5)
+
+        let joiningReconnect = Task { @MainActor in
+            joiningReconnectStarted.fulfill()
+            await coordinator.reconnectIfNeeded(modelContext: modelContext)
+        }
+        await fulfillment(of: [joiningReconnectStarted], timeout: 5)
+
+        let continuation = try XCTUnwrap(releaseFirstLoad)
+        releaseFirstLoad = nil
+        continuation.resume()
+        await firstReconnect.value
+        await joiningReconnect.value
+
+        XCTAssertEqual(statusRequestCount.value, 1)
+        XCTAssertEqual(delegate.loadMessageReceivedModelContextValues, [false, true])
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+    }
+
+    @MainActor
+    func testForegroundReconnectDoesNotResumeSupersededSameStreamGeneration() async {
+        let firstStatusStarted = expectation(description: "first stream status request started")
+        let secondStatusStarted = expectation(description: "second stream status request started")
+        let releaseFirstStatus = DispatchSemaphore(value: 0)
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            let requestNumber = statusRequestCount.increment()
+            if requestNumber == 1 {
+                firstStatusStarted.fulfill()
+                releaseFirstStatus.wait()
+            } else if requestNumber == 2 {
+                secondStatusStarted.fulfill()
+            }
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        let firstReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        await fulfillment(of: [firstStatusStarted], timeout: 5)
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+        let secondReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        releaseFirstStatus.signal()
+        await fulfillment(of: [secondStatusStarted], timeout: 5)
+        await firstReconnect.value
+        await secondReconnect.value
+
+        XCTAssertEqual(statusRequestCount.value, 2)
+        XCTAssertEqual(streamClient.startedURLs.count, 3)
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testForegroundReconnectStartsNewRecoveryAfterSessionLoadReplacesStream() async {
+        let firstStatusStarted = expectation(description: "first stream status request started")
+        let secondStatusStarted = expectation(description: "second stream status request started")
+        let releaseFirstStatus = DispatchSemaphore(value: 0)
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            let requestNumber = statusRequestCount.increment()
+            if requestNumber == 1 {
+                firstStatusStarted.fulfill()
+                releaseFirstStatus.wait()
+            } else if requestNumber == 2 {
+                secondStatusStarted.fulfill()
+            }
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-new"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-old")
+        coordinator.suspendActiveStreamConnection()
+        let firstReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        await fulfillment(of: [firstStatusStarted], timeout: 5)
+
+        let preparation = coordinator.prepareForSessionLoad()
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-new",
+            preparation: preparation,
+            usedCacheFallback: false
+        )
+        let secondReconnect = Task { @MainActor in
+            await coordinator.reconnectIfNeeded()
+        }
+        releaseFirstStatus.signal()
+        await fulfillment(of: [secondStatusStarted], timeout: 5)
+        await firstReconnect.value
+        await secondReconnect.value
+
+        XCTAssertEqual(statusRequestCount.value, 2)
+        XCTAssertEqual(coordinator.activeStreamID, "stream-new")
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testForegroundReconnectActiveStreamDoesNotRestartAfterReplacementDuringLoad() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        delegate.onLoadMessages = {
+            coordinator.start(streamID: "stream-new")
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertEqual(coordinator.activeStreamID, "stream-new")
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+    }
+
+    @MainActor
+    func testForegroundReconnectInactiveReplayUsesRestoredEventID() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(
+                #"{"active": false, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.token("Partial answer."), lastEventID: "session-abc:9")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        let query = apiTestQuery(streamClient.startedURLs.last)
+        XCTAssertEqual(query["replay"], "1")
+        XCTAssertEqual(query["after_seq"], "9")
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testForegroundReconnectInactiveCompletedTranscriptFinishesStream() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        delegate.onLoadMessages = {
+            let preparation = coordinator.prepareForSessionLoad()
+            coordinator.reconcileSessionLoad(
+                loadedActiveStreamID: nil,
+                preparation: preparation,
+                usedCacheFallback: false
+            )
+            XCTAssertNil(coordinator.activeStreamID)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.streamID, "stream-123")
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.needsTranscriptRefresh, false)
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+        XCTAssertEqual(delegate.completedNeedsTranscriptRefreshValues, [false])
+        XCTAssertEqual(liveActivityManager.ends.last?.status, .complete)
+    }
+
+    @MainActor
+    func testForegroundReconnectInactiveWithoutAssistantFinalizesFailedAndEndsLiveActivity() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = false
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+        XCTAssertEqual(liveActivityManager.ends.last?.status, .failed)
+    }
+
+    @MainActor
+    func testRefreshTranscriptIfCompletedWithoutAssistantKeepsWaitingWithoutEndingLiveActivity() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = false
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+
+        await coordinator.refreshTranscriptIfCompleted(streamID: "stream-123")
+
+        XCTAssertEqual(coordinator.activeStreamID, "stream-123")
+        XCTAssertEqual(delegate.loadMessagesCount, 1)
+        XCTAssertTrue(liveActivityManager.ends.isEmpty)
+    }
+
+    @MainActor
+    func testRefreshTranscriptCompletionOwnsTeardownBeforeQueuedTerminalEventsArrive() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+
+        await coordinator.refreshTranscriptIfCompleted(streamID: "stream-123")
+        streamClient.emit(.streamEnd)
+        streamClient.emit(.transportError("connection closed"))
+
+        XCTAssertEqual(delegate.finishCount, 1)
+        XCTAssertEqual(delegate.drainQueueCount, 1)
+        XCTAssertEqual(delegate.refreshTitleCount, 1)
+        XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete])
+    }
+
+    @MainActor
+    func testRefreshTranscriptIfCompletedSkipsFinalizeWhenRunCompletesDuringLoad() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+        delegate.onLoadMessages = {
+            streamClient.emit(.done(DoneStreamEvent()))
+        }
+
+        coordinator.start(streamID: "stream-123")
+
+        await coordinator.refreshTranscriptIfCompleted(streamID: "stream-123")
+
+        XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete])
+        XCTAssertNil(coordinator.activeStreamID)
+    }
+
+    @MainActor
+    func testForegroundReconnectInactiveCompletedStreamDoesNotFinishReplacementAfterLoad() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+        delegate.onLoadMessages = {
+            coordinator.start(streamID: "stream-new")
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.suspendActiveStreamConnection()
+
+        await coordinator.reconnectIfNeeded()
+
+        XCTAssertEqual(coordinator.activeStreamID, "stream-new")
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+        XCTAssertTrue(delegate.completedNeedsTranscriptRefreshValues.isEmpty)
+        XCTAssertTrue(liveActivityManager.ends.isEmpty)
+    }
+
+    @MainActor
+    func testStaleDetectionWaitsForTransportQuietThresholdThenPollsStatus() async throws {
+        var statusRequests = 0
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            timing: ChatStreamCoordinatorTiming(
+                checkingInterval: 5,
+                reconnectInterval: 18,
+                runningToolReconnectInterval: 25,
+                statusPollCooldown: 4,
+                transportFreshInterval: 12
+            )
+        ) { request in
+            statusRequests += 1
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: start)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(4.9))
+        XCTAssertEqual(statusRequests, 0)
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(5.1))
+        XCTAssertEqual(statusRequests, 0)
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(12.1))
+        XCTAssertEqual(statusRequests, 1)
+        XCTAssertEqual(coordinator.recoveryState, .checking)
+    }
+
+    @MainActor
+    func testStaleRecoverySkipsProbesWhileOffline() async {
+        let isOnline = LockedBox(false)
+        let statusRequestCount = LockedBox(0)
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            isOnline: isOnline
+        ) { request in
+            _ = statusRequestCount.increment()
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: start)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(18.1))
+        XCTAssertEqual(statusRequestCount.value, 0)
+        XCTAssertEqual(coordinator.recoveryState, .waitingForNetwork)
+        XCTAssertEqual(streamClient.startedURLs.count, 1)
+
+        isOnline.mutate { $0 = true }
+        await coordinator.networkPathDidChange()
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(19))
+        XCTAssertEqual(statusRequestCount.value, 1)
+    }
+
+    @MainActor
+    func testHeartbeatKeepsSemanticallyQuietStreamOnOriginalConnection() async throws {
+        var statusRequests = 0
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            statusRequests += 1
+            return apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: Date().addingTimeInterval(-60))
+        streamClient.emit(.heartbeat)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: Date().addingTimeInterval(1))
+
+        XCTAssertEqual(statusRequests, 0)
+        XCTAssertEqual(streamClient.startedURLs.count, 1)
+        XCTAssertEqual(streamClient.stopCount, 0)
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+    }
+
+    @MainActor
+    func testHeartbeatDemotesCheckingStateToIdle() async throws {
+        var statusRequests = 0
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            statusRequests += 1
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: Date().addingTimeInterval(-13))
+
+        await coordinator.recoverStaleStreamIfNeeded(now: Date())
+        XCTAssertEqual(statusRequests, 1)
+        XCTAssertEqual(coordinator.recoveryState, .checking)
+
+        streamClient.emit(.heartbeat)
+
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+        XCTAssertEqual(streamClient.startedURLs.count, 1)
+        XCTAssertEqual(streamClient.stopCount, 0)
+    }
+
+    @MainActor
+    func testRecoveryStateNotifiesOnlyForTransitionsAndSkipsCheckingCooldownWrite() async {
+        var statusRequests = 0
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            timing: ChatStreamCoordinatorTiming(
+                checkingInterval: 5,
+                reconnectInterval: 18,
+                runningToolReconnectInterval: 25,
+                statusPollCooldown: 4,
+                transportFreshInterval: 12
+            )
+        ) { request in
+            statusRequests += 1
+            return apiTestJSONResponse(#"{"active": true, "stream_id": "stream-123"}"#, for: request)
+        }
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: start)
+
+        let enteredChecking = observedChanges(of: coordinator.recoveryState)
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(12.1))
+        XCTAssertEqual(enteredChecking.value, 1)
+        XCTAssertEqual(coordinator.recoveryState, .checking)
+        XCTAssertEqual(statusRequests, 1)
+
+        let cooldown = observedChanges(of: coordinator.recoveryState)
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(13))
+        XCTAssertEqual(cooldown.value, 0)
+        XCTAssertEqual(coordinator.recoveryState, .checking)
+        XCTAssertEqual(statusRequests, 1)
+
+        let returnedToIdle = observedChanges(of: coordinator.recoveryState)
+        coordinator.markProgress(now: start.addingTimeInterval(13))
+        XCTAssertEqual(returnedToIdle.value, 1)
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+    }
+
+    @MainActor
+    func testHeartbeatDuringForceReconnectStatusPollSkipsReconnect() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { streamClient.emit(.heartbeat) }
+            }
+            return apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: Date().addingTimeInterval(-19))
+
+        await coordinator.recoverStaleStreamIfNeeded(now: Date())
+
+        XCTAssertEqual(coordinator.recoveryState, .idle)
+        XCTAssertEqual(streamClient.startedURLs.count, 1)
+        XCTAssertEqual(streamClient.stopCount, 0)
+    }
+
+    @MainActor
+    func testHeartbeatDoesNotDemoteReconnectingState() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: Date().addingTimeInterval(-20))
+
+        await coordinator.recoverStaleStreamIfNeeded(now: Date())
+        XCTAssertEqual(coordinator.recoveryState, .reconnecting)
+
+        streamClient.emit(.heartbeat)
+
+        XCTAssertEqual(coordinator.recoveryState, .reconnecting)
+    }
+
+    @MainActor
+    func testSilentInitialConnectionReconnectsWhenStale() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        XCTAssertNil(coordinator.lastProgressDate)
+        let connectionStartedAt = try XCTUnwrap(coordinator.lastTransportActivityDate)
+
+        await coordinator.recoverStaleStreamIfNeeded(
+            now: connectionStartedAt.addingTimeInterval(18.1)
+        )
+
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+        XCTAssertEqual(streamClient.stopCount, 1)
+        XCTAssertEqual(coordinator.recoveryState, .reconnecting)
+    }
+
+    @MainActor
+    func testStaleRecoverySkipsFinalizeWhenRunCompletesDuringLoad() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate,
+            timing: ChatStreamCoordinatorTiming(
+                checkingInterval: 5,
+                reconnectInterval: 18,
+                runningToolReconnectInterval: 25,
+                statusPollCooldown: 4,
+                transportFreshInterval: 12
+            )
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+        delegate.onLoadMessages = {
+            streamClient.emit(.done(DoneStreamEvent()))
+        }
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: start)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(12.1))
+
+        XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete])
+        XCTAssertNil(coordinator.activeStreamID)
+    }
+
+    @MainActor
+    func testStaleRecoveryFinalizesInactiveStreamAndEndsLiveActivity() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        delegate.latestServerLoadHadAssistantResponseAfterLatestUser = true
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate,
+            timing: ChatStreamCoordinatorTiming(
+                checkingInterval: 5,
+                reconnectInterval: 18,
+                runningToolReconnectInterval: 25,
+                statusPollCooldown: 4,
+                transportFreshInterval: 12
+            )
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(#"{"active": false, "stream_id": "stream-123"}"#, for: request)
+        }
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+
+        coordinator.start(streamID: "stream-123")
+        coordinator.markProgress(now: start)
+
+        await coordinator.recoverStaleStreamIfNeeded(now: start.addingTimeInterval(12.1))
+
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertFalse(coordinator.isConnectionSuspended)
+        XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete])
+    }
+
+    @MainActor
+    func testTransportErrorOnLiveRunReconnectsFromLastEventCursor() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let liveActivityManager = SpyLiveActivityManager()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+
+        coordinator.start(streamID: "stream-123")
+        let reconnected = expectation(description: "the stream reconnected")
+        streamClient.onStart = { _ in reconnected.fulfill() }
+        streamClient.emit(.token("Partial answer."), lastEventID: "stream-123:4")
+        streamClient.emit(.transportError("lost connection"), lastEventID: "stream-123:4")
+
+        await fulfillment(of: [reconnected], timeout: 2)
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+
+        let query = apiTestQuery(streamClient.startedURLs.last)
+        XCTAssertEqual(query["replay"], "1")
+        XCTAssertEqual(query["after_seq"], "4")
+        XCTAssertTrue(coordinator.isReplayConnection)
+        XCTAssertEqual(delegate.saveSnapshotCount, 1)
+        XCTAssertEqual(liveActivityManager.markStaleCount, 1)
+    }
+
+    @MainActor
+    func testStreamDroppedDuringSessionLoadStillReconnects() async {
+        let streamClient = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: streamClient) { request in
+            apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+        coordinator.start(streamID: "stream-123")
+        let reconnected = expectation(description: "the stream reconnected")
+        streamClient.onStart = { _ in reconnected.fulfill() }
+
+        let preparation = coordinator.prepareForSessionLoad()
+        streamClient.emit(.transportError("lost connection"))
+        coordinator.reconcileSessionLoad(
+            loadedActiveStreamID: "stream-123",
+            preparation: preparation,
+            usedCacheFallback: false
+        )
+
+        await fulfillment(of: [reconnected], timeout: 2)
+        XCTAssertEqual(coordinator.activeStreamID, "stream-123")
+    }
+
+    @MainActor
+    func testStreamDroppedDuringSteerRefreshStillReconnects() async {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let statusRequestCount = LockedBox(0)
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            let isFirst = statusRequestCount.increment() == 1
+            return apiTestJSONResponse(
+                #"{"active": \#(!isFirst), "stream_id": "stream-123", "replay_available": true}"#,
+                for: request
+            )
+        }
+        delegate.onLoadMessages = {
+            guard delegate.loadMessagesCount == 1 else { return }
+            streamClient.emit(.transportError("lost connection"))
+        }
+        coordinator.start(streamID: "stream-123")
+        let reconnected = expectation(description: "the stream reconnected")
+        streamClient.onStart = { _ in reconnected.fulfill() }
+
+        await coordinator.refreshTranscriptIfCompleted(streamID: "stream-123")
+
+        await fulfillment(of: [reconnected], timeout: 2)
+        XCTAssertEqual(coordinator.activeStreamID, "stream-123")
+    }
+
+    @MainActor
+    func testSessionLoadAdoptingNewStreamDropsPreviousStreamCursor() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/stream/status")
+            return apiTestJSONResponse(
+                #"{"active": true, "stream_id": "stream-new", "replay_available": true}"#,
+                for: request
+            )
+        }
+        delegate.onLoadMessages = {
+            let preparation = coordinator.prepareForSessionLoad()
+            coordinator.reconcileSessionLoad(
+                loadedActiveStreamID: "stream-new",
+                preparation: preparation,
+                usedCacheFallback: false
+            )
+        }
+
+        coordinator.start(streamID: "stream-old")
+        streamClient.emit(.token("Old answer."), lastEventID: "stream-old:500")
+        coordinator.suspendActiveStreamConnection()
+        await delegate.onLoadMessages?()
+
+        XCTAssertNil(coordinator.lastEventID)
+
+        await coordinator.reconnectIfNeeded()
+
+        let query = apiTestQuery(streamClient.startedURLs.last)
+        XCTAssertEqual(query["stream_id"], "stream-new")
+        XCTAssertEqual(query["after_seq"], "0")
+    }
+
+    @MainActor
+    func testCancelDoesNotFinishReplacementStreamWhenResponseReturnsLate() async throws {
+        let cancelRequestStarted = expectation(description: "cancel request started")
+        let releaseCancelResponse = DispatchSemaphore(value: 0)
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/cancel")
+            cancelRequestStarted.fulfill()
+            _ = releaseCancelResponse.wait(timeout: .now() + 2)
+            return apiTestJSONResponse(#"{"ok": true}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-cancel")
+        let cancelTask = Task { @MainActor in
+            try await coordinator.cancelActiveStream()
+        }
+
+        await fulfillment(of: [cancelRequestStarted], timeout: 5)
+        coordinator.start(streamID: "stream-new")
+        releaseCancelResponse.signal()
+        let response = try await cancelTask.value
+
+        XCTAssertEqual(response?.ok, true)
+        XCTAssertEqual(coordinator.activeStreamID, "stream-new")
+        XCTAssertEqual(streamClient.startedURLs.count, 2)
+        XCTAssertTrue(liveActivityManager.ends.isEmpty)
+        XCTAssertEqual(delegate.finishCount, 0)
+    }
+
+    @MainActor
+    func testCompletionErrorAndCancelFinalizeLiveActivity() async throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        ) { request in
+            XCTAssertEqual(request.url?.path, "/api/chat/cancel")
+            return apiTestJSONResponse(#"{"ok": true}"#, for: request)
+        }
+
+        coordinator.start(streamID: "stream-complete")
+        streamClient.emit(.done(DoneStreamEvent()))
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertEqual(delegate.completedNeedsTranscriptRefreshValues, [true])
+        XCTAssertEqual(liveActivityManager.ends.last?.status, .complete)
+        XCTAssertEqual(coordinator.latestRunEnding?.ending, .completed)
+
+        coordinator.start(streamID: "stream-error")
+        XCTAssertNil(coordinator.latestRunEnding, "A new run clears the previous ending")
+        streamClient.emitMetering(tps: 12.25)
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.25)
+        streamClient.emit(.error("server failed"))
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+        XCTAssertEqual(delegate.errorMessages, ["server failed"])
+        XCTAssertEqual(liveActivityManager.ends.last?.status, .failed)
+        XCTAssertEqual(coordinator.latestRunEnding?.ending, .failed)
+
+        coordinator.start(streamID: "stream-cancel")
+        streamClient.emitMetering(tps: 24.5)
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 24.5)
+        let response = try await coordinator.cancelActiveStream()
+        XCTAssertEqual(response?.ok, true)
+        XCTAssertNil(coordinator.activeStreamID)
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+        XCTAssertEqual(liveActivityManager.ends.last?.status, .cancelled)
+        XCTAssertEqual(coordinator.latestRunEnding?.ending, .cancelled)
+
+        coordinator.start(streamID: "stream-after-cancel")
+        streamClient.emit(.done(DoneStreamEvent()))
+        XCTAssertEqual(coordinator.latestRunEnding?.ending, .completed, "The stop must not leak into the next run")
+    }
+
+    @MainActor
+    func testSuccessfulCompletionRetainsOwnerAndHydrationAcrossDuplicateDoneAndTeardown() {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+        coordinator.start(streamID: "owned-run")
+        XCTAssertNil(coordinator.successfulResponseCompletion)
+        streamClient.emit(.done(DoneStreamEvent()))
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.streamID, "owned-run")
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.needsTranscriptRefresh, true)
+        streamClient.emit(.done(DoneStreamEvent()))
+        XCTAssertEqual(delegate.donePayloads.count, 1, "duplicate done must not re-apply")
+        XCTAssertEqual(delegate.completedNeedsTranscriptRefreshValues.count, 1, "single finalize only")
+        streamClient.emit(.streamEnd)
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.streamID, "owned-run")
+        XCTAssertEqual(coordinator.successfulResponseCompletion?.needsTranscriptRefresh, true)
+        coordinator.start(streamID: "new-run")
+        XCTAssertNil(coordinator.successfulResponseCompletion)
+        streamClient.emit(.error("failed"))
+        XCTAssertNil(coordinator.successfulResponseCompletion)
+    }
+
+    @MainActor
+    func testLiveResponseSpeedAcceptsOnlyCurrentSessionExactReadingsAndClearsOnLifecycleChanges() {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-one")
+        streamClient.emitMetering(tps: 12.25)
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.25)
+
+        streamClient.emitMetering(tps: 99, session: "another-session")
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.25)
+
+        streamClient.emitMetering(tps: 12.25, estimated: true)
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+
+        streamClient.emitMetering(tps: 24.5)
+        _ = coordinator.prepareForSessionLoad()
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+
+        streamClient.emitMetering(tps: 24.5)
+        coordinator.start(streamID: "stream-two")
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+
+        streamClient.emitMetering(tps: 36.75)
+        streamClient.emit(.done(DoneStreamEvent(usage: usage(tokensPerSecond: 40.5))))
+
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+        XCTAssertEqual(delegate.donePayloads.last?.usage?.tokensPerSecond, 40.5)
+    }
+
+    @MainActor
+    func testLiveResponseSpeedClearsImmediatelyWhenTransportFails() {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-one")
+        streamClient.emitMetering(tps: 12.25)
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.25)
+
+        streamClient.emit(.transportError("Connection lost"))
+
+        XCTAssertNil(coordinator.liveTokensPerSecond)
+        XCTAssertTrue(coordinator.isConnectionSuspended)
+    }
+
+    @MainActor
+    func testLateMeteringAndLifecycleAfterDoneContinueTeardown() throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        )
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.done(DoneStreamEvent()))
+        XCTAssertTrue(coordinator.hasCompletedCurrentResponse)
+
+        streamClient.emitMetering(tps: 12.5)
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.5)
+
+        let duplicate = observedChanges(of: coordinator.liveTokensPerSecond)
+        streamClient.emitMetering(tps: 12.5)
+        XCTAssertEqual(duplicate.value, 0)
+
+        streamClient.emitMetering(tps: 99, session: "other-session")
+        XCTAssertEqual(coordinator.liveTokensPerSecond, 12.5, "foreign session metering ignored")
+
+        streamClient.emit(.streamEnd)
+
+        XCTAssertEqual(delegate.finishCount, 1)
+        XCTAssertFalse(coordinator.hasCompletedCurrentResponse, "finishStream resets for the next run")
+        XCTAssertEqual(liveActivityManager.ends.count, 1, "no duplicate end from a second finalize")
+
+        streamClient.emit(.error("late"))
+        streamClient.emit(.cancelled)
+        streamClient.emit(.streamEnd)
+
+        XCTAssertEqual(delegate.finishCount, 1, "teardown exactly once")
+        XCTAssertEqual(liveActivityManager.ends.count, 1)
+    }
+
+    @MainActor
+    func testTransportErrorAfterDoneStillFinishesExactlyOnce() throws {
+        let streamClient = SpySSEStreamingClient()
+        let liveActivityManager = SpyLiveActivityManager()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            delegate: delegate
+        )
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.done(DoneStreamEvent()))
+        streamClient.emit(.transportError("connection dropped"))
+
+        XCTAssertEqual(delegate.finishCount, 1, "transportError after done must not skip teardown")
+        XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete])
+        XCTAssertNil(coordinator.activeStreamID)
+
+        streamClient.emit(.streamEnd)
+        streamClient.emit(.cancelled)
+        XCTAssertEqual(delegate.finishCount, 1)
+    }
+
+    @MainActor
+    func testServerCloseAfterErrorOrCancelShowsNoTransportError() throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-error")
+        streamClient.emit(.error("server failed"))
+        streamClient.emit(.transportError("stream closed by server"))
+        XCTAssertEqual(delegate.errorMessages, ["server failed"])
+
+        coordinator.start(streamID: "stream-cancel")
+        streamClient.emit(.cancelled)
+        streamClient.emit(.transportError("stream closed by server"))
+        XCTAssertEqual(delegate.errorMessages, ["server failed"])
+        XCTAssertEqual(delegate.finishCount, 2)
+    }
+
+    @MainActor
+    func testTokenAfterStreamEndIsStillDroppedByTerminalFence() throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.done(DoneStreamEvent()))
+        streamClient.emit(.streamEnd)
+        XCTAssertEqual(delegate.finishCount, 1)
+
+        streamClient.emit(.token("Casual Greeting Exchange"))
+
+        XCTAssertEqual(delegate.tokens, [], "token after streamEnd must be dropped")
+    }
+
+    @MainActor
+    func testLateTitlePayloadReachesDelegateAfterDone() throws {
+        let streamClient = SpySSEStreamingClient()
+        let delegate = CoordinatorDelegateSpy()
+        let coordinator = makeCoordinator(streamClient: streamClient, delegate: delegate)
+
+        coordinator.start(streamID: "stream-123")
+        streamClient.emit(.done(DoneStreamEvent()))
+
+        streamClient.emit(.title(TitleStreamEvent(sessionId: "session-abc", title: "Casual Greeting Exchange")))
+
+        XCTAssertEqual(
+            delegate.titles.last?.title,
+            "Casual Greeting Exchange",
+            "late title must actually route to updateTitle (not silently dropped)"
+        )
+    }
+
+    @MainActor
+    func testAllContentEventsAreDroppedAfterCompletion() throws {
+        let cases: [(String, SSEEvent)] = [
+            ("token", .token("late")),
+            ("interimAssistant", .interimAssistant(InterimAssistantStreamEvent(text: "late"))),
+            ("reasoning", .reasoning("late")),
+            ("toolStarted", .toolStarted(ToolStreamEvent(name: "bash", preview: nil, args: nil, duration: nil, isError: false))),
+            ("toolCompleted", .toolCompleted(ToolStreamEvent(name: "bash", preview: nil, args: nil, duration: 0.1, isError: false)))
+        ]
+        for (name, event) in cases {
+            let streamClient = SpySSEStreamingClient()
+            let liveActivityManager = SpyLiveActivityManager()
+            let delegate = CoordinatorDelegateSpy()
+            let coordinator = makeCoordinator(
+                streamClient: streamClient,
+                liveActivityManager: liveActivityManager,
+                delegate: delegate
+            )
+
+            coordinator.start(streamID: "stream-123")
+            streamClient.emit(.done(DoneStreamEvent()))
+            streamClient.emit(event)
+
+            XCTAssertTrue(delegate.tokens.isEmpty, "\(name) after done leaked into transcript tokens")
+            XCTAssertTrue(delegate.interimPayloads.isEmpty, "\(name): interim projection must be empty")
+            XCTAssertTrue(delegate.reasoningTexts.isEmpty, "\(name): reasoning projection must be empty")
+            XCTAssertTrue(delegate.toolStartedPayloads.isEmpty, "\(name): tool-started projection must be empty")
+            XCTAssertTrue(delegate.toolCompletedPayloads.isEmpty, "\(name): tool-completed projection must be empty")
+            XCTAssertEqual(liveActivityManager.ends.map(\.status), [.complete], "\(name): exactly one complete end")
+        }
+    }
+
+    @MainActor
+    func testRatingCounterCountsCompletionOnceAndExcludesCancelledOrFailedResponses() throws {
+        let state = try makeRatingState()
+        let stream = SpySSEStreamingClient()
+        let coordinator = makeCoordinator(streamClient: stream, ratingPromptState: state)
+        coordinator.start(streamID: "complete")
+        stream.emit(.done(DoneStreamEvent()))
+        stream.emit(.done(DoneStreamEvent()))
+        stream.emit(.streamEnd)
+        stream.emit(.done(DoneStreamEvent()))
+        XCTAssertEqual(state.policy.completedResponses, 11)
+
+        for event in [SSEEvent.cancelled, .error("failed"), .streamEnd] {
+            coordinator.prepareForNewResponse()
+            coordinator.start(streamID: UUID().uuidString)
+            stream.emit(event)
+        }
+        XCTAssertEqual(state.policy.completedResponses, 11)
+        coordinator.prepareForNewResponse()
+        coordinator.start(streamID: "second-complete")
+        stream.emit(.done(DoneStreamEvent()))
+        XCTAssertEqual(state.policy.completedResponses, 12)
+    }
+
+    @MainActor
+    func testRatingStreamGuardIsServerScopedAndDoesNotRetainCoordinator() throws {
+        let state = try makeRatingState()
+        let server = URL(staticString: "https://example.test")
+        var coordinator: ChatStreamCoordinator? = makeCoordinator(ratingPromptState: state)
+        coordinator?.start(streamID: "running")
+        coordinator?.suspendActiveStreamConnection()
+        XCTAssertTrue(state.hasActiveStream(on: server), "Suspending transport does not finish the stream")
+        XCTAssertFalse(state.hasActiveStream(on: URL(staticString: "https://other.test")))
+        weak var weakCoordinator = coordinator
+        coordinator = nil
+        XCTAssertNil(weakCoordinator)
+        XCTAssertFalse(state.hasActiveStream(on: server))
+    }
+
+    @MainActor
+    func testRatingRequestRechecksCoordinatorAfterServerRefresh() async throws {
+        let state = try makeRatingState()
+        let coordinator = makeCoordinator(ratingPromptState: state)
+        await state.requestWhenQuiet(
+            moment: .foreground,
+            server: URL(staticString: "https://example.test"),
+            isSessionListVisible: { true },
+            loadSessions: {
+                coordinator.start(streamID: "started-during-fetch")
+                return []
+            },
+            request: { XCTFail("A newly active coordinator must suppress the request") }
+        )
+        XCTAssertNil(state.policy.lastRequestDate)
+    }
+
+    @MainActor
+    private func makeRatingState() throws -> RatingPromptState {
+        let suite = "ChatStreamRatingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Date().addingTimeInterval(-4 * RatingPromptPolicy.day), forKey: RatingPromptSettings.firstLaunchDateKey)
+        defaults.set(10, forKey: TipJar.completedResponseCountKey)
+        return RatingPromptState(defaults: defaults)
+    }
+
+    private func makeModelContext() throws -> ModelContext {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: CachedSession.self,
+            CachedMessage.self,
+            configurations: configuration
+        )
+        return ModelContext(container)
+    }
+
+    @MainActor
+    private func makeCoordinator(
+        streamClient: SpySSEStreamingClient? = nil,
+        liveActivityManager: SpyLiveActivityManager? = nil,
+        delegate: CoordinatorDelegateSpy? = nil,
+        timing: ChatStreamCoordinatorTiming = .standard,
+        ratingPromptState: RatingPromptState? = nil,
+        reconnectDelay: @escaping ChatStreamReconnectDelay = { _ in },
+        isOnline: LockedBox<Bool>? = nil,
+        handler: @escaping (URLRequest) throws -> (HTTPURLResponse, Data) = { request in
+            apiTestJSONResponse(#"{"active": true}"#, for: request)
+        }
+    ) -> ChatStreamCoordinator {
+        let streamClient = streamClient ?? SpySSEStreamingClient()
+        let liveActivityManager = liveActivityManager ?? SpyLiveActivityManager()
+        let delegate = delegate ?? CoordinatorDelegateSpy()
+        let coordinator = ChatStreamCoordinator(
+            client: makeClient(handler: handler),
+            streamClient: streamClient,
+            liveActivityManager: liveActivityManager,
+            showsLiveActivityResponseExcerpts: false,
+            timing: timing,
+            ratingPromptState: ratingPromptState ?? .shared,
+            reconnectDelay: reconnectDelay,
+            isNetworkAvailable: { isOnline?.value ?? true }
+        )
+        coordinator.attach(delegate: delegate)
+        return coordinator
+    }
+}
+
+@MainActor
+private final class CoordinatorDelegateSpy: ChatStreamCoordinatorDelegate {
+    var streamCoordinatorSessionID: String? = "session-abc"
+    var streamCoordinatorDisplayTitle = "Planning"
+    var hasRunningLiveToolCall = false
+    var streamCoordinatorHasPendingPrompt = false
+    var latestServerLoadHadAssistantResponseAfterLatestUser = false
+    var streamCoordinatorLatestServerLoadHadAssistantResponseAfterLatestUser: Bool {
+        latestServerLoadHadAssistantResponseAfterLatestUser
+    }
+    var streamCoordinatorStreamingAssistantMessageID: String?
+
+    private(set) var loadMessagesCount = 0
+    private(set) var loadMessageReceivedModelContextValues: [Bool] = []
+    private(set) var startMonitoringCount = 0
+    private(set) var stopMonitoringClearPromptValues: [Bool] = []
+    private(set) var saveSnapshotCount = 0
+    private(set) var drainQueueCount = 0
+    private(set) var refreshTitleCount = 0
+    private(set) var completedNeedsTranscriptRefreshValues: [Bool] = []
+    private(set) var finishCount = 0
+    private(set) var errorMessages: [String] = []
+    private(set) var recoveryErrors: [String] = []
+    private(set) var confirmedRecoveryCount = 0
+    private(set) var tokens: [String] = []
+    private(set) var donePayloads: [DoneStreamEvent] = []
+    var restoresSnapshot = false
+    var onLoadMessages: (() async -> Void)?
+
+    func streamCoordinatorLoadMessages(modelContext: ModelContext?) async {
+        loadMessagesCount += 1
+        loadMessageReceivedModelContextValues.append(modelContext != nil)
+        await onLoadMessages?()
+    }
+
+    func streamCoordinatorLatestAssistantMessageID() -> String? {
+        "assistant-latest"
+    }
+
+    func streamCoordinatorStartAuxiliaryMonitoring() {
+        startMonitoringCount += 1
+    }
+
+    func streamCoordinatorStopAuxiliaryMonitoring(clearPrompt: Bool) {
+        stopMonitoringClearPromptValues.append(clearPrompt)
+    }
+
+    func streamCoordinatorSaveSnapshotIfNeeded() {
+        saveSnapshotCount += 1
+    }
+
+    func restoreActiveStreamSnapshotIfAvailable(streamID: String) -> ChatStreamSnapshotRestoreResult {
+        ChatStreamSnapshotRestoreResult(didRestoreSnapshot: restoresSnapshot, lastEventID: nil)
+    }
+
+    func removeActiveStreamSnapshot(streamID: String?) {}
+
+    func flushPinnedLocalNoticesToTranscript() {}
+
+    func drainQueuedSlashMessageIfIdle() {
+        drainQueueCount += 1
+    }
+
+    func refreshCompletedResponseTitleIfNeeded() {
+        refreshTitleCount += 1
+    }
+
+    func streamCoordinatorDidCompleteCurrentResponse(needsTranscriptRefresh: Bool) {
+        completedNeedsTranscriptRefreshValues.append(needsTranscriptRefresh)
+    }
+
+    func streamCoordinatorDidFinishStream() {
+        finishCount += 1
+    }
+
+    func streamCoordinatorDidReceiveErrorMessage(_ message: String) {
+        errorMessages.append(message)
+    }
+
+    func streamCoordinatorDidReceiveRecoveryError(_ error: Error) {
+        recoveryErrors.append(error.localizedDescription)
+    }
+
+    func streamCoordinatorDidConfirmRecovery() {
+        confirmedRecoveryCount += 1
+    }
+
+    func streamCoordinatorDidStartConnection(isReplay: Bool) {}
+
+    func streamCoordinatorDidResetRecoveryState() {}
+
+    func appendAssistantToken(_ text: String) -> Bool {
+        tokens.append(text)
+        return true
+    }
+
+    private(set) var interimPayloads: [InterimAssistantStreamEvent] = []
+    private(set) var reasoningTexts: [String] = []
+    private(set) var toolStartedPayloads: [ToolStreamEvent] = []
+    private(set) var toolCompletedPayloads: [ToolStreamEvent] = []
+
+    func appendInterimAssistant(_ payload: InterimAssistantStreamEvent) -> Bool {
+        interimPayloads.append(payload)
+        return payload.text?.isEmpty == false
+    }
+
+    func appendReasoning(_ text: String) -> Bool {
+        reasoningTexts.append(text)
+        return !text.isEmpty
+    }
+
+    func appendToolCall(_ payload: ToolStreamEvent) -> Bool {
+        toolStartedPayloads.append(payload)
+        return true
+    }
+
+    func completeToolCall(_ payload: ToolStreamEvent) -> Bool {
+        toolCompletedPayloads.append(payload)
+        return true
+    }
+
+    private(set) var titles: [TitleStreamEvent] = []
+
+    func updateTitle(_ payload: TitleStreamEvent) -> Bool {
+        titles.append(payload)
+        return payload.title?.isEmpty == false
+    }
+
+    func streamCoordinatorApplyDone(_ payload: DoneStreamEvent) -> Bool {
+        donePayloads.append(payload)
+        return false
+    }
+
+    func streamCoordinatorApplyApprovalUpdate(_ update: ApprovalPendingResponse) {}
+
+    func streamCoordinatorApplyClarificationUpdate(_ update: ClarificationPendingResponse) {}
+
+    func streamCoordinatorEnqueuePendingSteerLeftover(_ text: String) -> Bool {
+        true
+    }
+}
+
+private extension SpySSEStreamingClient {
+    @MainActor
+    func emitMetering(tps: Double, estimated: Bool = false, session: String = "session-abc") {
+        emit(.metering(MeteringStreamEvent(tokensPerSecond: tps, isTokensPerSecondAvailable: true, isEstimated: estimated,
+                                           sessionId: session)))
+    }
+}
+
+private func observedChanges<Value>(of value: @autoclosure () -> Value) -> LockedBox<Int> {
+    let changes = LockedBox(0)
+    withObservationTracking { _ = value() } onChange: { changes.increment() }
+    return changes
+}

@@ -1,0 +1,390 @@
+import SwiftUI
+
+struct WebuiServerSections: View {
+    @Bindable var authManager: AuthManager
+    @Bindable var model: WebuiServerSettingsModel
+
+    private var server: URL { model.server }
+
+    var body: some View {
+        Section(String(localized: "Server")) {
+            LabeledContent(String(localized: "URL")) {
+                Text(server.absoluteString).textSelection(.enabled)
+            }
+
+            LabeledContent(String(localized: "Status")) {
+                serverStatusPill
+            }
+
+            LabeledContent(String(localized: "Version")) {
+                serverVersionContent
+            }
+
+            serverUpdateNote
+            serverUpdateCheckAction
+            serverUpdateAction
+
+            NavigationLink {
+                CustomHeadersSettingsView(authManager: authManager)
+            } label: {
+                SettingsLabel(title: String(localized: "Connection Headers"), systemImage: "list.bullet.rectangle")
+            }
+            .accessibilityHint("Opens the custom request headers editor.")
+
+            NavigationLink {
+                BotConnectionView(server: server) { authManager.hermesSignInSaved(server: server) }
+            } label: {
+                SettingsLabel(
+                    title: String(localized: "Hermes connection"),
+                    systemImage: "bell.badge"
+                )
+            }
+        }
+
+        Section {
+            NavigationLink {
+                ArchivedSessionsView(server: server)
+            } label: {
+                SettingsLabel(title: String(localized: "Archived Sessions"), systemImage: "archivebox")
+            }
+
+            SettingsToggle(SessionRowDisplaySettings.showMessageCountKey, default: true, "Message Count", systemImage: "number")
+            SettingsToggle(SessionRowDisplaySettings.showWorkspaceKey, default: true, "Workspace", systemImage: "folder")
+            SettingsToggle(SessionRowDisplaySettings.showCronSessionsKey, default: true, "Cron Sessions", systemImage: "clock.arrow.2.circlepath")
+
+            Toggle(isOn: Binding(
+                get: { model.cliSessions.isOn },
+                set: { model.cliSessions.set($0) }
+            )) {
+                SettingsLabel(title: String(localized: "CLI Sessions"), systemImage: "terminal")
+            }
+
+            Toggle(isOn: Binding(
+                get: { model.claudeCodeSessions.isOn },
+                set: { model.claudeCodeSessions.set($0) }
+            )) {
+                SettingsLabel(title: String(localized: "Claude Code Sessions"), systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .disabled(!model.cliSessions.isOn)
+
+            SettingsToggle(SessionRowDisplaySettings.showSubagentSessionsKey, default: SessionRowDisplaySettings.defaultShowsSubagentSessions,
+                           "Subagent Sessions", systemImage: "arrow.triangle.branch")
+        } header: {
+            Text("Sessions")
+        } appFooter: {
+            sessionSyncFootnote
+        }
+
+        MainPageSettingsSection(includesWebuiEntries: true)
+
+        Section(String(localized: "Defaults")) {
+            Button {
+                model.showsDefaultModelPicker = true
+            } label: {
+                LabeledContent {
+                    Text(defaultModelLabel)
+                } label: {
+                    SettingsLabel(title: String(localized: "Default Model"), systemImage: "cpu")
+                }
+            }
+            .foregroundStyle(.appPrimary)
+            .accessibilityHint("Opens the default model picker.")
+
+            Button {
+                model.showsDefaultProfilePicker = true
+            } label: {
+                LabeledContent {
+                    Text(defaultProfileLabel)
+                } label: {
+                    SettingsLabel(title: String(localized: "Default Profile"), systemImage: "person.crop.circle")
+                }
+            }
+            .foregroundStyle(.appPrimary)
+            .accessibilityHint("Opens the default profile picker.")
+
+            NavigationLink {
+                ProvidersView(server: server)
+            } label: {
+                SettingsLabel(title: String(localized: "Providers"), systemImage: "key.horizontal")
+            }
+            .accessibilityHint("Opens the provider status screen.")
+        }
+
+        OfflineDataSection(server: server)
+    }
+
+    @ViewBuilder
+    private var sessionSyncFootnote: some View {
+        if let syncError = model.cliSessions.errorMessage ?? model.claudeCodeSessions.errorMessage {
+            Label {
+                Text(syncError)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var serverVersionContent: some View {
+        if model.isLoadingServerSettings {
+            ProgressView()
+        } else if let serverVersion = model.serverVersion {
+            Text(serverVersion)
+                .textSelection(.enabled)
+        } else {
+            Text(model.serverSettingsError ?? String(localized: "Unknown"))
+        }
+    }
+
+    @ViewBuilder
+    private var serverStatusPill: some View {
+        if model.isLoadingServerSettings {
+            SettingsStatusPill(label: String(localized: "Loading"))
+        } else if model.serverSettingsError == nil, model.serverVersion != nil {
+            SettingsStatusPill(label: String(localized: "Connected"))
+        } else {
+            SettingsStatusPill(label: model.serverSettingsError ?? String(localized: "Unknown"), tint: .orange)
+        }
+    }
+
+    private var defaultModelLabel: String {
+        if model.isLoadingDefaultModel {
+            return String(localized: "Loading")
+        }
+
+        guard let defaultModel = model.defaultModel, !defaultModel.isEmpty else {
+            return String(localized: "Not set")
+        }
+
+        return defaultModel
+    }
+
+    private var defaultProfileLabel: String {
+        if model.isLoadingDefaultProfile {
+            return String(localized: "Loading")
+        }
+
+        if let displayName = model.defaultProfileDisplayName, !displayName.isEmpty {
+            return displayName
+        }
+
+        guard let name = model.defaultProfileName, !name.isEmpty else {
+            return String(localized: "Not set")
+        }
+
+        return name == "default" ? String(localized: "Default") : name
+    }
+
+    @ViewBuilder
+    private var serverUpdateCheckAction: some View {
+        if model.isCheckingForUpdates {
+            updateProgressRow(String(localized: "Checking for updates…"))
+        } else {
+            Button(String(localized: "Check for updates")) {
+                Task {
+                    await model.checkForUpdatesManually()
+                }
+            }
+            .disabled(model.isUpdateApplyInFlight)
+        }
+    }
+
+    @ViewBuilder
+    private var serverUpdateNote: some View {
+        if model.serverVersion != nil, let serverUpdateState = model.serverUpdateState {
+            switch serverUpdateState {
+            case .upToDate:
+                updateNoteRow(systemImage: "checkmark.circle", tint: Color(.appTextSecondary), text: String(localized: "Up to date"))
+            case let .updateAvailable(behind):
+                updateNoteRow(systemImage: "arrow.up.circle", tint: .blue, text: String(localized: "Update available · \(behind) behind"))
+            case .disabled, .error:
+                EmptyView()
+            }
+        }
+    }
+
+    private func updateNoteRow(systemImage: String, tint: Color, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: systemImage)
+                .foregroundStyle(tint)
+
+            Text(text)
+                .font(AppFont.footnote())
+                .foregroundStyle(.appSecondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var serverUpdateAction: some View {
+        switch model.updateApplyPhase {
+        case .idle:
+            if model.serverVersion != nil, case .updateAvailable = model.serverUpdateState {
+                updateActionButton(title: String(localized: "Update"))
+            }
+        case .applying:
+            updateProgressRow(String(localized: "Starting update…"))
+        case .recovering:
+            updateProgressRow(String(localized: "Updating & restarting…"))
+        case .blocked:
+            updateMessageRow(systemImage: "clock", tint: Color(.appTextSecondary))
+            updateActionButton(title: String(localized: "Retry update"))
+        case .failed:
+            updateMessageRow(systemImage: "exclamationmark.triangle", tint: .orange)
+            updateActionButton(title: String(localized: "Retry update"))
+        }
+    }
+
+    private func updateActionButton(title: String) -> some View {
+        Button(title) {
+            model.isConfirmingUpdate = true
+        }
+        .disabled(model.isCheckingForUpdates)
+    }
+
+    private func updateProgressRow(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+
+            Text(text)
+                .font(AppFont.footnote())
+                .foregroundStyle(.appSecondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func updateMessageRow(systemImage: String, tint: Color) -> some View {
+        updateNoteRow(systemImage: systemImage, tint: tint,
+                      text: model.updateApplyMessage ?? String(localized: "The update could not be applied."))
+    }
+}
+
+extension View {
+    func webuiServerPresentations(
+        _ model: WebuiServerSettingsModel,
+        onDefaultProfileSelected: @escaping (DefaultProfileSelection) -> Void
+    ) -> some View {
+        modifier(WebuiServerPresentations(model: model, onDefaultProfileSelected: onDefaultProfileSelected))
+    }
+}
+
+private struct WebuiServerPresentations: ViewModifier {
+    @Bindable var model: WebuiServerSettingsModel
+    let onDefaultProfileSelected: (DefaultProfileSelection) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                await model.load()
+            }
+            .alert("Update server?", isPresented: $model.isConfirmingUpdate) {
+                Button("Cancel", role: .cancel) {}
+                Button("Update") {
+                    Task {
+                        await model.applyServerUpdate()
+                    }
+                }
+            } message: {
+                Text("This pulls the latest Hermes server version and restarts it. Active chats may be interrupted briefly; the app reconnects when the server is back.")
+            }
+            .alert(forcedCheckAlertTitle, isPresented: $model.isPresentingForcedCheckResult) {
+                if case .updateAvailable = model.forcedCheckOutcome {
+                    Button("Update") {
+                        Task {
+                            await model.applyServerUpdate()
+                        }
+                    }
+                    Button("Dismiss", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: {
+                if let forcedCheckAlertMessage {
+                    Text(forcedCheckAlertMessage)
+                }
+            }
+            .sheet(isPresented: $model.showsDefaultModelPicker) {
+                DefaultModelPickerView(
+                    server: model.server,
+                    currentDefaultModel: model.defaultModel,
+                    onSave: { defaultModel in
+                        model.defaultModel = defaultModel
+                    }
+                )
+            }
+            .sheet(isPresented: $model.showsDefaultProfilePicker) {
+                DefaultProfilePickerView(
+                    server: model.server,
+                    currentDefaultProfileName: model.defaultProfileName,
+                    onSave: { selection in
+                        onDefaultProfileSelected(selection)
+                        model.defaultProfileName = selection.name
+                        model.defaultProfileDisplayName = selection.displayName
+                        if let defaultModel = selection.defaultModel, !defaultModel.isEmpty {
+                            model.defaultModel = defaultModel
+                        }
+                    }
+                )
+            }
+    }
+
+    private var forcedCheckAlertTitle: String {
+        switch model.forcedCheckOutcome {
+        case let .updateAvailable(behind):
+            return String(localized: "Update available · \(behind) behind")
+        case .upToDate:
+            return String(localized: "You're up to date")
+        case .disabled:
+            return String(localized: "Update checks are off")
+        case .error, .none:
+            return String(localized: "Couldn't check for updates")
+        }
+    }
+
+    private var forcedCheckAlertMessage: String? {
+        switch model.forcedCheckOutcome {
+        case .updateAvailable:
+            return String(localized: "This pulls the latest Hermes server version and restarts it. Active chats may be interrupted briefly; the app reconnects when the server is back.")
+        case .upToDate, .disabled:
+            return nil
+        case .error, .none:
+            return String(localized: "Something went wrong reaching the server. Try again in a moment.")
+        }
+    }
+}
+
+private struct CustomHeadersSettingsView: View {
+    @Bindable var authManager: AuthManager
+    @State private var headers: [CustomHeader]
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(authManager: AuthManager) {
+        self.authManager = authManager
+        _headers = State(initialValue: authManager.currentCustomHeaders)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                CustomHeadersEditor(headers: $headers)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .themedPageBackground()
+        .navigationTitle("Connection Headers")
+        .editorNavigationBar()
+        .onChange(of: headers) { _, newValue in
+            authManager.updateCustomHeaders(newValue, persist: false)
+        }
+        .onDisappear {
+            authManager.updateCustomHeaders(headers, persist: true)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                authManager.updateCustomHeaders(headers, persist: true)
+            }
+        }
+    }
+}

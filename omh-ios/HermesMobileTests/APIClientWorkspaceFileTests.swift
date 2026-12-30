@@ -1,0 +1,413 @@
+import XCTest
+import UniformTypeIdentifiers
+@testable import HermesMobile
+
+final class APIClientWorkspaceFileTests: APIClientTestCase {
+    @MainActor
+    func testCancelledImageLoadsDoNotPublishPreviewOrError() async throws {
+        for attachment in [false, true] {
+            let requested = expectation(description: "image requested")
+            let answered = expectation(description: "image answered")
+            let release = DispatchSemaphore(value: 0)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+                UIColor.blue.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            }
+            let data = try XCTUnwrap(image.pngData())
+            let client = makeClient { request in
+                requested.fulfill()
+                release.wait()
+                defer { answered.fulfill() }
+                return (try Self.rawResponse(for: request, headers: ["Content-Type": "image/png"]), data)
+            }
+            let file = try FilePreviewViewModel(files: makeFilePreviewFiles(client), path: "image.png")
+            let chip = try ChatAttachmentPreviewViewModel(session: makeFilePreviewSession(), server: XCTUnwrap(URL(string: "https://example.test")),
+                item: ChatAttachmentPreviewItem(message: MessageAttachment(name: "image.png", path: "image.png", isImage: true), localData: nil), apiClient: client)
+            let loading = Task { if attachment { await chip.load() } else { await file.load() } }
+            await fulfillment(of: [requested], timeout: 2)
+            loading.cancel()
+            release.signal()
+            await loading.value
+            await fulfillment(of: [answered], timeout: 2)
+            XCTAssertNil(attachment ? chip.preview : file.preview)
+            XCTAssertNil(attachment ? chip.errorMessage : file.errorMessage)
+            XCTAssertFalse(attachment ? chip.isLoading : file.isLoading)
+        }
+    }
+
+    func testProjectsToleratesLossyProjectFields() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/projects")
+
+            return apiTestJSONResponse("""
+            {
+              "projects": [
+                {
+                  "project_id": 123,
+                  "name": true,
+                  "color": 456,
+                  "created_at": "1770000000"
+                }
+              ]
+            }
+            """, for: request)
+        }
+
+        let response = try await client.projects()
+        let project = try XCTUnwrap(response.projects?.first)
+
+        XCTAssertEqual(project.projectId, "123")
+        XCTAssertEqual(project.name, "true")
+        XCTAssertEqual(project.color, "456")
+    }
+
+    func testWorkspacesToleratesLegacyStringEntries() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/workspaces")
+
+            return apiTestJSONResponse("""
+            {
+              "workspaces": ["/Users/test/project"],
+              "last": null
+            }
+            """, for: request)
+        }
+
+        let response = try await client.workspaces()
+
+        XCTAssertEqual(response.workspaces?.first?.path, "/Users/test/project")
+        XCTAssertNil(response.workspaces?.first?.name)
+    }
+
+    @MainActor
+    func testFilePreviewExportPayloadUsesLoadedTextContent() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/file")
+
+            return apiTestJSONResponse("""
+            {
+              "path": "Sources/Notes.txt",
+              "content": "hello\\n",
+              "size": 6,
+              "lines": 1
+            }
+            """, for: request)
+        }
+        let viewModel = try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: "Sources/Notes.txt"
+        )
+
+        await viewModel.load()
+        let payload = try await viewModel.exportPayload()
+
+        XCTAssertEqual(payload.data, Data("hello\n".utf8))
+        XCTAssertEqual(payload.filename, "Notes.txt")
+        XCTAssertTrue(payload.contentType.conforms(to: .text))
+        XCTAssertFalse(payload.isImage)
+    }
+
+    @MainActor
+    func testFilePreviewExportPayloadFetchesRawDataForUnsupportedPreview() async throws {
+        let rawData = Data([0x50, 0x4B, 0x03, 0x04])
+        var requestedPaths: [String] = []
+        let client = makeClient { request in
+            requestedPaths.append(request.url?.path ?? "nil")
+            XCTAssertEqual(request.url?.path, "/api/file/raw")
+
+            let components = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)
+            let query = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value) })
+            XCTAssertEqual(query["session_id"], "session-abc")
+            XCTAssertEqual(query["path"], "Build/archive.zip")
+
+            let response = HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/zip"]
+            )
+            return (try XCTUnwrap(response), rawData)
+        }
+        let viewModel = try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: "Build/archive.zip"
+        )
+
+        await viewModel.load()
+        let payload = try await viewModel.exportPayload()
+
+        if case .unavailable = viewModel.preview {
+            XCTAssertTrue(true)
+        } else {
+            XCTFail("Zip files should keep the unsupported-preview state.")
+        }
+        XCTAssertEqual(payload.data, rawData)
+        XCTAssertEqual(payload.filename, "archive.zip")
+        XCTAssertEqual(payload.contentType, UTType.zip)
+        XCTAssertFalse(payload.isImage)
+        XCTAssertEqual(requestedPaths, ["/api/file/raw"])
+    }
+
+    @MainActor
+    func testFilePreviewShowsHEICAndTIFFPhotosAsImages() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        let data = try XCTUnwrap(image.pngData())
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/file/raw")
+            return (try Self.rawResponse(for: request, headers: [:]), data)
+        }
+        for path in ["photo.HEIC", "photo.heif", "scan.tif", "scan.tiff"] {
+            let viewModel = try FilePreviewViewModel(files: makeFilePreviewFiles(client), path: path)
+
+            await viewModel.load()
+
+            guard case .image = viewModel.preview else { return XCTFail("\(path) shows no picture.") }
+        }
+    }
+
+    @MainActor
+    func testFilePreviewOpensPDFInQuickLook() async throws {
+        let pdf = Data("%PDF-fixture".utf8)
+        var requestedPaths: [String] = []
+        let client = makeClient { request in
+            requestedPaths.append(request.url?.path ?? "nil")
+            let components = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)
+            XCTAssertEqual(components?.queryItems?.first { $0.name == "path" }?.value, "Docs/report.pdf")
+            return (try Self.rawResponse(for: request, headers: ["Content-Type": "application/pdf"]), pdf)
+        }
+        let viewModel = try makeQuickLookViewModel(path: "Docs/report.pdf", client: client)
+
+        await viewModel.load()
+
+        guard case let .quickLook(file) = viewModel.preview else {
+            return XCTFail("A PDF opens in Quick Look, got \(String(describing: viewModel.preview))")
+        }
+        XCTAssertEqual(file.url.lastPathComponent, "report.pdf")
+        XCTAssertEqual(try Data(contentsOf: file.url), pdf)
+
+        let payload = try await viewModel.exportPayload()
+        XCTAssertEqual(payload.data, pdf)
+        XCTAssertEqual(payload.contentType, UTType.pdf)
+        XCTAssertEqual(requestedPaths, ["/api/file/raw"], "Export reuses the bytes Quick Look downloaded")
+    }
+
+    @MainActor
+    func testFilePreviewRefusesAFileOverTheCap() async throws {
+        var requestedPaths: [String] = []
+        let client = makeClient { request in
+            requestedPaths.append(request.url?.path ?? "nil")
+            let headers = ["Content-Length": "\(BotArtifactBuffer.maximumBytes + 1)"]
+            return (try Self.rawResponse(for: request, headers: headers), Data("mp4".utf8))
+        }
+        let viewModel = try makeQuickLookViewModel(path: "Media/talk.mp4", client: client)
+        let directoriesBefore = try Self.quickLookDirectories()
+
+        await viewModel.load()
+
+        guard case let .unavailable(message) = viewModel.preview else {
+            return XCTFail("Expected the too-large state, got \(String(describing: viewModel.preview))")
+        }
+        XCTAssertEqual(message, "This file is too large to preview on this device (25 MB maximum).")
+        XCTAssertEqual(try Self.quickLookDirectories(), directoriesBefore, "A refused download writes no file")
+
+        let payload = try await viewModel.exportPayload()
+        XCTAssertEqual(payload.data, Data("mp4".utf8))
+        XCTAssertEqual(requestedPaths, ["/api/file/raw", "/api/file/raw"], "Export still downloads the file")
+    }
+
+    @MainActor
+    func testFilePreviewSkipsTheRequestWhenTheKnownSizeIsOverTheCap() async throws {
+        let client = makeClient { request in
+            XCTFail("A known size over the cap must not download: \(request.url?.path ?? "")")
+            return apiTestJSONResponse("{}", for: request, status: 500)
+        }
+        let viewModel = try makeQuickLookViewModel(
+            path: "Media/talk.mp4",
+            knownSize: BotArtifactBuffer.maximumBytes + 1,
+            client: client
+        )
+
+        await viewModel.load()
+
+        guard case let .unavailable(message) = viewModel.preview else {
+            return XCTFail("Expected the too-large state, got \(String(describing: viewModel.preview))")
+        }
+        XCTAssertEqual(message, "This file is too large to preview on this device (25 MB maximum).")
+    }
+
+    @MainActor
+    func testQuickLookFileIsDeletedWhenThePreviewIsReleased() async throws {
+        let client = makeClient { request in
+            (try Self.rawResponse(for: request, headers: [:]), Data("%PDF-fixture".utf8))
+        }
+        var viewModel: FilePreviewViewModel? = try makeQuickLookViewModel(path: "Docs/report.pdf", client: client)
+
+        func quickLookURL() -> URL? {
+            guard case let .quickLook(file) = viewModel?.preview else { return nil }
+            return file.url
+        }
+
+        await viewModel?.load()
+        let first = try XCTUnwrap(quickLookURL())
+        await viewModel?.load()
+        let second = try XCTUnwrap(quickLookURL())
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.deletingLastPathComponent().path), "A refresh deletes the previous file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        viewModel = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.deletingLastPathComponent().path), "Releasing the preview deletes its file")
+    }
+
+    func testBoundedDownloadStopsABodyWithoutLengthAndMapsErrorsLikeSendData() async throws {
+        let endpoint = Endpoint.rawFile(sessionID: "session-abc", path: "big.bin")
+        var status = 200
+        let client = makeClient { request in
+            (try Self.rawResponse(for: request, status: status, headers: [:]), Data("12345".utf8))
+        }
+
+        do {
+            _ = try await client.sendBoundedData(endpoint: endpoint, limit: 4)
+            XCTFail("A body past the limit must be refused")
+        } catch BotArtifactFailure.tooLarge {}
+        let fits = try await client.sendBoundedData(endpoint: endpoint, limit: 5)
+        XCTAssertEqual(fits, Data("12345".utf8))
+
+        status = 401
+        do {
+            _ = try await client.sendBoundedData(endpoint: endpoint, limit: 5)
+            XCTFail("401 must throw")
+        } catch APIError.unauthorized {}
+
+        status = 403
+        do {
+            _ = try await client.sendBoundedData(endpoint: endpoint, limit: 5)
+            XCTFail("403 must throw")
+        } catch let APIError.http(statusCode, body) {
+            XCTAssertEqual(statusCode, 403)
+            XCTAssertEqual(body, "12345")
+        }
+    }
+
+    @MainActor
+    private func makeQuickLookViewModel(
+        path: String,
+        knownSize: Int? = nil,
+        client: APIClient
+    ) throws -> FilePreviewViewModel {
+        try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: path,
+            knownSize: knownSize
+        )
+    }
+
+    private static func rawResponse(
+        for request: URLRequest,
+        status: Int = 200,
+        headers: [String: String]
+    ) throws -> HTTPURLResponse {
+        try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: status, httpVersion: nil, headerFields: headers))
+    }
+
+    private static func quickLookDirectories() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
+            .filter { $0.hasPrefix("quick-look-") })
+    }
+
+    @MainActor
+    func testFilePreviewUsesPrefetchedContentWithoutRefetching() async throws {
+        let client = makeClient { request in
+            XCTFail("Prefetched content must not be fetched again: \(request.url?.path ?? "")")
+            return apiTestJSONResponse("{}", for: request, status: 500)
+        }
+        let prefetched = Task<FileResponse, Error> {
+            try JSONDecoder().decode(FileResponse.self, from: Data(#"{"path": "Sources/Notes.txt", "content": "warm"}"#.utf8))
+        }
+        let viewModel = try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: "Sources/Notes.txt",
+            prefetchedFile: prefetched
+        )
+
+        await viewModel.load()
+
+        guard case let .text(file) = viewModel.preview else {
+            return XCTFail("Expected a text preview, got \(String(describing: viewModel.preview))")
+        }
+        XCTAssertEqual(file.content, "warm")
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    @MainActor
+    func testFilePreviewFallsBackToNetworkWhenPrefetchWasCancelled() async throws {
+        let client = makeClient { request in
+            XCTAssertEqual(request.url?.path, "/api/file")
+            return apiTestJSONResponse(#"{"path": "Sources/Notes.txt", "content": "fresh"}"#, for: request)
+        }
+        let prefetched = Task<FileResponse, Error> {
+            try Task.checkCancellation()
+            return try JSONDecoder().decode(FileResponse.self, from: Data(#"{"content": "stale"}"#.utf8))
+        }
+        prefetched.cancel()
+        let viewModel = try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: "Sources/Notes.txt",
+            prefetchedFile: prefetched
+        )
+
+        await viewModel.load()
+
+        guard case let .text(file) = viewModel.preview else {
+            return XCTFail("Expected a text preview, got \(String(describing: viewModel.preview))")
+        }
+        XCTAssertEqual(file.content, "fresh")
+    }
+
+    @MainActor
+    func testFilePreviewSplitsOnlyLargeMarkdownIntoChunks() async throws {
+        let large = MarkdownPreviewChunkerTests.largeDocument()
+
+        let largeMarkdown = try await loadedMarkdownChunks(path: "docs/CHANGELOG.md", content: large)
+        XCTAssertGreaterThan(largeMarkdown?.count ?? 0, 1)
+        XCTAssertEqual(largeMarkdown?.map(\.text).joined(), large)
+
+        let smallMarkdown = try await loadedMarkdownChunks(path: "README.md", content: "# Title\n\nShort.\n")
+        XCTAssertNil(smallMarkdown, "Small Markdown must keep rendering as one document.")
+
+        let largeSource = try await loadedMarkdownChunks(path: "Sources/Notes.txt", content: large)
+        XCTAssertNil(largeSource, "Only Markdown previews are chunked.")
+    }
+
+    func testCopyPathIsWorkspaceRelativeOnly() {
+        func copyablePath(_ path: String) -> String? {
+            FilePreviewViewModel(files: nil, path: path).copyablePath
+        }
+        XCTAssertEqual(copyablePath("docs/README.md"), "docs/README.md")
+        XCTAssertEqual(copyablePath(" README.md"), " README.md", "A filename's own spaces are part of the path.")
+        XCTAssertNil(copyablePath(" "))
+        XCTAssertNil(copyablePath("/Users/me/repo/README.md"))
+        XCTAssertNil(copyablePath("~/repo/README.md"))
+        XCTAssertNil(copyablePath("docs/../../secret.md"))
+    }
+
+    @MainActor
+    private func loadedMarkdownChunks(path: String, content: String) async throws -> [MarkdownPreviewChunk]? {
+        let body = try JSONSerialization.data(withJSONObject: ["path": path, "content": content])
+        let client = makeClient { request in
+            apiTestJSONResponse(String(decoding: body, as: UTF8.self), for: request)
+        }
+        let viewModel = try FilePreviewViewModel(
+            files: makeFilePreviewFiles(client),
+            path: path
+        )
+        await viewModel.load()
+        return viewModel.markdownChunks
+    }
+}
+
+private extension APIClientTestCase {
+    func makeFilePreviewFiles(_ client: APIClient) throws -> WebUIWorkspaceFileClient? {
+        WebUIWorkspaceFileClient(session: try makeFilePreviewSession(), server: try XCTUnwrap(URL(string: "https://example.test")),
+                                 apiClient: client)
+    }
+}

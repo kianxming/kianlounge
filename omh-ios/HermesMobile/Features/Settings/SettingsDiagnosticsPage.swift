@@ -1,0 +1,199 @@
+import SwiftUI
+
+@MainActor @Observable final class DiagnosticsModel {
+    private(set) var entries: [DiagnosticsStore.Entry]?
+
+    @ObservationIgnored private let store: DiagnosticsStore
+    @ObservationIgnored private var loadGeneration = 0
+
+    init(store: DiagnosticsStore = .shared) {
+        self.store = store
+    }
+
+    func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let store = store
+        let entries = await Task.detached { store.entries() }.value
+        guard !Task.isCancelled, generation == loadGeneration else { return }
+        self.entries = entries
+    }
+
+    func observe() async {
+        let saves = NotificationCenter.default.notifications(named: DiagnosticsStore.didSaveNotification, object: store)
+        await load()
+        for await _ in saves {
+            await load()
+        }
+    }
+
+    func delete(id: String) async {
+        let store = store
+        await Task.detached { store.delete(id: id) }.value
+        await load()
+    }
+
+    func deleteAll() async {
+        let store = store
+        await Task.detached { store.deleteAll() }.value
+        await load()
+    }
+}
+
+struct SettingsDiagnosticsPage: View {
+    let model: DiagnosticsModel
+
+    @State private var isConfirmingDeleteAll = false
+
+    var body: some View {
+        let entries = model.entries ?? []
+        AppList {
+            if !entries.isEmpty {
+                Section {
+                    ForEach(entries) { entry in
+                        row(entry)
+                            .swipeActions {
+                                Button(String(localized: "Delete"), systemImage: "trash", role: .destructive) {
+                                    Task { await model.delete(id: entry.id) }
+                                }
+                            }
+                    }
+                } appFooter: {
+                    Text("iOS delivers these reports. Hermex keeps up to 10 for 14 days, on this device only.")
+                }
+            }
+        }
+        .overlay {
+            if model.entries?.isEmpty == true {
+                ContentUnavailableView {
+                    Label(String(localized: "No Reports"), systemImage: "stethoscope")
+                } description: {
+                    Text("No reports yet. iOS decides when to deliver crash and hang reports, so a recent problem may not show here yet.")
+                }
+            }
+        }
+        .toolbar {
+            if !entries.isEmpty {
+                Button(String(localized: "Delete All"), role: .destructive) {
+                    isConfirmingDeleteAll = true
+                }
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Delete all diagnostic reports?"),
+            isPresented: $isConfirmingDeleteAll,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Delete All"), role: .destructive) {
+                Task { await model.deleteAll() }
+            }
+        }
+        .settingsPage(String(localized: "Diagnostics"))
+        .task { await model.observe() }
+    }
+
+    @ViewBuilder
+    private func row(_ entry: DiagnosticsStore.Entry) -> some View {
+        if let report = entry.report, let text = entry.text {
+            NavigationLink {
+                DiagnosticReportPage(title: report.kind.title, text: text) {
+                    Task { await model.delete(id: entry.id) }
+                }
+            } label: {
+                SettingsLabel(title: report.kind.title, systemImage: report.kind.systemImage, note: report.windowDescription)
+            }
+        } else {
+            SettingsLabel(
+                title: String(localized: "Report unavailable"),
+                systemImage: "exclamationmark.triangle",
+                note: entry.received.formatted(date: .abbreviated, time: .omitted)
+            )
+        }
+    }
+}
+
+private struct DiagnosticReportPage: View {
+    let title: String
+    let text: String
+    let onDelete: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        CopyableReportText(text: text)
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .bottomBar) {
+                    Button(String(localized: "Delete"), systemImage: "trash", role: .destructive) {
+                        onDelete()
+                        dismiss()
+                    }
+                }
+            }
+    }
+}
+
+struct CopyableReportText: View {
+    let text: String
+    var note: LocalizedStringKey?
+
+    @State private var isCopied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(verbatim: text)
+                    .font(AppFont.footnote().monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let note {
+                    Text(note)
+                        .font(AppFont.footnote())
+                        .foregroundStyle(.appSecondary)
+                }
+            }
+            .padding()
+        }
+        .themedPageBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(isCopied ? String(localized: "Copied") : String(localized: "Copy")) {
+                    UIPasteboard.general.string = text
+                    isCopied = true
+                    AccessibilityNotification.Announcement(String(localized: "Copied")).post()
+                }
+            }
+        }
+        .onChange(of: text) { isCopied = false }
+    }
+}
+
+private extension DiagnosticReport.Kind {
+    var title: String {
+        switch self {
+        case .crash: String(localized: "Crash")
+        case .hang: String(localized: "Hang")
+        case .cpu: String(localized: "CPU")
+        case .diskWrites: String(localized: "Disk writes")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .crash: "xmark.octagon"
+        case .hang: "hourglass"
+        case .cpu: "cpu"
+        case .diskWrites: "internaldrive"
+        }
+    }
+}
+
+private extension DiagnosticReport {
+    var windowDescription: String {
+        let window = (min(windowStart, windowEnd)..<max(windowStart, windowEnd))
+            .formatted(.interval.month(.abbreviated).day())
+        guard let appBuildVersion else { return window }
+        return String(localized: "\(window) · Build \(appBuildVersion)")
+    }
+}

@@ -1,0 +1,802 @@
+import CryptoKit
+import Foundation
+
+struct SharedDraftPayload: Codable, Equatable {
+    let version: Int?
+    let id: String?
+    let draft: String?
+    let createdAt: Date?
+    let attachments: [SharedAttachmentPayload]?
+    let source: String?
+    let serverKey: String?
+    let profile: String?
+    let skippedItems: [SharedSkippedItem]?
+    let additionalSkippedCount: Int?
+
+    init(
+        version: Int? = nil,
+        id: String? = nil,
+        draft: String,
+        createdAt: Date,
+        attachments: [SharedAttachmentPayload] = [],
+        shortcut: SharedShortcutDestination? = nil,
+        skipped: SharedSkips = SharedSkips()
+    ) {
+        self.version = version
+        self.id = id
+        self.draft = draft
+        self.createdAt = createdAt
+        self.attachments = attachments.isEmpty ? nil : attachments
+        source = shortcut?.origin.rawValue
+        serverKey = shortcut?.serverKey
+        profile = shortcut?.profile
+        skippedItems = skipped.items.isEmpty ? nil : skipped.items
+        additionalSkippedCount = skipped.additionalCount == 0 ? nil : skipped.additionalCount
+    }
+
+    var skipped: SharedSkips {
+        SharedSkips(skippedItems ?? [], additionalCount: max(0, additionalSkippedCount ?? 0))
+    }
+}
+
+enum ImportedTextOrigin: String, Codable {
+    case shortcut
+    case troubleshooting
+}
+
+struct SharedShortcutDestination: Equatable {
+    let serverKey: String
+    let profile: String?
+    var origin: ImportedTextOrigin = .shortcut
+
+    init(server: URL, profile: String?, origin: ImportedTextOrigin = .shortcut) {
+        self.init(serverKey: Self.key(server), profile: profile, origin: origin)
+    }
+
+    fileprivate init(serverKey: String, profile: String?, origin: ImportedTextOrigin) {
+        self.serverKey = serverKey
+        self.profile = profile
+        self.origin = origin
+    }
+
+    func opens(on server: URL) -> Bool { serverKey == Self.key(server) }
+
+    fileprivate static func key(_ server: URL) -> String {
+        SHA256.hash(data: Data(server.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+struct SharedImportKinds: OptionSet {
+    let rawValue: Int
+    static let shares = SharedImportKinds(rawValue: 1 << 0)
+    static let shortcutTexts = SharedImportKinds(rawValue: 1 << 1)
+    static let all: SharedImportKinds = [.shares, .shortcutTexts]
+}
+
+enum SharedShortcutTextError: Error, Equatable {
+    case empty
+    case tooLong
+    case tooManyWaiting
+}
+
+struct SharedAttachmentPayload: Codable, Equatable {
+    let filename: String?
+    let storedFileName: String?
+    let typeIdentifier: String?
+    let size: Int?
+
+    init(filename: String, storedFileName: String, typeIdentifier: String?, size: Int?) {
+        self.filename = filename
+        self.storedFileName = storedFileName
+        self.typeIdentifier = typeIdentifier
+        self.size = size
+    }
+}
+
+struct SharedAttachmentImport: Equatable {
+    let filename: String
+    let typeIdentifier: String?
+    let data: Data
+}
+
+struct SharedSkippedItem: Codable, Equatable {
+    enum Reason: String, Codable {
+        case tooLarge
+        case unreadable
+        case unsupported
+        case overLimit
+    }
+
+    let filename: String?
+    let reason: Reason?
+
+    init(filename: String?, reason: Reason) {
+        self.filename = filename
+        self.reason = reason
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        filename = try? container.decodeIfPresent(String.self, forKey: .filename)
+        reason = (try? container.decodeIfPresent(String.self, forKey: .reason)).flatMap(Reason.init(rawValue:))
+    }
+}
+
+struct SharedSkips: Equatable {
+    static let maximumItems = 20
+
+    private(set) var items: [SharedSkippedItem] = []
+    private(set) var additionalCount = 0
+
+    init(_ items: [SharedSkippedItem] = [], additionalCount: Int = 0) {
+        self.items = Array(items.prefix(Self.maximumItems))
+        self.additionalCount = additionalCount + max(0, items.count - Self.maximumItems)
+    }
+
+    var count: Int { items.count + additionalCount }
+    var isEmpty: Bool { count == 0 }
+
+    func adding(_ more: [SharedSkippedItem]) -> SharedSkips {
+        SharedSkips(items + more, additionalCount: additionalCount)
+    }
+}
+
+struct SharedImport: Equatable {
+    let draft: String
+    let attachments: [SharedAttachmentImport]
+    var shortcut: SharedShortcutDestination?
+    var skipped = SharedSkips()
+
+    var isEmpty: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+    }
+}
+
+struct SharedImportReservation: Equatable, Identifiable {
+    let itemID: String
+    let reservationID: String
+    let createdAt: Date
+    let sharedImport: SharedImport
+
+    var id: String { reservationID }
+
+    var occurrenceID: String { "\(itemID)@\(createdAt.timeIntervalSinceReferenceDate)" }
+}
+
+enum HermesShareDraft {
+    static var appGroupIdentifier: String {
+        Bundle.main.object(forInfoDictionaryKey: "HermesAppGroupIdentifier") as? String
+            ?? "group.com.uzairansar.hermesmobile"
+    }
+
+    static let inboxDirectoryName = "share-inbox-v1"
+    static let pendingItemsDirectoryName = "pending"
+    static let reservedItemsDirectoryName = "reserved"
+    static let temporaryItemsDirectoryName = "temporary"
+    static let reservationLifetime: TimeInterval = 15 * 60
+    static let reservationOwner = UUID().uuidString
+    static let temporaryItemLifetime: TimeInterval = 24 * 60 * 60
+    static let shortcutTextLifetime: TimeInterval = 24 * 60 * 60
+    static let maximumShortcutTextBytes = 100 * 1_024
+    static let maximumWaitingShortcutTexts = 10
+    private static let shortcutItemPrefix = "shortcut-"
+
+    private static let currentPayloadVersion = 1
+    private static let payloadFileName = "payload.json"
+    private static let reservationFileName = "reservation.json"
+    private static let attachmentsDirectoryName = "attachments"
+
+    static var urlScheme: String {
+        Bundle.main.object(forInfoDictionaryKey: "HermesURLScheme") as? String
+            ?? "hermes-agent"
+    }
+
+    static let shareURLHost = "share"
+    static let maximumSharedAttachmentBytes = 20 * 1_024 * 1_024
+    static let maximumSharedAttachmentCount = 10
+
+    static var openURL: URL {
+        var components = URLComponents()
+        components.scheme = urlScheme
+        components.host = shareURLHost
+        guard let url = components.url else {
+            preconditionFailure("Invalid share open URL configuration")
+        }
+        return url
+    }
+
+    static func isShareOpenURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == urlScheme else {
+            return false
+        }
+
+        return url.host?.lowercased() == shareURLHost
+    }
+
+    static func containerURL(fileManager: FileManager = .default) -> URL? {
+        fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
+    }
+
+    static func draftText(textSnippets: [String], urls: [URL]) -> String {
+        let text = uniqueNonEmptyStrings(
+            textSnippets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        )
+        let urlStrings = uniqueNonEmptyStrings(
+            urls.map { $0.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines) }
+        )
+
+        return uniqueNonEmptyStrings(text + urlStrings).joined(separator: "\n\n")
+    }
+
+    static func composerDraft(from sharedDraft: String) -> String {
+        let trimmedDraft = sharedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedDraft.isEmpty else {
+            return ""
+        }
+
+        return "\(trimmedDraft)\n"
+    }
+
+    static func savePendingImport(
+        draft: String,
+        attachments: [SharedAttachmentImport],
+        skipped: [SharedSkippedItem] = [],
+        in directory: URL,
+        fileManager: FileManager = .default,
+        now: Date = Date()
+    ) throws {
+        let normalizedImport = normalizedImport(draft: draft, attachments: attachments, skipped: SharedSkips(skipped))
+        guard !normalizedImport.isEmpty else {
+            return
+        }
+
+        try prepareInbox(in: directory, fileManager: fileManager)
+        try cleanTemporaryItems(in: directory, fileManager: fileManager, now: now)
+        try enqueue(
+            normalizedImport,
+            itemID: contentID(for: normalizedImport),
+            createdAt: now,
+            in: directory,
+            fileManager: fileManager
+        )
+    }
+
+    static func saveShortcutText(
+        _ text: String,
+        for destination: SharedShortcutDestination,
+        in directory: URL,
+        fileManager: FileManager = .default,
+        now: Date = Date()
+    ) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SharedShortcutTextError.empty
+        }
+        guard text.utf8.count <= maximumShortcutTextBytes else {
+            throw SharedShortcutTextError.tooLong
+        }
+
+        try prepareInbox(in: directory, fileManager: fileManager)
+        try cleanTemporaryItems(in: directory, fileManager: fileManager, now: now)
+        let waiting = try (itemDirectoryURLs(at: pendingItemsURL(in: directory), fileManager: fileManager)
+            + itemDirectoryURLs(at: reservedItemsURL(in: directory), fileManager: fileManager))
+            .filter { kind(of: $0) == .shortcutTexts }
+            .filter { url in
+                guard let createdAt = payloadCreatedAt(in: url) else { return false }
+                return now.timeIntervalSince(createdAt) < shortcutTextLifetime
+            }
+        guard waiting.count < maximumWaitingShortcutTexts else {
+            throw SharedShortcutTextError.tooManyWaiting
+        }
+
+        try enqueue(
+            SharedImport(draft: text, attachments: [], shortcut: destination),
+            itemID: shortcutItemPrefix + UUID().uuidString,
+            createdAt: now,
+            in: directory,
+            fileManager: fileManager
+        )
+    }
+
+    static func reserveNextPendingImport(
+        from directory: URL,
+        fileManager: FileManager = .default,
+        now: Date = Date(),
+        reservationTimeout: TimeInterval = reservationLifetime,
+        kinds: SharedImportKinds = .all,
+        owner: String = reservationOwner
+    ) throws -> SharedImportReservation? {
+        try prepareInbox(in: directory, fileManager: fileManager)
+        try recoverExpiredReservations(
+            in: directory,
+            fileManager: fileManager,
+            now: now,
+            reservationTimeout: reservationTimeout,
+            owner: owner
+        )
+        try cleanTemporaryItems(in: directory, fileManager: fileManager, now: now)
+
+        for pendingURL in try sortedPendingItemURLs(in: directory, fileManager: fileManager)
+            where kinds.contains(kind(of: pendingURL)) {
+            let itemID = pendingURL.lastPathComponent
+            let reservedURL = reservedItemURL(for: itemID, in: directory)
+
+            do {
+                try fileManager.moveItem(at: pendingURL, to: reservedURL)
+            } catch {
+                if !fileManager.fileExists(atPath: pendingURL.path) {
+                    continue
+                }
+                throw error
+            }
+
+            let reservationID = UUID().uuidString
+            let metadata = SharedReservationMetadata(
+                reservationID: reservationID,
+                reservedAt: now,
+                owner: owner
+            )
+
+            do {
+                try writeJSON(metadata, to: reservationURL(in: reservedURL))
+            } catch {
+                try? fileManager.removeItem(at: reservationURL(in: reservedURL))
+                try? fileManager.moveItem(at: reservedURL, to: pendingURL)
+                throw error
+            }
+
+            guard let loaded = try? loadImport(from: reservedURL), !loaded.sharedImport.isEmpty,
+                  loaded.sharedImport.shortcut == nil
+                    || now.timeIntervalSince(loaded.createdAt) < shortcutTextLifetime else {
+                try? fileManager.removeItem(at: reservedURL)
+                continue
+            }
+
+            return SharedImportReservation(
+                itemID: itemID,
+                reservationID: reservationID,
+                createdAt: loaded.createdAt,
+                sharedImport: loaded.sharedImport
+            )
+        }
+
+        return nil
+    }
+
+    static func hasPendingImport(
+        in directory: URL,
+        fileManager: FileManager = .default,
+        now: Date = Date(),
+        reservationTimeout: TimeInterval = reservationLifetime,
+        kinds: SharedImportKinds = .all
+    ) throws -> Bool {
+        try prepareInbox(in: directory, fileManager: fileManager)
+        try recoverExpiredReservations(
+            in: directory,
+            fileManager: fileManager,
+            now: now,
+            reservationTimeout: reservationTimeout
+        )
+        try cleanTemporaryItems(in: directory, fileManager: fileManager, now: now)
+        return try sortedPendingItemURLs(in: directory, fileManager: fileManager).contains { kinds.contains(kind(of: $0)) }
+    }
+
+    private static func kind(of itemURL: URL) -> SharedImportKinds {
+        itemURL.lastPathComponent.hasPrefix(shortcutItemPrefix) ? .shortcutTexts : .shares
+    }
+
+    static func consume(
+        _ reservation: SharedImportReservation,
+        from directory: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let reservedURL = reservedItemURL(for: reservation.itemID, in: directory)
+        try validateReservation(reservation, at: reservedURL)
+        try fileManager.removeItem(at: reservedURL)
+    }
+
+    static func release(
+        _ reservation: SharedImportReservation,
+        in directory: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let reservedURL = reservedItemURL(for: reservation.itemID, in: directory)
+        try validateReservation(reservation, at: reservedURL)
+
+        let pendingURL = pendingItemURL(for: reservation.itemID, in: directory)
+        try? fileManager.removeItem(at: reservationURL(in: reservedURL))
+        if fileManager.fileExists(atPath: pendingURL.path) {
+            try fileManager.removeItem(at: reservedURL)
+        } else {
+            try fileManager.moveItem(at: reservedURL, to: pendingURL)
+        }
+    }
+
+    static func loadPendingImport(
+        from directory: URL,
+        fileManager: FileManager = .default,
+        removeAfterLoad: Bool = true
+    ) throws -> SharedImport? {
+        guard let reservation = try reserveNextPendingImport(
+            from: directory,
+            fileManager: fileManager
+        ) else {
+            return nil
+        }
+
+        if removeAfterLoad {
+            try consume(reservation, from: directory, fileManager: fileManager)
+        } else {
+            try release(reservation, in: directory, fileManager: fileManager)
+        }
+        return reservation.sharedImport
+    }
+
+    private struct LoadedSharedImport {
+        let createdAt: Date
+        let sharedImport: SharedImport
+    }
+
+    private struct SharedReservationMetadata: Codable {
+        let reservationID: String?
+        let reservedAt: Date?
+        let owner: String?
+
+        init(reservationID: String, reservedAt: Date, owner: String) {
+            self.reservationID = reservationID
+            self.reservedAt = reservedAt
+            self.owner = owner
+        }
+    }
+
+    private enum SharedInboxError: Error {
+        case reservationNoLongerOwned
+    }
+
+    private static func normalizedImport(
+        draft: String,
+        attachments: [SharedAttachmentImport],
+        skipped: SharedSkips = SharedSkips()
+    ) -> SharedImport {
+        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var uploadableAttachments: [SharedAttachmentImport] = []
+        var dropped: [SharedSkippedItem] = []
+        for attachment in attachments {
+            let filename = sanitizedFilename(attachment.filename)
+            if attachment.data.isEmpty {
+                dropped.append(SharedSkippedItem(filename: filename, reason: .unreadable))
+            } else if attachment.data.count > maximumSharedAttachmentBytes {
+                dropped.append(SharedSkippedItem(filename: filename, reason: .tooLarge))
+            } else if uploadableAttachments.count == maximumSharedAttachmentCount {
+                dropped.append(SharedSkippedItem(filename: nil, reason: .overLimit))
+            } else {
+                uploadableAttachments.append(
+                    SharedAttachmentImport(filename: filename, typeIdentifier: attachment.typeIdentifier, data: attachment.data)
+                )
+            }
+        }
+
+        return SharedImport(draft: trimmedDraft, attachments: uploadableAttachments, skipped: skipped.adding(dropped))
+    }
+
+    private static func prepareInbox(in directory: URL, fileManager: FileManager) throws {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        for inboxURL in [
+            inboxRootURL(in: directory),
+            pendingItemsURL(in: directory),
+            reservedItemsURL(in: directory),
+            temporaryItemsURL(in: directory)
+        ] {
+            try fileManager.createDirectory(at: inboxURL, withIntermediateDirectories: true)
+        }
+    }
+
+    private static func enqueue(
+        _ sharedImport: SharedImport,
+        itemID: String,
+        createdAt: Date,
+        in directory: URL,
+        fileManager: FileManager
+    ) throws {
+        let pendingURL = pendingItemURL(for: itemID, in: directory)
+        let reservedURL = reservedItemURL(for: itemID, in: directory)
+
+        guard
+            !fileManager.fileExists(atPath: pendingURL.path),
+            !fileManager.fileExists(atPath: reservedURL.path)
+        else {
+            return
+        }
+
+        let temporaryURL = temporaryItemsURL(in: directory)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: temporaryURL, withIntermediateDirectories: false)
+        defer { try? fileManager.removeItem(at: temporaryURL) }
+
+        let attachmentsURL = attachmentsURL(in: temporaryURL)
+        var attachmentPayloads: [SharedAttachmentPayload] = []
+        if !sharedImport.attachments.isEmpty {
+            try fileManager.createDirectory(at: attachmentsURL, withIntermediateDirectories: false)
+
+            for attachment in sharedImport.attachments {
+                let storedFileName = storedFileName(for: attachment.filename)
+                let destinationURL = attachmentsURL.appendingPathComponent(storedFileName, isDirectory: false)
+                try attachment.data.write(to: destinationURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                attachmentPayloads.append(
+                    SharedAttachmentPayload(
+                        filename: attachment.filename,
+                        storedFileName: storedFileName,
+                        typeIdentifier: attachment.typeIdentifier,
+                        size: attachment.data.count
+                    )
+                )
+            }
+        }
+
+        let payload = SharedDraftPayload(
+            version: currentPayloadVersion,
+            id: itemID,
+            draft: sharedImport.draft,
+            createdAt: createdAt,
+            attachments: attachmentPayloads,
+            shortcut: sharedImport.shortcut,
+            skipped: sharedImport.skipped
+        )
+        try writeJSON(payload, to: payloadURL(in: temporaryURL))
+
+        do {
+            try fileManager.moveItem(at: temporaryURL, to: pendingURL)
+        } catch {
+            if fileManager.fileExists(atPath: pendingURL.path)
+                || fileManager.fileExists(atPath: reservedURL.path) {
+                return
+            }
+            throw error
+        }
+    }
+
+    private static func recoverExpiredReservations(
+        in directory: URL,
+        fileManager: FileManager,
+        now: Date,
+        reservationTimeout: TimeInterval,
+        owner: String = reservationOwner
+    ) throws {
+        for reservedURL in try itemDirectoryURLs(at: reservedItemsURL(in: directory), fileManager: fileManager) {
+            let metadata = try? JSONDecoder().decode(
+                SharedReservationMetadata.self,
+                from: Data(contentsOf: reservationURL(in: reservedURL))
+            )
+            let fallbackDate = try? reservedURL.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate
+            let reservedAt = metadata?.reservedAt ?? fallbackDate ?? .distantPast
+            guard metadata?.owner != owner || now.timeIntervalSince(reservedAt) >= reservationTimeout else {
+                continue
+            }
+
+            let pendingURL = pendingItemURL(for: reservedURL.lastPathComponent, in: directory)
+            try? fileManager.removeItem(at: reservationURL(in: reservedURL))
+            if fileManager.fileExists(atPath: pendingURL.path) {
+                try fileManager.removeItem(at: reservedURL)
+            } else {
+                try fileManager.moveItem(at: reservedURL, to: pendingURL)
+            }
+        }
+    }
+
+    private static func cleanTemporaryItems(
+        in directory: URL,
+        fileManager: FileManager,
+        now: Date
+    ) throws {
+        for temporaryURL in try itemDirectoryURLs(at: temporaryItemsURL(in: directory), fileManager: fileManager) {
+            let values = try? temporaryURL.resourceValues(forKeys: [.contentModificationDateKey])
+            let modifiedAt = values?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(modifiedAt) >= temporaryItemLifetime {
+                try? fileManager.removeItem(at: temporaryURL)
+            }
+        }
+    }
+
+    private static func sortedPendingItemURLs(
+        in directory: URL,
+        fileManager: FileManager
+    ) throws -> [URL] {
+        try itemDirectoryURLs(at: pendingItemsURL(in: directory), fileManager: fileManager)
+            .sorted { lhs, rhs in
+                let lhsDate = payloadCreatedAt(in: lhs) ?? .distantPast
+                let rhsDate = payloadCreatedAt(in: rhs) ?? .distantPast
+                if lhsDate == rhsDate {
+                    return lhs.lastPathComponent < rhs.lastPathComponent
+                }
+                return lhsDate < rhsDate
+            }
+    }
+
+    private static func itemDirectoryURLs(at directory: URL, fileManager: FileManager) throws -> [URL] {
+        try fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ).filter { url in
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+    }
+
+    private static func loadImport(from itemURL: URL) throws -> LoadedSharedImport {
+        let payload = try JSONDecoder().decode(
+            SharedDraftPayload.self,
+            from: Data(contentsOf: payloadURL(in: itemURL))
+        )
+        let createdAt = payload.createdAt ?? .distantPast
+        switch payload.source {
+        case nil:
+            let draft = (payload.draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let loaded = loadAttachments(from: payload, in: attachmentsURL(in: itemURL))
+            return LoadedSharedImport(
+                createdAt: createdAt,
+                sharedImport: SharedImport(draft: draft, attachments: loaded.attachments, skipped: loaded.skipped)
+            )
+        case let source?:
+            guard
+                let origin = ImportedTextOrigin(rawValue: source),
+                let serverKey = payload.serverKey
+            else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let profile = payload.profile.flatMap { $0.isEmpty ? nil : $0 }
+            return LoadedSharedImport(
+                createdAt: createdAt,
+                sharedImport: SharedImport(
+                    draft: payload.draft ?? "",
+                    attachments: [],
+                    shortcut: SharedShortcutDestination(serverKey: serverKey, profile: profile, origin: origin)
+                )
+            )
+        }
+    }
+
+    private static func loadAttachments(
+        from payload: SharedDraftPayload,
+        in directory: URL
+    ) -> (attachments: [SharedAttachmentImport], skipped: SharedSkips) {
+        var attachments: [SharedAttachmentImport] = []
+        var unreadable: [SharedSkippedItem] = []
+        for attachment in payload.attachments ?? [] {
+            let filename = sanitizedFilename(attachment.filename ?? "shared-file")
+            guard
+                let storedFileName = attachment.storedFileName,
+                isSafeStoredFileName(storedFileName),
+                let data = try? Data(
+                    contentsOf: directory.appendingPathComponent(storedFileName, isDirectory: false),
+                    options: .alwaysMapped
+                ),
+                !data.isEmpty
+            else {
+                unreadable.append(SharedSkippedItem(filename: filename, reason: .unreadable))
+                continue
+            }
+
+            attachments.append(SharedAttachmentImport(filename: filename, typeIdentifier: attachment.typeIdentifier, data: data))
+        }
+
+        return (attachments, payload.skipped.adding(unreadable))
+    }
+
+    private static func validateReservation(
+        _ reservation: SharedImportReservation,
+        at reservedURL: URL
+    ) throws {
+        guard
+            let metadata = try? JSONDecoder().decode(
+                SharedReservationMetadata.self,
+                from: Data(contentsOf: reservationURL(in: reservedURL))
+            ),
+            metadata.reservationID == reservation.reservationID
+        else {
+            throw SharedInboxError.reservationNoLongerOwned
+        }
+    }
+
+    private static func contentID(for sharedImport: SharedImport) -> String {
+        var hasher = SHA256()
+        update(&hasher, with: Data("hermex-share-inbox-v1".utf8))
+        update(&hasher, with: Data(sharedImport.draft.utf8))
+        for attachment in sharedImport.attachments {
+            update(&hasher, with: Data(attachment.filename.utf8))
+            update(&hasher, with: Data((attachment.typeIdentifier ?? "").utf8))
+            update(&hasher, with: attachment.data)
+        }
+
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func update(_ hasher: inout SHA256, with data: Data) {
+        var length = UInt64(data.count).bigEndian
+        withUnsafeBytes(of: &length) { bytes in
+            hasher.update(data: Data(bytes))
+        }
+        hasher.update(data: data)
+    }
+
+    private static func writeJSON<T: Encodable>(_ value: T, to url: URL) throws {
+        let data = try JSONEncoder().encode(value)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private static func payloadCreatedAt(in itemURL: URL) -> Date? {
+        guard
+            let data = try? Data(contentsOf: payloadURL(in: itemURL)),
+            let payload = try? JSONDecoder().decode(SharedDraftPayload.self, from: data)
+        else {
+            return nil
+        }
+        return payload.createdAt
+    }
+
+    private static func sanitizedFilename(_ filename: String) -> String {
+        let lastPathComponent = URL(fileURLWithPath: filename).lastPathComponent
+        let trimmed = lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "shared-file" : trimmed
+    }
+
+    private static func storedFileName(for filename: String) -> String {
+        let fileExtension = URL(fileURLWithPath: filename).pathExtension
+        guard !fileExtension.isEmpty else {
+            return UUID().uuidString
+        }
+
+        return "\(UUID().uuidString).\(fileExtension)"
+    }
+
+    private static func isSafeStoredFileName(_ filename: String) -> Bool {
+        !filename.isEmpty && URL(fileURLWithPath: filename).lastPathComponent == filename
+    }
+
+    private static func inboxRootURL(in directory: URL) -> URL {
+        directory.appendingPathComponent(inboxDirectoryName, isDirectory: true)
+    }
+
+    private static func pendingItemsURL(in directory: URL) -> URL {
+        inboxRootURL(in: directory).appendingPathComponent(pendingItemsDirectoryName, isDirectory: true)
+    }
+
+    private static func reservedItemsURL(in directory: URL) -> URL {
+        inboxRootURL(in: directory).appendingPathComponent(reservedItemsDirectoryName, isDirectory: true)
+    }
+
+    private static func temporaryItemsURL(in directory: URL) -> URL {
+        inboxRootURL(in: directory).appendingPathComponent(temporaryItemsDirectoryName, isDirectory: true)
+    }
+
+    private static func pendingItemURL(for itemID: String, in directory: URL) -> URL {
+        pendingItemsURL(in: directory).appendingPathComponent(itemID, isDirectory: true)
+    }
+
+    private static func reservedItemURL(for itemID: String, in directory: URL) -> URL {
+        reservedItemsURL(in: directory).appendingPathComponent(itemID, isDirectory: true)
+    }
+
+    private static func payloadURL(in itemURL: URL) -> URL {
+        itemURL.appendingPathComponent(payloadFileName, isDirectory: false)
+    }
+
+    private static func reservationURL(in itemURL: URL) -> URL {
+        itemURL.appendingPathComponent(reservationFileName, isDirectory: false)
+    }
+
+    private static func attachmentsURL(in itemURL: URL) -> URL {
+        itemURL.appendingPathComponent(attachmentsDirectoryName, isDirectory: true)
+    }
+
+    private static func uniqueNonEmptyStrings(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+
+        for value in values where !value.isEmpty && !seen.contains(value) {
+            seen.insert(value)
+            result.append(value)
+        }
+
+        return result
+    }
+}

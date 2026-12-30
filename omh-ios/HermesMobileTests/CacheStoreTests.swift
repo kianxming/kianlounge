@@ -1,0 +1,1081 @@
+import SwiftData
+import XCTest
+@testable import HermesMobile
+
+@MainActor
+final class CacheStoreTests: XCTestCase {
+    func testCacheSessionsWritesVisibleSessionsAndRemovesStaleEntries() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let firstCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let secondCachedAt = Date(timeIntervalSince1970: 1_770_000_100)
+
+        let firstResponse = try decodeSessions("""
+        {
+          "sessions": [
+            {"session_id": "keep", "title": "Planning", "last_message_at": 1770000000, "archived": false},
+            {"session_id": "stale", "title": "Old thread", "last_message_at": 1760000000, "archived": false},
+            {"session_id": "archived", "title": "Archived thread", "archived": true},
+            {"title": "Missing ID", "archived": false}
+          ]
+        }
+        """)
+
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(firstResponse.sessions),
+            serverURL: serverURL,
+            in: context,
+            cachedAt: firstCachedAt
+        )
+
+        var cachedSessions = try fetchCachedSessions(in: context)
+        XCTAssertEqual(cachedSessions.map(\.sessionID).sorted(), ["keep", "stale"])
+        XCTAssertEqual(cachedSessions.first(where: { $0.sessionID == "keep" })?.expiresAt, firstCachedAt.addingTimeInterval(CachePolicy.ttl))
+
+        let secondResponse = try decodeSessions("""
+        {
+          "sessions": [
+            {"session_id": "keep", "title": "Updated planning", "last_message_at": 1770000100, "archived": false},
+            {"session_id": "new", "title": "New thread", "last_message_at": 1770000200, "archived": false}
+          ]
+        }
+        """)
+
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(secondResponse.sessions),
+            serverURL: serverURL,
+            in: context,
+            cachedAt: secondCachedAt
+        )
+
+        cachedSessions = try fetchCachedSessions(in: context)
+        XCTAssertEqual(cachedSessions.map(\.sessionID).sorted(), ["keep", "new"])
+
+        let updatedSession = try XCTUnwrap(cachedSessions.first { $0.sessionID == "keep" })
+        XCTAssertEqual(updatedSession.title, "Updated planning")
+        XCTAssertEqual(updatedSession.lastMessageAt, 1_770_000_100)
+        XCTAssertEqual(updatedSession.cachedAt, secondCachedAt)
+        XCTAssertEqual(updatedSession.expiresAt, secondCachedAt.addingTimeInterval(CachePolicy.ttl))
+    }
+
+    func testCachedSessionsPreserveSubagentClassificationAndReadOnlySafety() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let now = cachedAt.addingTimeInterval(60)
+        let response = try decodeSessions("""
+        {
+          "sessions": [
+            {
+              "session_id": "subagent-child",
+              "title": "Delegated research",
+              "source_tag": "subagent",
+              "raw_source": "subagent",
+              "session_source": "other",
+              "source_label": "Subagent",
+              "parent_session_id": "parent-1",
+              "relationship_type": "child_session",
+              "read_only": true,
+              "archived": false
+            }
+          ]
+        }
+        """)
+
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(response.sessions),
+            serverURL: serverURL,
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let cached = try XCTUnwrap(
+            CacheStore.cachedSessions(serverURL: serverURL, in: context, now: now).first
+        )
+        XCTAssertEqual(cached.rawSource, "subagent")
+        XCTAssertEqual(cached.parentSessionId, "parent-1")
+        XCTAssertEqual(cached.relationshipType, "child_session")
+        XCTAssertTrue(cached.isDelegatedSubagentSession)
+        XCTAssertTrue(cached.isSessionReadOnly)
+        XCTAssertFalse(AutomatedSessionVisibility(showsCron: true, showsCli: true).shows(cached))
+        XCTAssertTrue(AutomatedSessionVisibility.showAll.shows(cached))
+    }
+
+    func testCacheMessagesWritesLoadedWindowAndRemovesStaleMessages() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let firstCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let secondCachedAt = Date(timeIntervalSince1970: 1_770_000_100)
+        let firstMessages = [
+            ChatMessage(
+                role: "user",
+                content: "Hello",
+                timestamp: 1_770_000_000,
+                messageId: "m1"
+            ),
+            ChatMessage(
+                role: "assistant",
+                content: "Hi",
+                timestamp: 1_770_000_001,
+                messageId: "m2",
+                reasoning: "Greet the user."
+            )
+        ]
+
+        try CacheStore.cacheMessages(
+            firstMessages,
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: firstCachedAt
+        )
+
+        var cachedMessages = try fetchCachedMessages(in: context)
+        XCTAssertEqual(cachedMessages.compactMap(\.messageId).sorted(), ["m1", "m2"])
+        XCTAssertEqual(cachedMessages.first(where: { $0.messageId == "m2" })?.reasoning, "Greet the user.")
+        XCTAssertEqual(cachedMessages.first(where: { $0.messageId == "m1" })?.expiresAt, firstCachedAt.addingTimeInterval(CachePolicy.ttl))
+
+        let secondMessages = [
+            ChatMessage(
+                role: "assistant",
+                content: "Updated hi",
+                timestamp: 1_770_000_002,
+                messageId: "m2",
+                reasoning: "Updated reasoning."
+            ),
+            ChatMessage(
+                role: "user",
+                content: "Next",
+                timestamp: 1_770_000_003,
+                messageId: "m3"
+            )
+        ]
+
+        try CacheStore.cacheMessages(
+            secondMessages,
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: secondCachedAt
+        )
+
+        cachedMessages = try fetchCachedMessages(in: context)
+        XCTAssertEqual(cachedMessages.compactMap(\.messageId).sorted(), ["m2", "m3"])
+
+        let updatedMessage = try XCTUnwrap(cachedMessages.first { $0.messageId == "m2" })
+        XCTAssertEqual(updatedMessage.content, "Updated hi")
+        XCTAssertEqual(updatedMessage.sortIndex, 0)
+        XCTAssertEqual(updatedMessage.cachedAt, secondCachedAt)
+        XCTAssertEqual(updatedMessage.expiresAt, secondCachedAt.addingTimeInterval(CachePolicy.ttl))
+    }
+
+    func testCacheSessionUpsertsOneSessionWithoutRemovingExistingSessions() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let firstCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let secondCachedAt = Date(timeIntervalSince1970: 1_770_000_100)
+
+        let existingResponse = try decodeSessions("""
+        {
+          "sessions": [
+            {"session_id": "existing", "title": "Existing", "last_message_at": 1770000000, "archived": false}
+          ]
+        }
+        """)
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(existingResponse.sessions),
+            serverURL: serverURL,
+            in: context,
+            cachedAt: firstCachedAt
+        )
+
+        let forkResponse = try decodeSessions("""
+        {
+          "sessions": [
+            {"session_id": "fork", "title": "Existing (fork)", "last_message_at": 1770000100, "archived": false}
+          ]
+        }
+        """)
+        let fork = try XCTUnwrap(forkResponse.sessions?.first)
+
+        try CacheStore.cacheSession(
+            fork,
+            serverURL: serverURL,
+            in: context,
+            cachedAt: secondCachedAt
+        )
+
+        let cachedSessions = try fetchCachedSessions(in: context)
+        XCTAssertEqual(cachedSessions.map(\.sessionID).sorted(), ["existing", "fork"])
+
+        let forkedSession = try XCTUnwrap(cachedSessions.first { $0.sessionID == "fork" })
+        XCTAssertEqual(forkedSession.title, "Existing (fork)")
+        XCTAssertEqual(forkedSession.cachedAt, secondCachedAt)
+    }
+
+    func testCachedMessagesReturnsUnexpiredMessagesInStoredOrderForSession() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let now = cachedAt.addingTimeInterval(60)
+        let messages = [
+            ChatMessage(
+                role: "assistant",
+                content: "Second",
+                timestamp: 1_770_000_002,
+                messageId: "m2",
+                reasoning: "Cached reasoning."
+            ),
+            ChatMessage(
+                role: "user",
+                content: "First",
+                timestamp: 1_770_000_001,
+                messageId: "m1"
+            )
+        ]
+
+        try CacheStore.cacheMessages(
+            messages,
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        try CacheStore.cacheMessages(
+            [
+                ChatMessage(
+                    role: "user",
+                    content: "Other session",
+                    timestamp: 1_770_000_003,
+                    messageId: "other"
+                )
+            ],
+            serverURL: serverURL,
+            sessionID: "other-session",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let cachedMessages = try CacheStore.cachedMessages(
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            now: now
+        )
+
+        XCTAssertEqual(cachedMessages.map(\.messageId), ["m2", "m1"])
+        XCTAssertEqual(cachedMessages.first?.reasoning, "Cached reasoning.")
+    }
+
+    func testCachedMessagesIgnoresExpiredMessages() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let expiredNow = cachedAt.addingTimeInterval(CachePolicy.ttl + 1)
+
+        try CacheStore.cacheMessages(
+            [
+                ChatMessage(
+                    role: "user",
+                    content: "Expired",
+                    timestamp: 1_770_000_001,
+                    messageId: "expired"
+                )
+            ],
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let cachedMessages = try CacheStore.cachedMessages(
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            now: expiredNow
+        )
+
+        XCTAssertTrue(cachedMessages.isEmpty)
+    }
+
+    func testCacheMessagesSkipsUnchangedRowsUntilTheRefreshInterval() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let firstCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        func window(toolPath: String = "notes.txt", reply: String = "Reading") -> [ChatMessage] {
+            [
+                ChatMessage(role: "user", content: "Read my notes", timestamp: 1_770_000_000, messageId: "m1"),
+                ChatMessage(
+                    role: "assistant",
+                    content: reply,
+                    timestamp: 1_770_000_001,
+                    messageId: "m2",
+                    toolCalls: [.object([
+                        "id": .string("call-1"),
+                        "type": .string("function"),
+                        "function": .object([
+                            "name": .string("read_file"),
+                            "arguments": .string("{\"path\": \"\(toolPath)\"}")
+                        ])
+                    ])]
+                )
+            ]
+        }
+        func cachedAtByID() throws -> [String: Date] {
+            try fetchCachedMessages(in: context).reduce(into: [:]) { $0[$1.messageId ?? ""] = $1.cachedAt }
+        }
+
+        try CacheStore.cacheMessages(window(), serverURL: serverURL, sessionID: "abc123", in: context, cachedAt: firstCachedAt)
+
+        let soon = firstCachedAt.addingTimeInterval(10 * 60)
+        try CacheStore.cacheMessages(window(), serverURL: serverURL, sessionID: "abc123", in: context, cachedAt: soon)
+        XCTAssertEqual(try cachedAtByID(), ["m1": firstCachedAt, "m2": firstCachedAt])
+
+        let edited = firstCachedAt.addingTimeInterval(20 * 60)
+        try CacheStore.cacheMessages(
+            window(toolPath: "todo.txt"),
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: edited
+        )
+        XCTAssertEqual(try cachedAtByID(), ["m1": firstCachedAt, "m2": edited])
+        let restored = try CacheStore.cachedMessages(serverURL: serverURL, sessionID: "abc123", in: context, now: edited)
+        XCTAssertEqual(restored.last?.toolCalls, window(toolPath: "todo.txt").last?.toolCalls)
+
+        let later = firstCachedAt.addingTimeInterval(CachePolicy.rowRefreshInterval)
+        try CacheStore.cacheMessages(
+            window(toolPath: "todo.txt"),
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: later
+        )
+        XCTAssertEqual(try cachedAtByID(), ["m1": later, "m2": edited])
+        XCTAssertEqual(
+            try fetchCachedMessages(in: context).first { $0.messageId == "m1" }?.expiresAt,
+            later.addingTimeInterval(CachePolicy.ttl)
+        )
+    }
+
+    func testCacheMessagesKeepsExpiredRowsTheWriteRefreshes() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let firstCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let expiredNow = firstCachedAt.addingTimeInterval(CachePolicy.ttl + 1)
+        let message = ChatMessage(role: "user", content: "Still here", timestamp: 1_770_000_000, messageId: "m1")
+
+        try CacheStore.cacheMessages([message], serverURL: serverURL, sessionID: "abc123", in: context, cachedAt: firstCachedAt)
+        try CacheStore.cacheMessages([message], serverURL: serverURL, sessionID: "abc123", in: context, cachedAt: expiredNow)
+
+        let cached = try XCTUnwrap(fetchCachedMessages(in: context).first)
+        XCTAssertEqual(cached.expiresAt, expiredNow.addingTimeInterval(CachePolicy.ttl))
+        XCTAssertEqual(
+            try CacheStore.cachedMessages(serverURL: serverURL, sessionID: "abc123", in: context, now: expiredNow)
+                .map(\.content),
+            ["Still here"]
+        )
+    }
+
+    func testCacheMaintenanceEvictsOnlyTheLeastRecentlyCachedOverflowAcrossServers() throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.example.test")!
+        let serverB = URL(string: "https://b.example.test")!
+        let olderCachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let newerCachedAt = olderCachedAt.addingTimeInterval(60)
+        let overflow = 3
+
+        for index in 0..<overflow {
+            context.insert(CachedMessage(
+                serverURLString: serverB.absoluteString,
+                sessionID: "b-session",
+                message: ChatMessage(role: "user", content: "B \(index)", timestamp: 9_000_000_000, messageId: "b-\(index)"),
+                sortIndex: 10_000 + index,
+                cachedAt: olderCachedAt
+            ))
+        }
+        for index in 0..<CachePolicy.maxMessages {
+            context.insert(CachedMessage(
+                serverURLString: serverA.absoluteString,
+                sessionID: "a-session",
+                message: ChatMessage(role: "user", content: "A \(index)", timestamp: Double(index), messageId: "a-\(index)"),
+                sortIndex: index,
+                cachedAt: newerCachedAt
+            ))
+        }
+        try context.save()
+
+        try CacheStore.cacheSession(
+            SessionSummary(sessionId: "a-session", title: "Trigger", archived: false),
+            serverURL: serverA,
+            in: context,
+            cachedAt: newerCachedAt
+        )
+
+        let remaining = try fetchCachedMessages(in: context)
+        XCTAssertEqual(remaining.count, CachePolicy.maxMessages)
+        XCTAssertFalse(remaining.contains { $0.serverURLString == serverB.absoluteString })
+    }
+
+    func testCacheSessionsKeepsOneRowForADuplicatedSession() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let response = try decodeSessions("""
+        {
+          "sessions": [
+            {"session_id": "dup", "title": "First copy", "archived": false},
+            {"session_id": "dup", "title": "Second copy", "archived": false}
+          ]
+        }
+        """)
+
+        try CacheStore.cacheSessions(try XCTUnwrap(response.sessions), serverURL: serverURL, in: context, cachedAt: cachedAt)
+
+        let cachedSessions = try fetchCachedSessions(in: context)
+        XCTAssertEqual(cachedSessions.map(\.title), ["Second copy"])
+    }
+
+    func testCacheMessagesRoundTripsToolCallAndStructuredContentFields() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let now = cachedAt.addingTimeInterval(60)
+
+        let toolCalls: [JSONValue] = [
+            .object([
+                "id": .string("call-1"),
+                "function": .object([
+                    "name": .string("read_file"),
+                    "arguments": .string("{\"path\": \"notes.txt\"}")
+                ])
+            ])
+        ]
+        let contentParts: [JSONValue] = [
+            .object(["type": .string("text"), "text": .string("Reading the file")]),
+            .object(["type": .string("tool_use"), "id": .string("call-1")])
+        ]
+
+        let messages = [
+            ChatMessage(
+                role: "assistant",
+                content: "Reading the file",
+                timestamp: 1_770_000_000,
+                messageId: "m1",
+                toolUseId: "call-1",
+                toolCalls: toolCalls,
+                contentParts: contentParts
+            )
+        ]
+
+        try CacheStore.cacheMessages(
+            messages,
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let cachedMessages = try CacheStore.cachedMessages(
+            serverURL: serverURL,
+            sessionID: "abc123",
+            in: context,
+            now: now
+        )
+
+        XCTAssertEqual(cachedMessages.count, 1)
+        let restored = try XCTUnwrap(cachedMessages.first)
+        XCTAssertEqual(restored.toolUseId, "call-1")
+        XCTAssertEqual(restored.toolCalls, toolCalls)
+        XCTAssertEqual(restored.contentParts, contentParts)
+    }
+
+    func testCacheSessionsForOneServerDoesNotDeleteAnotherServersStaleSessions() throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.example.test")!
+        let serverB = URL(string: "https://b.example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let now = cachedAt.addingTimeInterval(60)
+
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(decodeSessions("""
+            {"sessions": [{"session_id": "a1", "title": "A one", "last_message_at": 1770000000, "archived": false}]}
+            """).sessions),
+            serverURL: serverA,
+            in: context,
+            cachedAt: cachedAt
+        )
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(decodeSessions("""
+            {"sessions": [{"session_id": "b1", "title": "B one", "last_message_at": 1770000000, "archived": false}]}
+            """).sessions),
+            serverURL: serverB,
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        try CacheStore.cacheSessions(
+            try XCTUnwrap(decodeSessions("""
+            {"sessions": [{"session_id": "a2", "title": "A two", "last_message_at": 1770000100, "archived": false}]}
+            """).sessions),
+            serverURL: serverA,
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let aSessions = try CacheStore.cachedSessions(serverURL: serverA, in: context, now: now)
+        let bSessions = try CacheStore.cachedSessions(serverURL: serverB, in: context, now: now)
+
+        XCTAssertEqual(aSessions.map(\.sessionId), ["a2"])
+        XCTAssertEqual(bSessions.map(\.sessionId), ["b1"])
+    }
+
+    func testServersSharingASessionIDKeepAndClearOnlyTheirOwnMessages() throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.example.test")!
+        let serverB = URL(string: "https://b.example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_770_000_000)
+        let now = cachedAt.addingTimeInterval(60)
+
+        try CacheStore.cacheMessages(
+            [ChatMessage(role: "user", content: "From A", timestamp: 1_770_000_000, messageId: "m1")],
+            serverURL: serverA,
+            sessionID: "shared",
+            in: context,
+            cachedAt: cachedAt
+        )
+        try CacheStore.cacheMessages(
+            [ChatMessage(role: "user", content: "From B", timestamp: 1_770_000_000, messageId: "m1")],
+            serverURL: serverB,
+            sessionID: "shared",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        XCTAssertEqual(try CacheStore.cachedMessages(serverURL: serverA, sessionID: "shared", in: context, now: now).map(\.content), ["From A"])
+        try CacheStore.cacheMessages(
+            [],
+            serverURL: serverA,
+            sessionID: "shared",
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        let aMessages = try CacheStore.cachedMessages(serverURL: serverA, sessionID: "shared", in: context, now: now)
+        let bMessages = try CacheStore.cachedMessages(serverURL: serverB, sessionID: "shared", in: context, now: now)
+
+        XCTAssertTrue(aMessages.isEmpty)
+        XCTAssertEqual(bMessages.map(\.content), ["From B"])
+    }
+
+    func testClearOfflineDataRemovesOnlyTheGivenServersBotHistoryAndRoster() async throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.example.test")!
+        let serverB = URL(string: "https://b.example.test")!
+        let connectionID = UUID()
+        let rosterDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: rosterDirectory) }
+        let history = BotHistoryCache(), roster = BotRosterCache(directory: rosterDirectory)
+        let room = try XCTUnwrap(BotGroupRoom(RoomFixture.room(latest: 1)))
+        let page = RoomFixture.page([RoomFixture.event(1)], cursor: 1)
+
+        for server in [serverA, serverB] {
+            let key = BotRoomKey(server: server, connectionID: connectionID, roomID: room.id)
+            try await history.appendRoom(key: key, room: room, page: page, since: 0, receivedAt: Date().addingTimeInterval(-1))
+            await roster.save([.object(["name": .string("chief")])], scope: .init(server: server, connectionID: connectionID), readAt: .now)
+        }
+
+        try await OfflineDataSection.clear(server: serverA, in: context, history: history, roster: roster)
+
+        let keyA = BotRoomKey(server: serverA, connectionID: connectionID, roomID: room.id)
+        let keyB = BotRoomKey(server: serverB, connectionID: connectionID, roomID: room.id)
+        let historyA = try await history.roomHistory(keyA)
+        let historyB = try await history.roomHistory(keyB)
+        let rosterA = await roster.load(.init(server: serverA, connectionID: connectionID))
+        let rosterB = await roster.load(.init(server: serverB, connectionID: connectionID))
+        XCTAssertNil(historyA)
+        XCTAssertNil(rosterA)
+        XCTAssertEqual(historyB?.messages.map(\.text), ["Message 1"])
+        XCTAssertEqual(rosterB?.count, 1)
+    }
+
+    func testCachedSessionByIDFindsAnExpiredRowForALabel() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        let cachedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let afterExpiry = cachedAt.addingTimeInterval(CachePolicy.ttl + 60)
+        try CacheStore.cacheSessions(
+            [SessionSummary(sessionId: "parent", title: "Design review")],
+            serverURL: serverURL,
+            in: context,
+            cachedAt: cachedAt
+        )
+
+        XCTAssertTrue(try CacheStore.cachedSessions(serverURL: serverURL, in: context, now: afterExpiry).isEmpty)
+        let parent = try CacheStore.cachedSession(id: "parent", serverURL: serverURL, in: context)
+        XCTAssertEqual(parent?.sessionId, "parent")
+        XCTAssertEqual(parent?.title, "Design review")
+    }
+
+    func testCachedSessionByIDMissesAnArchivedSessionBecauseItIsNeverCached() throws {
+        let context = try makeContext()
+        let serverURL = URL(string: "https://example.test")!
+        try CacheStore.cacheSession(
+            SessionSummary(sessionId: "parent", title: "Design review"),
+            serverURL: serverURL,
+            in: context
+        )
+        try CacheStore.cacheSession(
+            SessionSummary(sessionId: "parent", title: "Design review", archived: true),
+            serverURL: serverURL,
+            in: context
+        )
+
+        XCTAssertNil(try CacheStore.cachedSession(id: "parent", serverURL: serverURL, in: context))
+    }
+
+    func testCachedSessionByIDNeverCrossesServers() throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.example.test")!
+        let serverB = URL(string: "https://b.example.test")!
+        try CacheStore.cacheSessions(
+            [SessionSummary(sessionId: "parent", title: "On server A")],
+            serverURL: serverA,
+            in: context
+        )
+
+        XCTAssertNil(try CacheStore.cachedSession(id: "parent", serverURL: serverB, in: context))
+        XCTAssertEqual(try CacheStore.cachedSession(id: "parent", serverURL: serverA, in: context)?.title, "On server A")
+    }
+
+    func testHermesKeysCarryTheServerProfileAndLineageRoot() throws {
+        let context = try makeContext()
+        let row = HermesSessionRow(id: "tip", title: "Chain", preview: "First prompt", lastActive: 1_770_000_000, unread: true,
+                                   lineageRootID: "root").summary(in: "default")
+        try CacheStore.cacheHermesSessions([row], profile: "default", reachedEnd: false, serverURL: hermesServer, in: context)
+        try CacheStore.cacheHermesMessages([hermesMessage(7)], newestCoverage: .from(rowIDs: [7]), serverURL: hermesServer,
+                                           profile: "default", lineageRoot: "root", in: context)
+
+        let session = try XCTUnwrap(fetchCachedSessions(in: context).first)
+        XCTAssertEqual(session.cacheKey, "https://hermes.example|hermes|default|root")
+        XCTAssertEqual(session.sessionID, "tip")
+        let message = try XCTUnwrap(fetchCachedMessages(in: context).first)
+        XCTAssertEqual(message.cacheKey, "https://hermes.example|hermes|default|root|row|7")
+        XCTAssertEqual(message.sessionID, "hermes|default|root")
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default", in: context), [row])
+        XCTAssertEqual(try CacheStore.cachedHermesMessages(serverURL: hermesServer, profile: "default", lineageRoot: "root",
+                                                           in: context, limit: 10), [hermesMessage(7)])
+        XCTAssertEqual(try CacheStore.hermesLineageRoot(forKey: "tip", profile: "default", serverURL: hermesServer, in: context), "root")
+
+        let other = HermesSessionRow(id: "tip", title: "Elsewhere", lineageRootID: "root").summary(in: "default-extra")
+        try CacheStore.cacheHermesSessions([other], profile: "default-extra", reachedEnd: true, serverURL: hermesServer, in: context)
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default", in: context).map(\.title), ["Chain"])
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default-extra", in: context).map(\.title), ["Elsewhere"])
+    }
+
+    func testCachedAttachmentHitOpensThePromptWithoutSearchingExpandedFileContents() async throws {
+        let context = try makeContext()
+        let scope = CacheStore.hermesScope(profile: "default", lineageRoot: "root")
+        let prompt = "Open the map\n\n@file:`/tmp/field notes/Cedar Lake/map.pdf`\n\n--- Attached Context ---\nPrivate trail notes"
+        let message = HermesChatTurnCoordinator.displayed(ChatMessage(
+            role: "user", content: prompt, timestamp: nil, messageId: "root/row-7", rowID: 7
+        ))
+        try CacheStore.cacheHermesMessages([message], newestCoverage: .all, serverURL: hermesServer, scope: scope, in: context)
+        let cached = try CacheStore.cachedHermesMessages(serverURL: hermesServer, scope: scope, in: context, limit: 10)
+        let rows = ChatViewModel.transcriptMessages(from: cached)
+        let find = ChatFind()
+        find.open(SessionSearchExcerpt(hermesSnippet: "...field notes/>>>Cedar<<< Lake...", query: "ced", isFromUser: true))
+        await find.run(try XCTUnwrap(find.request), rows: rows, streamingID: nil, hidesAttachmentPaths: true)
+        XCTAssertEqual(find.target?.renderID, try XCTUnwrap(rows.first).renderID)
+        XCTAssertEqual(find.visible.map(\.excerpt), ["Open the map"])
+        let contents = SessionSearchExcerpt(hermesSnippet: "...Private >>>trail<<< notes", query: "trail", isFromUser: true)
+        XCTAssertFalse(contents.matches(try XCTUnwrap(cached.first)))
+    }
+
+    func testHermesTranscriptRemembersWhichRowsAnchorWork() throws {
+        let context = try makeContext()
+        let scope = CacheStore.hermesScope(profile: "default", lineageRoot: "root")
+        let rows = [hermesMessage(1), hermesMessage(2)]
+        let anchor = try XCTUnwrap(rows[1].messageId)
+        try CacheStore.cacheHermesMessages(rows, workAnchorIDs: [anchor], newestCoverage: .all, serverURL: hermesServer,
+                                           scope: scope, in: context)
+        let cached = try CacheStore.cachedHermesTranscript(serverURL: hermesServer, scope: scope, in: context, limit: 10)
+        XCTAssertEqual(cached.messages, rows)
+        XCTAssertEqual(cached.workAnchorIDs, [anchor])
+
+        try CacheStore.cacheHermesMessages(rows, newestCoverage: .all, serverURL: hermesServer, scope: scope, in: context)
+        XCTAssertEqual(try CacheStore.cachedHermesTranscript(serverURL: hermesServer, scope: scope, in: context, limit: 10)
+            .workAnchorIDs, [])
+    }
+
+    func testHermesPagesUpsertAndOnlyAWalkToTheEndRemovesARow() throws {
+        let context = try makeContext()
+        func cache(_ rows: [HermesSessionRow], reachedEnd: Bool) throws {
+            try CacheStore.cacheHermesSessions(rows.map { $0.summary(in: "default") }, profile: "default",
+                                               reachedEnd: reachedEnd, serverURL: hermesServer, in: context)
+        }
+        func cached() throws -> [String?] {
+            try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default", in: context).map(\.title)
+        }
+        let a = HermesSessionRow(id: "a", title: "A", lastActive: 30)
+        let b = HermesSessionRow(id: "b", title: "B", lastActive: 20)
+        let c = HermesSessionRow(id: "c", title: "C", lastActive: 10)
+
+        try cache([a, b], reachedEnd: false)
+        try cache([a, b, c, HermesSessionRow(id: "gone", title: "Archived", archived: true)], reachedEnd: true)
+        XCTAssertEqual(try cached(), ["A", "B", "C"])
+
+        try cache([HermesSessionRow(id: "a", title: "A renamed", lastActive: 40), b], reachedEnd: false)
+        XCTAssertEqual(try cached(), ["A renamed", "B", "C"], "page 1 alone keeps page 2's row")
+
+        try cache([HermesSessionRow(id: "a", title: "A renamed", lastActive: 40), c], reachedEnd: true)
+        XCTAssertEqual(try cached(), ["A renamed", "C"], "a walk to the end drops the row deleted elsewhere")
+    }
+
+    func testRemovingAHermesSessionTakesItsTranscript() throws {
+        let context = try makeContext()
+        let rows = ["a", "b"].map { HermesSessionRow(id: $0, title: $0.uppercased()).summary(in: "default") }
+        try CacheStore.cacheHermesSessions(rows, profile: "default", reachedEnd: true, serverURL: hermesServer, in: context)
+        for root in ["a", "b"] {
+            try CacheStore.cacheHermesMessages([hermesMessage(1, root: root)], newestCoverage: .from(rowIDs: [1]), serverURL: hermesServer,
+                                               profile: "default", lineageRoot: root, in: context)
+        }
+
+        try CacheStore.removeHermesSession(lineageRoot: "a", profile: "default", serverURL: hermesServer, in: context)
+
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default", in: context).map(\.title), ["B"])
+        XCTAssertEqual(try fetchCachedMessages(in: context).map(\.sessionID), ["hermes|default|b"])
+    }
+
+    func testRemovingABotOrAConnectionTakesOnlyItsBotChats() throws {
+        let context = try makeContext()
+        let mac = UUID(), laptop = UUID()
+        let other = URL(string: "https://other.example")!
+        for (server, connection, profile) in [(hermesServer, mac, "triage"), (hermesServer, mac, "keep"),
+                                              (hermesServer, laptop, "triage"), (other, mac, "triage")] {
+            try CacheStore.cacheHermesMessages([hermesMessage(1)], newestCoverage: .all, serverURL: server,
+                                               scope: CacheStore.hermesBotChatScope(connectionID: connection, profile: profile, root: "root"),
+                                               in: context)
+        }
+        for profile in ["triage", "keep"] {
+            try CacheStore.cacheHermesMessages([hermesMessage(1)], newestCoverage: .all, serverURL: hermesServer,
+                                               scope: CacheStore.hermesArchivedBotChatScope(connectionID: mac, profile: profile, root: "old"),
+                                               in: context)
+        }
+        try CacheStore.cacheHermesMessages([hermesMessage(1)], newestCoverage: .all, serverURL: hermesServer, profile: "triage",
+                                           lineageRoot: "root", in: context)
+        let root = { (server: URL, connection: UUID, profile: String) in
+            try CacheStore.cachedHermesBotChatRoot(serverURL: server, connectionID: connection, profile: profile, in: context)
+        }
+        let session = { try CacheStore.cachedHermesMessages(serverURL: self.hermesServer, profile: "triage", lineageRoot: "root",
+                                                            in: context, limit: 100).count }
+        let archived = { (profile: String) in
+            try CacheStore.cachedHermesMessages(serverURL: self.hermesServer, scope: CacheStore.hermesArchivedBotChatScope(
+                connectionID: mac, profile: profile, root: "old"), in: context, limit: 100).count
+        }
+
+        try CacheStore.removeHermesBotChats(serverURL: hermesServer, connectionID: mac, profile: "triage", in: context)
+        XCTAssertNil(try root(hermesServer, mac, "triage"))
+        XCTAssertEqual(try archived("triage"), 0)
+        XCTAssertEqual(try root(hermesServer, mac, "keep"), "root")
+        XCTAssertEqual(try archived("keep"), 1)
+        XCTAssertEqual(try root(hermesServer, laptop, "triage"), "root")
+        XCTAssertEqual(try root(other, mac, "triage"), "root")
+        XCTAssertEqual(try session(), 1)
+
+        try CacheStore.removeHermesBotChats(serverURL: hermesServer, connectionID: mac, in: context)
+        XCTAssertNil(try root(hermesServer, mac, "keep"))
+        XCTAssertEqual(try archived("keep"), 0)
+        XCTAssertEqual(try root(hermesServer, laptop, "triage"), "root")
+        XCTAssertEqual(try root(other, mac, "triage"), "root")
+        XCTAssertEqual(try session(), 1)
+    }
+
+    func testANewestReadDropsTheRowsARewindCut() throws {
+        let context = try makeContext()
+        try cacheTip(Array(1...6), newest: .from(rowIDs: [4, 5, 6]), in: context)
+
+        try cacheTip([3, 4, 7, 8], newest: .from(rowIDs: [3, 4, 7, 8]), in: context)
+
+        let cached = try CacheStore.cachedHermesMessages(serverURL: hermesServer, profile: "default", lineageRoot: "tip",
+                                                         in: context, limit: 100)
+        XCTAssertEqual(cached.compactMap(\.rowID), [1, 2, 3, 4, 7, 8])
+        XCTAssertEqual(try CacheStore.cachedHermesMessages(serverURL: hermesServer, profile: "default", lineageRoot: "tip",
+                                                           in: context, limit: 2).compactMap(\.rowID), [7, 8])
+    }
+
+    func testANewestReadKeepsTheCompactedHeadRowsItNeverReached() throws {
+        let context = try makeContext()
+        try cacheTip([1001, 1002, 3, 4, 1003, 1004, 1005], newest: .all, in: context)
+
+        try cacheTip([4, 1003, 1004, 1005, 1006], newest: .from(rowIDs: [4, 1003, 1004, 1005, 1006]), in: context)
+
+        XCTAssertEqual(try CacheStore.cachedHermesMessages(serverURL: hermesServer, profile: "default", lineageRoot: "tip",
+                                                           in: context, limit: 100).compactMap(\.rowID),
+                       [1001, 1002, 3, 4, 1003, 1004, 1005, 1006])
+    }
+
+    func testHermesRowsStayWithTheirServerAndClearWithIt() throws {
+        let context = try makeContext()
+        let serverA = URL(string: "https://a.hermes.example")!
+        let serverB = URL(string: "https://b.hermes.example")!
+        let webui = URL(string: "https://webui.example")!
+        for (server, title) in [(serverA, "On A"), (serverB, "On B")] {
+            try CacheStore.cacheHermesSessions([HermesSessionRow(id: "s", title: title).summary(in: "default")], profile: "default",
+                                               reachedEnd: true, serverURL: server, in: context)
+            try CacheStore.cacheHermesMessages([hermesMessage(1, root: "s")], newestCoverage: .from(rowIDs: [1]), serverURL: server,
+                                               profile: "default", lineageRoot: "s", in: context)
+        }
+        try CacheStore.cacheSessions([SessionSummary(sessionId: "s", title: "On webui")], serverURL: webui, in: context)
+
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: serverA, profile: "default", in: context).map(\.title), ["On A"])
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: webui, profile: "default", in: context), [])
+        XCTAssertEqual(try CacheStore.cachedSessions(serverURL: webui, in: context).map(\.title), ["On webui"])
+
+        try CacheStore.clearCache(for: serverA, in: context)
+
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: serverA, profile: "default", in: context), [])
+        XCTAssertEqual(try CacheStore.cachedHermesMessages(serverURL: serverA, profile: "default", lineageRoot: "s",
+                                                           in: context, limit: 10), [])
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: serverB, profile: "default", in: context).map(\.title), ["On B"])
+        XCTAssertEqual(try CacheStore.cachedHermesMessages(serverURL: serverB, profile: "default", lineageRoot: "s",
+                                                           in: context, limit: 10).count, 1)
+        XCTAssertEqual(try CacheStore.cachedSessions(serverURL: webui, in: context).map(\.title), ["On webui"])
+    }
+
+    func testHermesRowsKeepTheTTL() throws {
+        let context = try makeContext()
+        let old = Date(timeIntervalSince1970: 1_770_000_000)
+        let later = old.addingTimeInterval(CachePolicy.ttl + 1)
+        try CacheStore.cacheHermesSessions([HermesSessionRow(id: "old").summary(in: "default")], profile: "default",
+                                           reachedEnd: false, serverURL: hermesServer, in: context, cachedAt: old)
+        try CacheStore.cacheHermesMessages([hermesMessage(1, root: "expired")], newestCoverage: .from(rowIDs: [1]), serverURL: hermesServer,
+                                           profile: "default", lineageRoot: "expired", in: context, cachedAt: old)
+        XCTAssertEqual(try CacheStore.cachedHermesSessions(serverURL: hermesServer, profile: "default", in: context, now: later), [])
+
+        try CacheStore.cacheHermesMessages([hermesMessage(9_999)], newestCoverage: .from(rowIDs: [9_999]), serverURL: hermesServer,
+                                           profile: "default", lineageRoot: "tip", in: context, cachedAt: later)
+
+        let store = ModelContext(context.container)
+        XCTAssertTrue(try fetchCachedSessions(in: store).isEmpty, "the expired session was purged and saved")
+        XCTAssertEqual(try fetchCachedMessages(in: store).compactMap(\.rowID), [9_999])
+    }
+
+    func testAStoreFromBeforeTheHermesColumnsOpensWithItsRows() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cache-\(UUID().uuidString).store")
+        addTeardownBlock {
+            for suffix in ["", "-shm", "-wal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        }
+        let cachedAt = Date()
+        do {
+            let container = try ModelContainer(for: Schema(versionedSchema: CacheSchemaBefore1054.self),
+                                               configurations: ModelConfiguration(url: url))
+            let context = ModelContext(container)
+            context.insert(CacheSchemaBefore1054.CachedSession(cacheKey: "https://example.test|session|s1",
+                                                               serverURLString: "https://example.test", sessionID: "s1",
+                                                               title: "Before", cachedAt: cachedAt))
+            context.insert(CacheSchemaBefore1054.CachedMessage(cacheKey: "https://example.test|session|s1|message|m1",
+                                                               serverURLString: "https://example.test", sessionID: "s1",
+                                                               content: "Kept", cachedAt: cachedAt))
+            try context.save()
+        }
+
+        let context = ModelContext(try ModelContainer(for: CachedSession.self, CachedMessage.self,
+                                                      configurations: ModelConfiguration(url: url)))
+
+        let session = try XCTUnwrap(fetchCachedSessions(in: context).first)
+        XCTAssertEqual(session.title, "Before")
+        XCTAssertNil(session.lineageRoot)
+        let message = try XCTUnwrap(fetchCachedMessages(in: context).first)
+        XCTAssertEqual(message.content, "Kept")
+        XCTAssertNil(message.rowID)
+        XCTAssertEqual(try CacheStore.cachedSessions(serverURL: URL(string: "https://example.test")!, in: context).map(\.title), ["Before"])
+    }
+
+    func testTheCacheIsNotStoredInTheAppGroup() throws {
+        guard let group = HermesShareDraft.containerURL() else {
+            throw XCTSkip("An unsigned build, as on CI, has no app group.")
+        }
+        XCTAssertFalse(CacheContainer.configuration.url.path.hasPrefix(group.path))
+    }
+
+    func testTheCacheIsLeftOutOfDeviceBackups() throws {
+        let directory = CacheContainer.configuration.url.deletingLastPathComponent()
+        XCTAssertEqual(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testMovingTheStoreKeepsItsFilesAndLeavesNothingBehind() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("group/default.store")
+        let destination = directory.appendingPathComponent("app/default.store")
+        let suffixes = ["", "-wal", "-shm"]
+        for store in [source, destination] {
+            try FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        for suffix in suffixes { try Data("kept\(suffix)".utf8).write(to: URL(fileURLWithPath: source.path + suffix)) }
+        try Data("stale".utf8).write(to: destination)
+
+        CacheContainer.moveStore(from: source, to: destination)
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: source.deletingLastPathComponent().path), [],
+                       "No server addresses stay in the app group")
+        for suffix in suffixes {
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: destination.path + suffix)), Data("kept\(suffix)".utf8))
+        }
+    }
+
+    func testPurgingHistoryKeepsCachedRowsAndNewerHistory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let container = CacheContainer.container(for: ModelConfiguration(url: directory.appendingPathComponent("default.store")))
+        let context = ModelContext(container)
+        try cacheTip([1, 2], newest: .from(rowIDs: [1, 2]), in: context)
+        let cutoff = Date()
+        try cacheTip([3], newest: .from(rowIDs: [3]), in: context)
+
+        try CacheContainer.purgeHistory(in: container, before: cutoff)
+
+        let history = try context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>())
+        XCTAssertFalse(history.isEmpty)
+        XCTAssertTrue(history.allSatisfy { $0.timestamp >= cutoff })
+        XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<CachedMessage>()), 3)
+    }
+
+    func testAStoreThatWontOpenFallsBackToMemory() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        try Data().write(to: file)
+        let server = URL(string: "https://example.test")!
+
+        let context = ModelContext(CacheContainer.container(for: ModelConfiguration(url: file.appendingPathComponent("default.store"))))
+        let sessions = try decodeSessions(#"{"sessions": [{"session_id": "s1", "title": "Kept", "archived": false}]}"#)
+        try CacheStore.cacheSessions(try XCTUnwrap(sessions.sessions), serverURL: server, in: context)
+
+        XCTAssertEqual(try CacheStore.cachedSessions(serverURL: server, in: context).map(\.title), ["Kept"])
+        XCTAssertEqual(try Data(contentsOf: file), Data())
+    }
+
+    private let hermesServer = URL(string: "https://hermes.example")!
+
+    private func cacheTip(_ ids: [Int], newest: HermesNewestCoverage, in context: ModelContext) throws {
+        try CacheStore.cacheHermesMessages(ids.map { hermesMessage($0) }, newestCoverage: newest, serverURL: hermesServer,
+                                           profile: "default", lineageRoot: "tip", in: context)
+    }
+
+    private func hermesMessage(_ rowID: Int, root: String = "tip") -> ChatMessage {
+        ChatMessage(role: rowID.isMultiple(of: 2) ? "assistant" : "user", content: "Row \(rowID)", timestamp: Double(rowID),
+                    messageId: "\(root)/row-\(rowID)", displayMetadata: ["task_count": .number(1)], rowID: rowID)
+    }
+
+    private func makeContext() throws -> ModelContext {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: CachedSession.self,
+            CachedMessage.self,
+            configurations: configuration
+        )
+        return ModelContext(container)
+    }
+
+    private func decodeSessions(_ json: String) throws -> SessionsResponse {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(SessionsResponse.self, from: Data(json.utf8))
+    }
+
+    private func fetchCachedSessions(in context: ModelContext) throws -> [CachedSession] {
+        try context.fetch(FetchDescriptor<CachedSession>())
+    }
+
+    private func fetchCachedMessages(in context: ModelContext) throws -> [CachedMessage] {
+        try context.fetch(FetchDescriptor<CachedMessage>())
+    }
+}
+
+enum CacheSchemaBefore1054: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    static var models: [any PersistentModel.Type] { [CachedSession.self, CachedMessage.self] }
+
+    @Model final class CachedSession {
+        @Attribute(.unique) var cacheKey: String
+        var serverURLString: String
+        var sessionID: String
+        var title: String?
+        var workspace: String?
+        var model: String?
+        var modelProvider: String?
+        var messageCount: Int?
+        var createdAt: Double?
+        var updatedAt: Double?
+        var lastMessageAt: Double?
+        var pinned: Bool?
+        var archived: Bool?
+        var projectId: String?
+        var profile: String?
+        var inputTokens: Int?
+        var outputTokens: Int?
+        var estimatedCost: Double?
+        var activeStreamId: String?
+        var isStreaming: Bool?
+        var isCliSession: Bool?
+        var userMessageCount: Int?
+        var hasPendingUserMessage: Bool?
+        var pendingStartedAt: Double?
+        var worktreePath: String?
+        var sourceTag: String?
+        var rawSource: String?
+        var sessionSource: String?
+        var sourceLabel: String?
+        var parentSessionId: String?
+        var relationshipType: String?
+        var readOnly: Bool?
+        var isReadOnly: Bool?
+        var cachedAt: Date
+        var expiresAt: Date
+
+        init(cacheKey: String, serverURLString: String, sessionID: String, title: String, cachedAt: Date) {
+            self.cacheKey = cacheKey
+            self.serverURLString = serverURLString
+            self.sessionID = sessionID
+            self.title = title
+            self.cachedAt = cachedAt
+            expiresAt = cachedAt.addingTimeInterval(CachePolicy.ttl)
+        }
+    }
+
+    @Model final class CachedMessage {
+        @Attribute(.unique) var cacheKey: String
+        var serverURLString: String
+        var sessionID: String
+        var sortIndex: Int
+        var role: String?
+        var content: String?
+        var timestamp: Double?
+        var messageId: String?
+        var name: String?
+        var toolCallId: String?
+        var toolUseId: String?
+        var toolCallsData: Data?
+        var contentPartsData: Data?
+        var reasoning: String?
+        var attachmentsData: Data?
+        var turnTps: Double?
+        var turnDuration: Double?
+        var displayKind: String?
+        var cachedAt: Date
+        var expiresAt: Date
+
+        init(cacheKey: String, serverURLString: String, sessionID: String, content: String, cachedAt: Date) {
+            self.cacheKey = cacheKey
+            self.serverURLString = serverURLString
+            self.sessionID = sessionID
+            sortIndex = 0
+            self.content = content
+            self.cachedAt = cachedAt
+            expiresAt = cachedAt.addingTimeInterval(CachePolicy.ttl)
+        }
+    }
+}

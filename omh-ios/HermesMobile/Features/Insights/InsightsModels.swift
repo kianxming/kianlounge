@@ -1,0 +1,305 @@
+import Foundation
+
+struct InsightsResponse: Codable, Equatable {
+    let periodDays: Int?
+    let totalSessions: Int?
+    let totalMessages: Int?
+    let totalInputTokens: Int?
+    let totalOutputTokens: Int?
+    let totalTokens: Int?
+    let totalCost: Double?
+    let totalCacheReadTokens: Int?
+    let totalCacheHitPercent: Double?
+    let models: [InsightsModelBreakdown]?
+    let dailyTokens: [InsightsDailyToken]?
+    let activityByDay: [InsightsActivityByDay]?
+    let activityByHour: [InsightsActivityByHour]?
+}
+
+extension InsightsResponse {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        periodDays = container.decodeLossyIntIfPresent(forKey: .periodDays)
+        totalSessions = container.decodeLossyIntIfPresent(forKey: .totalSessions)
+        totalMessages = container.decodeLossyIntIfPresent(forKey: .totalMessages)
+        totalInputTokens = container.decodeLossyIntIfPresent(forKey: .totalInputTokens)
+        totalOutputTokens = container.decodeLossyIntIfPresent(forKey: .totalOutputTokens)
+        totalTokens = container.decodeLossyIntIfPresent(forKey: .totalTokens)
+        totalCost = container.decodeLossyCurrencyDoubleIfPresent(forKey: .totalCost)
+        totalCacheReadTokens = container.decodeLossyIntIfPresent(forKey: .totalCacheReadTokens)
+        totalCacheHitPercent = container.decodeLossyCurrencyDoubleIfPresent(forKey: .totalCacheHitPercent)
+        models = (try? container.decodeIfPresent([InsightsModelBreakdown].self, forKey: .models)) ?? nil
+        dailyTokens = (try? container.decodeIfPresent([InsightsDailyToken].self, forKey: .dailyTokens)) ?? nil
+        activityByDay = (try? container.decodeIfPresent([InsightsActivityByDay].self, forKey: .activityByDay)) ?? nil
+        activityByHour = (try? container.decodeIfPresent([InsightsActivityByHour].self, forKey: .activityByHour)) ?? nil
+    }
+}
+
+struct InsightsModelBreakdown: Codable, Equatable {
+    let model: String?
+    let provider: String?
+    let sessions: Int?
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cacheReadTokens: Int?
+    let totalTokens: Int?
+    let cost: Double?
+    let cacheHitPercent: Double?
+    let sessionShare: Int?
+    let tokenShare: Int?
+    let costShare: Int?
+}
+
+extension InsightsModelBreakdown {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        model = container.decodeLossyStringIfPresent(forKey: .model)
+        provider = container.decodeLossyStringIfPresent(forKey: .provider)
+        sessions = container.decodeLossyIntIfPresent(forKey: .sessions)
+        inputTokens = container.decodeLossyIntIfPresent(forKey: .inputTokens)
+        outputTokens = container.decodeLossyIntIfPresent(forKey: .outputTokens)
+        cacheReadTokens = container.decodeLossyIntIfPresent(forKey: .cacheReadTokens)
+        totalTokens = container.decodeLossyIntIfPresent(forKey: .totalTokens)
+        cost = container.decodeLossyCurrencyDoubleIfPresent(forKey: .cost)
+        cacheHitPercent = container.decodeLossyCurrencyDoubleIfPresent(forKey: .cacheHitPercent)
+        sessionShare = container.decodeLossyIntIfPresent(forKey: .sessionShare)
+        tokenShare = container.decodeLossyIntIfPresent(forKey: .tokenShare)
+        costShare = container.decodeLossyIntIfPresent(forKey: .costShare)
+    }
+}
+
+struct InsightsDailyToken: Codable, Equatable {
+    let date: String?
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cacheReadTokens: Int?
+    let sessions: Int?
+    let cost: Double?
+}
+
+extension InsightsDailyToken {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        date = container.decodeLossyStringIfPresent(forKey: .date)
+        inputTokens = container.decodeLossyIntIfPresent(forKey: .inputTokens)
+        outputTokens = container.decodeLossyIntIfPresent(forKey: .outputTokens)
+        cacheReadTokens = container.decodeLossyIntIfPresent(forKey: .cacheReadTokens)
+        sessions = container.decodeLossyIntIfPresent(forKey: .sessions)
+        cost = container.decodeLossyCurrencyDoubleIfPresent(forKey: .cost)
+    }
+}
+
+struct InsightsActivityByDay: Codable, Equatable {
+    let day: String?
+    let sessions: Int?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        day = container.decodeLossyStringIfPresent(forKey: .day)
+        sessions = container.decodeLossyIntIfPresent(forKey: .sessions)
+    }
+}
+
+struct InsightsActivityByHour: Codable, Equatable {
+    let hour: Int?
+    let sessions: Int?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hour = container.decodeLossyIntIfPresent(forKey: .hour)
+        sessions = container.decodeLossyIntIfPresent(forKey: .sessions)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decodeLossyCurrencyDoubleIfPresent(forKey key: Key) -> Double? {
+        decodeLossyDoubleIfPresent(forKey: key) ?? decodeLossyStringIfPresent(forKey: key).flatMap {
+            Double($0.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "$" && $0 != "," })
+        }
+    }
+}
+
+func insightsFormattedPercent(_ value: Double, locale: Locale = .current) -> String {
+    (value / 100).formatted(.percent.precision(.fractionLength(0...1)).locale(locale))
+}
+
+struct ProviderLimitCard: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let plan: String?
+    let rows: [ProviderLimitRow]
+    let updatedAt: Date?
+}
+
+struct ProviderLimitRow: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let amount: String?
+    let remainingPercent: Double?
+    let resetAt: Date?
+    let note: String?
+}
+
+enum ProviderLimitTint: Equatable {
+    case normal
+    case warning
+    case critical
+}
+
+func providerLimitTint(remainingPercent: Double?) -> ProviderLimitTint {
+    guard let remainingPercent else { return .normal }
+
+    if remainingPercent <= 10 { return .critical }
+    if remainingPercent <= 25 { return .warning }
+    return .normal
+}
+
+func providerLimitPercentLeftText(_ remainingPercent: Double) -> String {
+    let clamped = min(max(remainingPercent, 0), 100)
+    return String(localized: "\(Int(clamped.rounded()))% left")
+}
+
+func providerLimitAmountLeftText(_ amount: Double, locale: Locale = .current) -> String {
+    String(localized: "\(usageFormattedCost(amount, locale: locale)) left")
+}
+
+func providerLimitResetText(
+    _ resetAt: Date?,
+    now: Date,
+    width: Duration.UnitsFormatStyle.UnitWidth = .narrow,
+    locale: Locale = .current
+) -> String? {
+    guard let resetAt else { return nil }
+
+    let remaining = resetAt.timeIntervalSince(now)
+    guard remaining >= 60 else {
+        return String(localized: "Resets soon")
+    }
+
+    let allowed: Set<Duration.UnitsFormatStyle.Unit> = remaining < 24 * 60 * 60
+        ? [.hours, .minutes]
+        : [.days, .hours]
+
+    let formatted = Duration.seconds(remaining).formatted(
+        .units(allowed: allowed, width: width, zeroValueUnits: .hide).locale(locale)
+    )
+
+    return String(localized: "Resets in \(formatted)")
+}
+
+func providerLimitUpdatedText(_ fetchedAt: Date?, now: Date, locale: Locale = .current) -> String? {
+    guard let fetchedAt else { return nil }
+    let formatted = Duration.seconds(max(0, now.timeIntervalSince(fetchedAt))).formatted(
+        .units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1).locale(locale)
+    )
+    return String(localized: "Updated \(formatted) ago")
+}
+
+func providerQuotaDate(_ raw: String?) -> Date? {
+    raw.flatMap {
+        ISO8601DateFormatter().date(from: $0.trimmingCharacters(in: .whitespacesAndNewlines).replacing(#/\.\d+/#, with: ""))
+    }
+}
+
+extension ProviderLimitCard {
+    init?(provider: String, response: ProviderQuotaResponse, fetchedAt: Date) {
+        guard response.status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "available" else {
+            return nil
+        }
+
+        let title = response.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (title?.isEmpty == false ? title : nil) ?? provider
+
+        if let limits = response.accountLimits, limits.available != false {
+            let rows = (limits.windows ?? []).enumerated().compactMap { index, window -> ProviderLimitRow? in
+                guard let label = window.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else {
+                    return nil
+                }
+
+                return ProviderLimitRow(
+                    id: "\(provider)-\(index)-\(label)",
+                    label: label,
+                    amount: window.remainingPercent.map(providerLimitPercentLeftText),
+                    remainingPercent: window.remainingPercent,
+                    resetAt: providerQuotaDate(window.resetAt),
+                    note: nil
+                )
+            }
+
+            guard !rows.isEmpty else { return nil }
+
+            let plan = limits.plan?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.init(
+                id: provider,
+                title: resolvedTitle,
+                plan: plan?.isEmpty == false ? plan : nil,
+                rows: rows,
+                updatedAt: providerQuotaDate(limits.fetchedAt)
+            )
+            return
+        }
+
+        guard let quota = response.quota, quota.limitRemaining != nil || quota.usage != nil else {
+            return nil
+        }
+
+        let remainingPercent: Double? = {
+            guard let remaining = quota.limitRemaining, let limit = quota.limit, limit > 0 else { return nil }
+            return min(max(remaining / limit, 0), 1) * 100
+        }()
+
+        let note: String? = {
+            guard let usage = quota.usage else { return nil }
+            if let limit = quota.limit {
+                return String(localized: "\(usageFormattedCost(usage)) used of \(usageFormattedCost(limit))")
+            }
+            return String(localized: "\(usageFormattedCost(usage)) used")
+        }()
+
+        self.init(
+            id: provider,
+            title: resolvedTitle,
+            plan: nil,
+            rows: [
+                ProviderLimitRow(
+                    id: "\(provider)-credits",
+                    label: String(localized: "Credits"),
+                    amount: quota.limitRemaining.map { providerLimitAmountLeftText($0) },
+                    remainingPercent: remainingPercent,
+                    resetAt: nil,
+                    note: note
+                )
+            ],
+            updatedAt: fetchedAt
+        )
+    }
+}
+
+let providerQuotaCandidates = ["openai-codex", "anthropic", "openrouter"]
+
+func providerQuotaSelection(from response: ProvidersResponse) -> [String] {
+    let keyed = Set(
+        (response.providers ?? [])
+            .filter { $0.hasKey == true }
+            .compactMap { normalizedProviderSlug($0.id) }
+    )
+
+    let candidates = [normalizedProviderSlug(response.activeProvider)].compactMap { $0 } + providerQuotaCandidates
+
+    var seen: Set<String> = []
+    var selected: [String] = []
+    for candidate in candidates where keyed.contains(candidate) {
+        guard seen.insert(candidate).inserted else { continue }
+        selected.append(candidate)
+    }
+
+    return selected
+}
+
+func normalizedProviderSlug(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !trimmed.isEmpty else {
+        return nil
+    }
+
+    return trimmed
+}

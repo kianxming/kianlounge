@@ -1,0 +1,13 @@
+{
+  "captured_at" : "2026-12-08T21:30:34Z",
+  "hermes_agent_sha" : "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+  "reply" : {
+    "change_events" : true,
+    "heartbeat" : true,
+    "replay_epoch" : "ff3b62ee237f4d3388a541c8536a643b",
+    "resumed_handshake" : true,
+    "session_authority" : true,
+    "skin_etag" : "fixture-redacted"
+  },
+  "version" : "1.0.0"
+}

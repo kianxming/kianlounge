@@ -1,0 +1,747 @@
+import AuthenticationServices
+import SwiftUI
+import SwiftData
+import Observation
+
+@MainActor struct BotConnectionView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @State private var setup: BotConnectionSetup
+    @State private var operation: Task<Void, Never>?
+    @State private var confirmingRemoval = false
+    @State private var copiedPrompt = false
+    @State private var copiedAddress = false
+    @State private var statusCheck: Task<Void, Never>?
+    @State private var loaded = false
+    @FocusState private var passwordFocused: Bool
+    private let focusesPassword: Bool
+    private let isRoot: Bool
+    private let onSaved: () -> Void
+
+    init(server: URL, focusesPassword: Bool = false, isRoot: Bool = false, error: String? = nil,
+         onSaved: @escaping () -> Void = {}) {
+        _setup = State(initialValue: BotConnectionSetup(server: server, error: error))
+        self.focusesPassword = focusesPassword; self.isRoot = isRoot; self.onSaved = onSaved
+    }
+
+    var body: some View {
+        AppForm {
+            if let saved = setup.saved { statusSection(saved) }
+            Section {
+                Text("Sign in to Hermes").font(AppFont.title3().bold())
+            }
+            .listRowBackground(Color.clear)
+            Section {
+                if setup.isServerSignIn {
+                    Text(verbatim: setup.address).foregroundStyle(.appSecondary).textSelection(.enabled)
+                        .accessibilityLabel(Text("Hermes address")).accessibilityValue(setup.address)
+                        .accessibilityIdentifier("hermes-connection-address")
+                } else {
+                    TextField("Hermes address", text: $setup.address)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("hermes-connection-address")
+                }
+                if setup.offersSignInChoice {
+                    HermesSignInMethodPicker(selection: $setup.signInMethod)
+                }
+                if let rejection = setup.browserHeaderRejection {
+                    Label {
+                        Text(rejection)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle.fill")
+                    }
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("hermes-connection-headers-rejection")
+                }
+                switch setup.signInMethod {
+                case .browser:
+                    Text("This server signs in through your browser.").foregroundStyle(.appSecondary)
+                case .open:
+                    OpenDashboardWarning()
+                case .password:
+                    TextField("Username", text: $setup.username).textContentType(.username)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Password", text: $setup.password).textContentType(.password)
+                        .focused($passwordFocused)
+                }
+            } appFooter: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let error = setup.errorMessage {
+                        Label {
+                            Text(error)
+                        } icon: {
+                            Image(systemName: "exclamationmark.circle.fill")
+                        }
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("hermes-connection-error")
+                    }
+                    if let attempt = setup.failedAttempt { ConnectionAttemptDetails(attempt: attempt) }
+                    if setup.offersStatusRetry {
+                        Button("Check Again") {
+                            statusCheck?.cancel()
+                            statusCheck = Task { await setup.checkStatus() }
+                        }
+                        .accessibilityIdentifier("hermes-connection-check-status")
+                    }
+                    if !setup.isServerSignIn {
+                        if let preview = setup.addressPreview {
+                            Text("Will connect to \(preview.absoluteString + "\u{200E}")")
+                                .accessibilityIdentifier("hermes-connection-address-preview")
+                        }
+                    }
+                }
+            }
+            .disabled(setup.isConnecting)
+            headersSection
+            Section {
+                Button(connectTitle) {
+                    operation = Task { if await setup.connect(browser: browser) { onSaved(); if !Task.isCancelled { dismiss() } } }
+                }
+                .frame(maxWidth: .infinity)
+                .disabled(!setup.canConnect)
+                .accessibilityIdentifier("hermes-connection-connect")
+                if setup.offersHostReplacement {
+                    Button("Connect to this host instead", role: .destructive) {
+                        operation = Task {
+                            if await setup.connect(replacingHost: true, browser: browser) { onSaved(); if !Task.isCancelled { dismiss() } }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("hermes-connection-replace-host")
+                }
+            } appFooter: {
+                if setup.offersHostReplacement {
+                    Text("Connecting to this host instead clears this connection’s drafts, cached chats and notification pairing on this iPhone.")
+                }
+            }
+            Section("Need your connection details?") {
+                Text("Copy a prompt for your Hermes agent. It will check your setup and help you find the right address and sign-in details.")
+                    .font(AppFont.subheadline()).foregroundStyle(.appSecondary)
+                Button(copiedPrompt ? String(localized: "Copied") : String(localized: "Copy setup prompt"), systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = setup.prompt
+                    copiedPrompt = true
+                }
+                DisclosureGroup("Manual setup") {
+                    Text("Keep Hermes Desktop running. In Settings → Advanced, enable Keep computer awake. The display may dim.")
+                    Text("In Settings → Plugins, enable Bots for the intended Profile. Applies to selects the Profile configuration being edited.")
+                    Text("Desktop and Hermex must use the same password-protected backend. Remote gateway connects Desktop to a backend; it does not expose Desktop’s private local backend to your phone.")
+                    Text("Open each bot’s Bot Chat in Desktop first. Do not start a second backend using the same Profile storage.")
+                }
+            }
+            Section {
+                DisclosureGroup("Connection name · optional") {
+                    TextField("Name", text: $setup.name).disabled(setup.isConnecting)
+                }
+            }
+            if setup.offersRemoval {
+                Section {
+                    Button("Remove Hermes connection…", role: .destructive) { confirmingRemoval = true }
+                        .disabled(setup.isConnecting)
+                }
+            }
+        }
+        .themedPageBackground()
+        .navigationTitle("Hermes connection")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isRoot { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
+        .task {
+            setup.offlineCache = modelContext
+            if !loaded {
+                loaded = true
+                setup.load()
+                if focusesPassword { passwordFocused = true }
+            }
+            if setup.hostStatus == nil || setup.hostStatus == .checking { await setup.checkStatus() }
+        }
+        .onDisappear { operation?.cancel(); statusCheck?.cancel(); setup.cancel() }
+        .confirmationDialog("Remove this connection from Hermex?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("Remove Hermes connection", role: .destructive) {
+                operation = Task { if await setup.remove(), !Task.isCancelled { dismiss() } }
+            }
+        } message: {
+            Text("Saved sign-in details, this connection’s drafts and its notification keys will be deleted. This iPhone stops receiving this host’s notifications. Bots and their work remain on the host.")
+        }
+    }
+
+    private var connectTitle: String {
+        if setup.isConnecting { return String(localized: "Connecting…") }
+        return setup.signInMethod == .browser ? String(localized: "Sign In with Browser") : String(localized: "Connect")
+    }
+
+    private var browser: HermesBrowserSignIn.Presenter { HermesBrowserSignIn.Presenter(webAuthenticationSession) }
+
+    private var headersSection: some View {
+        Section {
+            NavigationLink {
+                ScrollView {
+                    CustomHeadersEditor(headers: $setup.headers)
+                        .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .themedPageBackground()
+                .navigationTitle("Connection Headers")
+                .navigationBarTitleDisplayMode(.inline)
+            } label: {
+                let count = setup.headers.sanitizedForStorage().count
+                LabeledContent("Connection Headers", value: count == 0 ? String(localized: "None") : count.formatted())
+            }
+            .accessibilityIdentifier("hermes-connection-headers")
+        } appFooter: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let rejection = setup.headerRejection, setup.browserHeaderRejection == nil {
+                    Label {
+                        Text(rejection)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle.fill")
+                    }
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("hermes-connection-headers-rejection")
+                }
+                if let warning = setup.accessPairWarning {
+                    Label {
+                        Text(warning)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .accessibilityIdentifier("hermes-connection-headers-warning")
+                }
+            }
+        }
+        .disabled(setup.isConnecting)
+    }
+
+    @ViewBuilder private func statusSection(_ saved: BotConnection) -> some View {
+        let live: BotHostStatus? = if case .reachable(let status) = setup.hostStatus { status } else { nil }
+        Section {
+            statusRow("Reachability", value: setup.hostStatus?.title ?? String(localized: "Checking…"),
+                      note: setup.hostStatus?.note)
+            if let version = live?.version {
+                statusRow("Hermes", value: version)
+            } else if let version = saved.hermesVersion {
+                statusRow("Hermes", value: version)
+            }
+            if let live {
+                statusRow("Messaging gateway", value: live.gatewayTitle, note: live.gatewayNote)
+                if let configured = live.platformsConfigured, configured > 0, let connected = live.platformsConnected {
+                    statusRow("Platforms", value: String(localized: "\(connected) of \(configured) connected"))
+                }
+            }
+            statusRow("Notifications", value: setup.notificationRelay.map {
+                String(localized: "On · \($0.host ?? $0.absoluteString)")
+            } ?? String(localized: "Off"))
+            HStack {
+                Text(saved.address.absoluteString).textSelection(.enabled)
+                Spacer()
+                Button(copiedAddress ? String(localized: "Copied") : String(localized: "Copy"), systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = saved.address.absoluteString
+                    copiedAddress = true
+                }
+                .buttonStyle(.borderless)
+            }
+            Button("Check Again") {
+                statusCheck?.cancel()
+                statusCheck = Task { await setup.checkStatus() }
+            }
+            .disabled(setup.hostStatus == .checking)
+        } header: {
+            Text("Status")
+        }
+    }
+
+    private func statusRow(_ label: LocalizedStringKey, value: String, note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(label, value: value)
+            if let note { Text(note).font(AppFont.footnote()).foregroundStyle(.appSecondary) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension BotConnectionSetup.HostStatus {
+    var title: String {
+        switch self {
+        case .checking: return String(localized: "Checking…")
+        case .reachable: return String(localized: "Reachable")
+        case .unreachable(.unreachable): return String(localized: "Can’t reach this address")
+        case .unreachable(.blocked): return String(localized: "An access check blocked this request")
+        case .unreachable(.answered(let code)): return String(localized: "The host answered \(code)")
+        case .unreachable(.notHermes): return String(localized: "This address isn’t a Hermes server")
+        }
+    }
+
+    var note: String? {
+        if case .unreachable(.unreachable(let reason)) = self { return reason }
+        return nil
+    }
+}
+
+extension BotHostStatus {
+    var gatewayStopped: Bool {
+        gatewayRunning == false || (gatewayRunning == nil && ["stopped", "startup_failed"].contains(gatewayState))
+    }
+
+    var gatewayTitle: String {
+        if heartbeatStale != nil && !gatewayStopped { return String(localized: "Not responding") }
+        switch gatewayState ?? gatewayRunning.map({ $0 ? "running" : "stopped" }) ?? "" {
+        case "starting": return String(localized: "Starting")
+        case "running": return String(localized: "Running")
+        case "draining": return String(localized: "Draining")
+        case "degraded": return String(localized: "Degraded")
+        case "startup_failed": return String(localized: "Startup failed")
+        case "stopped": return String(localized: "Stopped")
+        default: return String(localized: "Unknown")
+        }
+    }
+
+    var gatewayNote: String? {
+        if gatewayStopped {
+            let consequence = String(localized: "Scheduled Tasks won’t run until it starts.")
+            guard let reason = gatewayExitReason, !reason.isEmpty else { return consequence }
+            return reason + "\n" + consequence
+        }
+        if heartbeatStale != nil { return String(localized: "Scheduled Tasks may not run until it responds.") }
+        return nil
+    }
+}
+
+@MainActor @Observable final class BotConnectionSetup {
+    let server: URL
+    let isServerSignIn: Bool
+    var name = ""
+    var address = "" { didSet { failedAttempt = nil } }
+    var username = "" { didSet { failedAttempt = nil } }
+    var password = "" { didSet { failedAttempt = nil } }
+    var headers: [CustomHeader] = [] { didSet { failedAttempt = nil } }
+    private(set) var saved: BotConnection?
+    private(set) var errorMessage: String? { didSet { failedAttempt = nil } }
+    private(set) var failedAttempt: HermesAttemptRecord?
+    private(set) var isConnecting = false
+    private(set) var differentHostAddress: URL?
+    private(set) var hostStatus: HostStatus?
+    private(set) var notificationRelay: URL?
+    @ObservationIgnored private let store: BotConnectionStore
+    @ObservationIgnored private let makeWire: (BotConnection) -> any BotTransport
+    @ObservationIgnored private let discard: (BotConnection) async -> Void
+    @ObservationIgnored var offlineCache: ModelContext?
+    @ObservationIgnored private var client: (any BotTransport)?
+    @ObservationIgnored private let probe: (URL, HermesHeaders) async -> Result<BotHostStatus, BotHostProbeFailure>
+    @ObservationIgnored private let relay: (URL) -> URL?
+    @ObservationIgnored private let hermesConfiguration: () -> URLSessionConfiguration
+    @ObservationIgnored private var attempt: UUID?
+    @ObservationIgnored private var statusCheck: UUID?
+
+    enum HostStatus: Equatable {
+        case checking, reachable(BotHostStatus), unreachable(BotHostProbeFailure)
+    }
+
+    init(server: URL, isServerSignIn: Bool? = nil, error: String? = nil, store: BotConnectionStore? = nil,
+         makeWire: ((BotConnection) -> any BotTransport)? = nil,
+         discard: ((BotConnection) async -> Void)? = nil,
+         probe: ((URL, HermesHeaders) async -> Result<BotHostStatus, BotHostProbeFailure>)? = nil,
+         relay: ((URL) -> URL?)? = nil,
+         hermesConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral }) {
+        self.server = server; self.store = store ?? BotConnectionStore()
+        self.hermesConfiguration = hermesConfiguration
+        self.isServerSignIn = isServerSignIn
+            ?? ServerRegistry.shared.servers.contains { $0.id == server.absoluteString && $0.kind == .hermes }
+        self.makeWire = makeWire ?? { BotClient(connection: $0) }
+        self.probe = probe ?? { await BotHostStatusProbe().check($0, headers: $1) }
+        self.relay = relay ?? { PushRegistrar.shared?.pairing(for: $0)?.relayURL }
+        self.discard = discard ?? { old in
+            await PushRegistrar.shared?.forget(for: server)
+            HermexPushUpdateOffers.shared.clear(server)
+            try? await BotHistoryCache.shared.remove(server: server, connectionID: old.id)
+            await BotRosterCache.shared.remove(server: server, connectionID: old.id)
+            await ChatDraftStore.shared.discardBotDrafts(server: server, connectionID: old.id)
+            BotAvatarStore.shared.removeAll(connectionID: old.id)
+            BotUnreadStore().remove(connectionID: old.id)
+            BotRoomOrganizeStore().remove(connectionID: old.id)
+            BotSectionOrderStore().remove(server: server, connectionID: old.id)
+            BotChatOrderStore().remove(server: server, connectionID: old.id)
+        }
+        errorMessage = error
+    }
+
+    var addressPreview: URL? { try? BotConnection.address(address) }
+
+    var canConnect: Bool {
+        guard !isConnecting, headerRejection == nil else { return false }
+        if signInMethod != .password { return true }
+        return !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    var offeredSignInMethods: [HermesSignInMethod] {
+        guard isServerSignIn else { return [.password] }
+        if case .reachable(let status) = hostStatus { return status.signInMethods }
+        if saved?.oauth != nil { return [.browser] }
+        return saved?.hasNoCredentials == true ? [.open] : [.password]
+    }
+
+    private var pickedSignInMethod: HermesSignInMethod?
+
+    var signInMethod: HermesSignInMethod {
+        get {
+            let offered = offeredSignInMethods
+            if let picked = pickedSignInMethod, offered.contains(picked) { return picked }
+            if saved?.oauth != nil, offered.contains(.browser) { return .browser }
+            return offered.first ?? .password
+        }
+        set {
+            guard newValue != signInMethod else { return }
+            pickedSignInMethod = newValue
+            errorMessage = nil
+        }
+    }
+
+    var offersSignInChoice: Bool { offeredSignInMethods.count > 1 }
+
+    var headerRejection: String? {
+        do { _ = try HermesHeaders(headers.sanitizedForStorage(), signsInWithBrowser: signInMethod == .browser); return nil }
+        catch { return error.localizedDescription }
+    }
+
+    var browserHeaderRejection: String? {
+        guard signInMethod == .browser else { return nil }
+        return HermesHeaders.browserRejection(headers.sanitizedForStorage())
+    }
+
+    var accessPairWarning: String? {
+        let filled = Set(headers.filter { !$0.sanitizedValue.isEmpty }.map { $0.sanitizedName.lowercased() })
+        guard filled.contains("cf-access-client-id") != filled.contains("cf-access-client-secret") else { return nil }
+        return String(localized: "Cloudflare Access needs both CF-Access-Client-Id and CF-Access-Client-Secret.")
+    }
+
+    var offersRemoval: Bool { saved != nil && !isServerSignIn }
+
+    var offersHostReplacement: Bool {
+        !isConnecting && differentHostAddress != nil && differentHostAddress == (try? BotConnection.address(address))
+    }
+
+    func load() {
+        do {
+            saved = try store.load(server: server)
+            name = saved?.name ?? ""; address = isServerSignIn ? server.absoluteString : saved?.address.absoluteString ?? ""
+            username = saved?.username ?? ""; password = saved?.password ?? ""
+            headers = saved?.headers ?? []
+        } catch { errorMessage = String(localized: "Could not read saved sign-in details.") }
+        notificationRelay = relay(server)
+    }
+
+    var offersStatusRetry: Bool {
+        guard isServerSignIn, saved == nil, case .unreachable = hostStatus else { return false }
+        return true
+    }
+
+    private var statusAddress: URL? { saved?.address ?? (isServerSignIn ? server : nil) }
+
+    func cancel() {
+        attempt = nil; client?.close(); client = nil; isConnecting = false
+        statusCheck = nil
+    }
+
+    func checkStatus() async {
+        guard let checked = statusAddress else { hostStatus = nil; return }
+        let sent = saved.map(HermesHeaders.init(saved:)) ?? (try? HermesHeaders(headers.sanitizedForStorage())) ?? .none
+        let id = UUID(); statusCheck = id; hostStatus = .checking
+        let result = await probe(checked, sent)
+        guard statusCheck == id, !Task.isCancelled, statusAddress == checked else { return }
+        statusCheck = nil
+        switch result {
+        case .success(let status): hostStatus = .reachable(status)
+        case .failure(let failure): hostStatus = .unreachable(failure)
+        }
+    }
+
+    func connect(replacingHost: Bool = false, browser: HermesBrowserSignIn.Presenter = .unavailable) async -> Bool {
+        guard !isConnecting, !Task.isCancelled else { return false }
+        if signInMethod == .browser { return await connectThroughBrowser(browser, replacingHost: replacingHost) }
+        let isOpen = signInMethod == .open
+        let id = UUID(); attempt = id; isConnecting = true; errorMessage = nil; differentHostAddress = nil
+        defer { if attempt == id { isConnecting = false; client = nil; attempt = nil } }
+        var attempted: URL?
+        do {
+            let admitted = try HermesHeaders(headers.sanitizedForStorage()).values
+            let sent = admitted.isEmpty ? nil : admitted
+            let url = isServerSignIn ? server : try BotConnection.address(address); attempted = url
+            let account = isOpen ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines)
+            let secret = isOpen ? "" : password
+            let label = name.isEmpty ? (url.host ?? "Hermes") : name
+            let expected = replacingHost || saved?.address != url ? nil : saved?.installID
+            let wire = makeWire(BotConnection(id: UUID(), name: label, address: url, username: account,
+                                              password: secret, installID: expected, headers: sent))
+            client = wire
+            defer { wire.close() }
+            try await wire.connect()
+            guard attempt == id, !Task.isCancelled else { return false }
+            let live = wire.serverInstallID
+            let sameInstall = live != nil && live == saved?.installID
+            let sameAccount = saved?.address == url && (saved?.oauth != nil || saved?.username == account)
+            let kept = replacingHost ? nil : (sameInstall || sameAccount ? saved : nil)
+            let candidate = BotConnection(id: kept?.id ?? UUID(), name: label, address: url, username: account,
+                password: secret, hermesVersion: wire.serverVersion, installID: live ?? kept?.installID, headers: sent)
+            let result = try await wire.call(.profilesList(includeSessions: true))
+            guard attempt == id, !Task.isCancelled else { return false }
+            guard result["profiles"].list != nil else { throw BotFailure.unsupported }
+            return await commit(candidate)
+        } catch {
+            guard attempt == id, !Task.isCancelled else { return false }
+            if error as? BotFailure == .differentHost { differentHostAddress = attempted }
+            errorMessage = attempted.map { BotConnectionAdvice.message(for: error, address: $0) }
+                ?? error.localizedDescription
+            failedAttempt = client?.lastAttempt
+            return false
+        }
+    }
+
+    private func connectThroughBrowser(_ browser: HermesBrowserSignIn.Presenter, replacingHost: Bool) async -> Bool {
+        let id = UUID(); attempt = id; isConnecting = true; errorMessage = nil; differentHostAddress = nil
+        defer { if attempt == id { isConnecting = false; attempt = nil } }
+        var browserConnection: HermesConnection?
+        do {
+            let admitted = try HermesHeaders(headers.sanitizedForStorage(), signsInWithBrowser: true).values
+            let label = name.isEmpty ? (server.host ?? "Hermes") : name
+            let expected = replacingHost || saved?.address != server ? nil : saved?.installID
+            let http = HermesConnection(connection: BotConnection(
+                id: UUID(), name: label, address: server, username: "", password: "",
+                installID: expected, headers: admitted.isEmpty ? nil : admitted), configuration: hermesConfiguration())
+            browserConnection = http
+            try await HermesBrowserSignIn.signIn(http, presenter: browser)
+            guard attempt == id, !Task.isCancelled else { return false }
+            let signedIn = http.connection
+            let sameInstall = http.serverInstallID != nil && http.serverInstallID == saved?.installID
+            let sameAccount = saved?.address == server && (saved?.oauth.map {
+                $0.provider == signedIn.oauth?.provider && $0.userID == signedIn.oauth?.userID
+            } ?? true)
+            let kept = replacingHost ? nil : (sameInstall || sameAccount ? saved : nil)
+            return await commit(BotConnection(
+                id: kept?.id ?? signedIn.id, name: label, address: server, username: signedIn.username, password: "",
+                hermesVersion: http.serverVersion, installID: http.serverInstallID ?? kept?.installID,
+                headers: signedIn.headers, oauth: signedIn.oauth))
+        } catch {
+            guard attempt == id, !Task.isCancelled, !(error is CancellationError) else { return false }
+            if error as? BotFailure == .differentHost { differentHostAddress = server }
+            errorMessage = BotConnectionAdvice.message(for: error, address: server)
+            failedAttempt = browserConnection?.lastAttempt
+            return false
+        }
+    }
+
+    private func commit(_ candidate: BotConnection) async -> Bool {
+        let old = saved
+        do { try store.save(candidate, server: server) } catch {
+            errorMessage = String(localized: "Could not save sign-in details on this iPhone.")
+            return false
+        }
+        saved = candidate
+        if old?.address != candidate.address { statusCheck = nil; hostStatus = nil }
+        if let old, old.id != candidate.id {
+            await discardData(of: old)
+            notificationRelay = relay(server)
+        }
+        return true
+    }
+
+    func remove() async -> Bool {
+        guard !isConnecting, !Task.isCancelled else { return false }
+        let id = UUID(); attempt = id; isConnecting = true; errorMessage = nil
+        defer { if attempt == id { isConnecting = false; attempt = nil } }
+        do {
+            let old = saved
+            try store.remove(server: server)
+            saved = nil
+            if let old { await discardData(of: old) }
+            return true
+        } catch {
+            guard attempt == id, !Task.isCancelled else { return false }
+            errorMessage = String(localized: "Could not remove saved sign-in details.")
+            return false
+        }
+    }
+
+    private func discardData(of old: BotConnection) async {
+        if let offlineCache {
+            try? CacheStore.removeHermesBotChats(serverURL: server, connectionID: old.id, in: offlineCache)
+        }
+        let discard = discard
+        await Task { await discard(old) }.value
+    }
+
+    var prompt: String {
+        let signIn = isServerSignIn
+            ? "Check which sign-in methods this host offers. Browser sign-in needs interactive access through any proxy."
+            : "Hermes Web UI is separate. Do not reuse its address or credentials. This Bots connection needs Hermes username/password sign-in. Stop and explain if the host only offers browser sign-in."
+        return """
+        Help me connect Hermex to my existing Hermes server for Bots and notifications. \(signIn)
+
+        Identify the backend and Profile storage used by my bots. Check Bot chat support, sign-in and the address reachable from my phone. Reuse a working Webapp or dashboard, even on older installations without the Webapp CLI. Do not migrate, reinstall, reset credentials or start another backend against the same storage.
+
+        If no address works, ask which private network or existing HTTPS proxy I use. Check existing routes and WebSocket forwarding. Explain any HTTP risks. Verify sign-in locally before proposing network access. Ask for approval before making changes or restarting services. Never disable sign-in, enable Funnel, open router ports or expose password-only access publicly.
+
+        Give me the exact address, sign-in method and any remaining checks. For password sign-in, include the username and explain where to find or set the password privately. For Cloudflare Access, tell me to enter CF-Access-Client-Id and CF-Access-Client-Secret privately under Connection Headers. A service-token-only gate requires Hermes password sign-in. Never request or print passwords, tokens, one-use links or configuration contents.
+        """
+    }
+}
+
+struct BotConnectionWelcomeView: View {
+    let isCovered: Bool
+    let onConnect: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title) private var avatarSize = 72.0
+
+    var body: some View {
+        VStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 2) {
+                face("welcome-circle", shape: .circle, color: "#f97316")
+                face("welcome-triangle", shape: .triangle, color: "#22c55e").padding(.top, 22)
+                face("welcome-squircle", shape: .squircle, color: "#8b5cf6").padding(.top, 8)
+            }
+            .accessibilityHidden(true)
+            VStack(spacing: 12) {
+                Text("Your bots, together.").font(AppFont.title2().bold())
+                Text("Sign in to Hermes separately to use Bots with Hermes Web UI.")
+                    .foregroundStyle(.appSecondary)
+            }
+            .multilineTextAlignment(.center)
+            Button("Connect", action: onConnect)
+                .font(AppFont.headline()).frame(maxWidth: .infinity).padding(.vertical, 14)
+                .foregroundStyle(Color(uiColor: .appCanvas))
+                .background(Color(uiColor: .appText), in: Capsule()).buttonStyle(.plain)
+        }
+        .frame(maxWidth: 360).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private func face(_ name: String, shape: BotAvatarShape, color: String) -> some View {
+        let appearance = BotProfileAppearance(look: ["shape": .string(shape.rawValue), "color": .string(color),
+            "expression": .string(BotAvatarExpression.neutral.rawValue)], fallbackTitle: name)
+        let size = min(avatarSize, 92)
+        if scenePhase == .active && !isCovered && !reduceMotion {
+            BotInteractiveFaceView(name: name, appearance: appearance, size: size)
+        } else {
+            BotAnimatedFaceView(name: name, appearance: appearance, size: size, motion: .still)
+        }
+    }
+}
+
+struct HermesSignInMethodPicker: View {
+    @Binding var selection: HermesSignInMethod
+
+    var body: some View {
+        Picker("Sign in with", selection: $selection) {
+            Text("Password").tag(HermesSignInMethod.password)
+            Text("Browser").tag(HermesSignInMethod.browser)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("hermes-sign-in-method")
+    }
+}
+
+struct OpenDashboardWarning: View {
+    var body: some View {
+        Label {
+            Text(HermesSignInMethod.openWarning)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+        .accessibilityIdentifier("hermes-open-dashboard-warning")
+    }
+}
+
+struct ConnectionAttemptDetails: View {
+    let attempt: HermesAttemptRecord
+    @State private var isExpanded = false
+    @State private var copied = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Details")
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down").imageScale(.small)
+                }
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text("Connection details"))
+            .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+            .accessibilityIdentifier("hermes-connection-details")
+            if isExpanded {
+                ForEach(HermesAttemptRecord.Stage.allCases, id: \.self) { stage in
+                    row(stage)
+                }
+                Button(copied ? String(localized: "Copied") : String(localized: "Copy Details"), systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = attempt.report()
+                    copied = true
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("hermes-connection-copy-details")
+            }
+        }
+        .font(AppFont.footnote())
+        .onChange(of: attempt) { isExpanded = false; copied = false }
+    }
+
+    private func row(_ stage: HermesAttemptRecord.Stage) -> some View {
+        let outcome = attempt[stage]
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: outcome.symbol).foregroundStyle(outcome.tint).accessibilityHidden(true)
+            layout {
+                Text(stage.title)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(outcome.title).foregroundStyle(.appSecondary).textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension HermesAttemptRecord.Stage {
+    var title: String {
+        switch self {
+        case .status: return String(localized: "Status")
+        case .signIn: return String(localized: "Sign-in")
+        case .identity: return String(localized: "Identity")
+        case .liveAuthorization: return String(localized: "Live authorization")
+        case .liveHandshake: return String(localized: "Live handshake")
+        }
+    }
+}
+
+private extension HermesAttemptRecord.Outcome {
+    var title: String {
+        switch self {
+        case .notChecked: return String(localized: "Not checked")
+        case .passed: return String(localized: "Passed")
+        case .failed(.http(let code)): return String(localized: "Failed · HTTP \(code)")
+        case .failed(.timedOut): return String(localized: "Failed · timed out")
+        case .failed(.unreachable): return String(localized: "Failed · couldn’t connect")
+        case .failed(.certificate): return String(localized: "Failed · certificate")
+        case .failed(.other): return String(localized: "Failed")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .notChecked: return "minus.circle"
+        case .passed: return "checkmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        }
+    }
+
+    var tint: AnyShapeStyle {
+        switch self {
+        case .notChecked: return AnyShapeStyle(.appTertiary)
+        case .passed: return AnyShapeStyle(.green)
+        case .failed: return AnyShapeStyle(.red)
+        }
+    }
+}
