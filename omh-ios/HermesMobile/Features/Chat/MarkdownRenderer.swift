@@ -904,6 +904,7 @@ private extension MarkdownUI.Theme {
             }
             .link {
                 ForegroundColor(Color(.appLink))
+                UnderlineStyle(.single)
             }
             .paragraph { configuration in
                 MathMarkdownLabel(content: configuration.content, label: configuration.label)

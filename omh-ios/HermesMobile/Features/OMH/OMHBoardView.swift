@@ -19,7 +19,7 @@ struct OMHBoardView: View {
     }
 
     var body: some View {
-        OMHList(model: model) { board in
+        OMHList(model: model, sectionSpacing: 6) { board in
             if board.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(String(omh: "No runs yet"), systemImage: "tray")
@@ -113,6 +113,7 @@ struct OMHBoardView: View {
 struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
     let model: OMHScreenModel<Content>
     var plan: OMHPlan? = nil
+    var sectionSpacing: CGFloat = 24
     @ViewBuilder let rows: (Content) -> Rows
     @Environment(\.scenePhase) private var scenePhase
     @State private var owner = UUID()
@@ -162,7 +163,7 @@ struct OMHList<Content: OMHRefreshContent, Rows: View>: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         }
         .listStyle(.plain)
-        .listSectionSpacing(24)
+        .listSectionSpacing(sectionSpacing)
         .lineLimit(nil)
         .environment(\.defaultMinListRowHeight, 0)
         .foregroundStyle(.appPrimary)

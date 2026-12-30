@@ -290,7 +290,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 작업 이어서 진행하기"
+            "value" : "이어서 진행할 메시지 쓰기"
           }
         }
       }
@@ -946,7 +946,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 단계 다시 시도하기"
+            "value" : "다시 시도할 메시지 쓰기"
           }
         }
       }
@@ -1143,6 +1143,22 @@
         }
       }
     },
+    "Tap the failed step to see what went wrong." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the failed step to see what went wrong."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실패한 단계를 눌러 원인을 확인하세요."
+          }
+        }
+      }
+    },
     "This only fills the message box." : {
       "localizations" : {
         "en" : {
@@ -1154,7 +1170,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메시지 입력란에만 작성돼요. 전송되지는 않아요."
+            "value" : "보내기를 눌러야 전송돼요."
           }
         }
       }

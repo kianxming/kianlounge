@@ -1,7 +1,14 @@
+import SwiftUI
 import XCTest
 @testable import HermesMobile
 
 final class OMHModelsTests: XCTestCase {
+    func testMetadataSeparatorChangesAtAccessibilitySizes() {
+        XCTAssertEqual(DynamicTypeSize.xxxLarge.omhMetaSeparator, " · ")
+        XCTAssertEqual(DynamicTypeSize.accessibility1.omhMetaSeparator, "\n")
+        XCTAssertEqual(DynamicTypeSize.accessibility5.omhMetaSeparator, "\n")
+    }
+
     func testSectionsKeepUnknownStatesAndSortMissingTimesLast() throws {
         let data = Data("""
         {"truncated":true,"runs":[

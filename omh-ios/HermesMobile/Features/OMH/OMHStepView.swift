@@ -88,17 +88,19 @@ struct OMHStepView: View {
 
     private func header(_ node: OMHNode) -> some View {
         let status = OMHStatus.state(node.state)
+        let separator = typeSize.omhMetaSeparator
         return VStack(alignment: .leading, spacing: 5) {
             Text(node.displayLabel).font(AppFont.title3(weight: .semibold))
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .footnote)
-                status.word.appendingMeta(node.duration()).appendingMeta(node.roleLabel)
+                status.word.appendingMeta(node.duration(), separator: separator)
+                    .appendingMeta(node.roleLabel, separator: separator)
             }
             if let route = node.route?.nonEmpty {
-                let prefix = node.model?.nonEmpty.map { $0 + " · " } ?? ""
-                (Text(prefix) + Text(route).monospaced())
+                let model = node.model?.nonEmpty
+                (Text(model.map { $0 + separator } ?? "") + Text(route).monospaced())
                     .foregroundStyle(.appSecondary)
-                    .accessibilityLabel(prefix + String(omh: "Route: \(route)"))
+                    .accessibilityLabel((model.map { $0 + " · " } ?? "") + String(omh: "Route: \(route)"))
             } else if let model = node.model?.nonEmpty {
                 Text(model).foregroundStyle(.appSecondary)
             }
@@ -116,10 +118,10 @@ struct OMHStepView: View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 OMHMark(status: status, relativeTo: .subheadline)
                 (Text.omhUnit(String(omh: "Attempt \(attempt.n)")).fontWeight(.medium)
-                    + Text(verbatim: " · ") + status.word)
+                    + Text.omhUnit(" · ", separator: typeSize.omhMetaSeparator) + status.word)
             }
             if attempt.started != nil || attempt.ended != nil {
-                Text.omhUnit(times.compactMap { $0 }.joined(separator: " · "))
+                Text.omhUnit(times.compactMap { $0 }.joined(separator: " · "), separator: typeSize.omhMetaSeparator)
                     .font(AppFont.caption().monospacedDigit())
                     .foregroundStyle(.appSecondary)
             }

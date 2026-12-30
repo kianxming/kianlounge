@@ -159,11 +159,15 @@ extension OMHStatus {
     var word: Text { Text.omhUnit(text).foregroundColor(tone.wordColor) }
 }
 
+extension DynamicTypeSize {
+    var omhMetaSeparator: String { isAccessibilitySize ? "\n" : " · " }
+}
+
 extension Text {
-    static func omhUnit(_ value: String) -> Text {
+    static func omhUnit(_ value: String, separator: String = " · ") -> Text {
         let visible = value.components(separatedBy: " · ")
             .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
-            .joined(separator: " · ")
+            .joined(separator: separator)
         return Text(visible).accessibilityLabel(Text(value))
     }
 
@@ -176,9 +180,9 @@ extension Text {
             + Text(String(message[range.upperBound...]))
     }
 
-    func appendingMeta(_ value: String?, color: Color = Color(.appTextSecondary)) -> Text {
+    func appendingMeta(_ value: String?, separator: String, color: Color = Color(.appTextSecondary)) -> Text {
         guard let value = value?.nonEmpty else { return self }
-        return self + Text(verbatim: " · ").foregroundColor(Color(.appTextSecondary))
+        return self + Text.omhUnit(" · ", separator: separator).foregroundColor(Color(.appTextSecondary))
             + Text.omhUnit(value).foregroundColor(color)
     }
 }
@@ -203,12 +207,13 @@ struct OMHCheckRow: View {
     let status: OMHStatus
     let text: String
     let note: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             OMHMark(status: status, relativeTo: .subheadline)
             VStack(alignment: .leading, spacing: 3) {
-                Text(text).appendingMeta(status.text)
+                Text(text).appendingMeta(status.text, separator: typeSize.omhMetaSeparator)
                     .foregroundStyle(.appPrimary)
                 if let note = note?.nonEmpty {
                     Text(note).font(AppFont.footnote()).foregroundStyle(.appSecondary)
@@ -278,13 +283,15 @@ struct OMHRunSummary: View {
 
     private var meta: Text {
         let counts = run.counts
-        let progress = run.status.word.appendingMeta(showsFraction ? nil : counts?.progressText)
+        let separator = typeSize.omhMetaSeparator
+        let progress = run.status.word.appendingMeta(showsFraction ? nil : counts?.progressText, separator: separator)
         if detail {
-            return progress.appendingMeta(counts?.waitingText).appendingMeta(time)
+            return progress.appendingMeta(counts?.waitingText, separator: separator)
+                .appendingMeta(time, separator: separator)
         }
-        return progress.appendingMeta(counts?.assigned)
-            .appendingMeta(counts?.failures, color: OMHStatus.Tone.failed.wordColor)
-            .appendingMeta(time)
+        return progress.appendingMeta(counts?.assigned, separator: separator)
+            .appendingMeta(counts?.failures, separator: separator, color: OMHStatus.Tone.failed.wordColor)
+            .appendingMeta(time, separator: separator)
     }
 
     var body: some View {

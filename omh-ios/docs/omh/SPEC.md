@@ -119,7 +119,8 @@ A missing model stays blank.
 ### 2. Run detail (push)
 
 - Header: title, goal, state chip, progress, elapsed or total time, verdict in
-  words.
+  words. If any visible step is `failed`, show a muted footnote below the goal
+  and above the buttons: “Tap the failed step to see what went wrong.”
 - **What counts as done**: criteria with met, unmet or not checked, and
   evidence when present.
 - **Steps**: grouped by `layer`, drawn as a vertical flow that reads top to

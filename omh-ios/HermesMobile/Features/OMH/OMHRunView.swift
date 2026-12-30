@@ -25,6 +25,11 @@ struct OMHRunView: View {
         OMHList(model: model, plan: plan) { detail in
             Section {
                 OMHRunSummary(run: detail.run, detail: true)
+                if detail.nodes.contains(where: { $0.state == "failed" }) {
+                    Text(String(omh: "Tap the failed step to see what went wrong."))
+                        .font(AppFont.footnote())
+                        .foregroundStyle(.appSecondary)
+                }
                 let session = detail.run.session?.nonEmpty
                 if let session, session != chat?.session {
                     OMHChatButton(server: server, profile: client.profile, session: session,
@@ -261,10 +266,10 @@ private struct OMHStepRow: View {
                 .font(AppFont.subheadline(weight: .medium))
                 .foregroundStyle(pending ? Color(.appTextSecondary) : Color(.appText))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if !details.isEmpty { Text.omhUnit(details) }
+            if !details.isEmpty { Text.omhUnit(details, separator: typeSize.omhMetaSeparator) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 OMHMark(status: status, relativeTo: .caption)
-                status.word.appendingMeta(duration).monospacedDigit()
+                status.word.appendingMeta(duration, separator: typeSize.omhMetaSeparator).monospacedDigit()
             }
             if let handle { Text(omh: String(omh: "Waiting for \(handle)"), code: handle) }
             if !node.deps.allSatisfy(connected.contains), let dependency = after(node.deps) {
