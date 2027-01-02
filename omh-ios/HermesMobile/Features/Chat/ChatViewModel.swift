@@ -3074,6 +3074,15 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         if retriesHistory { await hermes.retryHistoryIfFailed() }
     }
 
+    func sendLateAnswer(_ answer: BotLateAnswer) async {
+        guard let hermesTurn, hermesTurn.requests.lateAnswer === answer, !answer.isSending,
+              !isSubmittingHermesPrompt, !isViewingCachedData, !isClearingConversation else { return }
+        answer.isSending = true
+        defer { answer.isSending = false }
+        let outcome = await submitHermesPrompt(answer.text, mode: .send, to: hermesTurn, shown: answer.text, lateAnswer: answer)
+        if outcome == .started { hermesTurn.requests.dismissLateAnswer(answer) }
+    }
+
     private func submitHermesPrompt(
         _ draft: String,
         mode: BotPromptMode,
@@ -3081,7 +3090,8 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         shown: String? = nil,
         skillFiles: [PendingAttachment] = [],
         waitingOwner: Int? = nil,
-        delivering: Int? = nil
+        delivering: Int? = nil,
+        lateAnswer: BotLateAnswer? = nil
     ) async -> ChatSendOutcome {
         guard delivering != nil || !isHoldingWaitingSend else {
             sendErrorMessage = String(localized: "Reconnect to the server to send a message.")
@@ -3119,9 +3129,14 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             }
         }
 
-        func clearSubmissionMark() {
+        var submission: ChatDraft.Submission?
+        var retryingSubmission = false
+        func clearSubmissionMark(confirmed: Bool = false) {
             guard submissionMarkOwner == promptID else { return }
             submissionMarkOwner = nil
+            if submission != nil, confirmed || !retryingSubmission {
+                drafts.setPendingSubmission(nil, for: hermes.currentDraftKey)
+            }
             drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey)
         }
 
@@ -3129,16 +3144,29 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         do {
             isSubmittingHermesPrompt = true
             defer { if !superseded() { isSubmittingHermesPrompt = false } }
-            outcome = try await hermes.submit(text, mode: mode, attachments: attachmentCoordinator.outgoingAttachments(files)) {
+            outcome = try await hermes.submit(text, mode: mode, attachments: attachmentCoordinator.outgoingAttachments(files),
+                                              localPromptID: promptID, annotatesMentions: lateAnswer == nil) {
                 [drafts] in
                 let key = hermes.currentDraftKey
-                _ = await drafts.draft(for: key)
+                let pending = await drafts.draft(for: key)?.pendingSubmission
                 guard !superseded() else { throw BotFailure.stale }
+                if mode.startsTurn, hermes.engine.wire.speaksCanonicalProtocol {
+                    let ids = files.map(\.id)
+                    if let pending, pending.text == text, pending.attachments == ids {
+                        submission = pending
+                        retryingSubmission = true
+                    } else {
+                        submission = .init(id: UUID().uuidString, text: text, attachments: ids)
+                        drafts.setPendingSubmission(submission, for: key)
+                    }
+                }
                 drafts.setBotSubmissionUncertain(true, for: key)
                 submissionMarkOwner = promptID
                 try await drafts.flush()
+                return submission?.id ?? UUID().uuidString
             } stillCurrent: { [weak self] in
                 guard !superseded() else { throw BotFailure.stale }
+                if let lateAnswer, self?.hermesRequests?.lateAnswer !== lateAnswer { throw BotFailure.stale }
                 guard let delivering else { return }
                 guard self?.waitingSendGoes(delivering) == true else { throw BotFailure.stale }
             }
@@ -3179,14 +3207,15 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             }
             return .kept
         }
-        if outcome != .unknown { clearSubmissionMark() }
+        if outcome != .unknown { clearSubmissionMark(confirmed: true) }
 
         switch outcome {
         case .started:
             if mode != .send { messages.append(prompt) }
         case .voiceStopped:
             rollbackOptimisticMessage(id: promptID)
-        case .followUpQueued, .redirectQueued:
+            if lateAnswer != nil { return .kept }
+        case .followUpQueued, .redirectQueued, .settled:
             rollbackOptimisticMessage(id: promptID)
         case .guidanceQueued:
             appendLocalSteerEcho(text)
@@ -3255,6 +3284,10 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         let send = ChatDraft.WaitingSend(text: draft.trimmingCharacters(in: .whitespacesAndNewlines),
                                          createdAt: waitingSendClock.now())
         let key = hermes.currentDraftKey
+        if await drafts.draft(for: key)?.pendingSubmission?.text == send.text {
+            sendErrorMessage = notHeld
+            return .kept
+        }
         drafts.holdWaitingSend(send, replacing: draft, for: key)
         let isSaved = (try? await drafts.flush()) != nil
         guard isSaved, waitingSendGeneration == owner else {
@@ -3733,7 +3766,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         return true
     }
 
-    private func rollbackOptimisticMessage(id: String) {
+    func rollbackOptimisticMessage(id: String) {
         if let start = hermesUnpromptedTurnStart, start.revision == transcriptRevision {
             let removedBefore = messages.prefix(start.index).filter { $0.messageId == id }.count
             hermesUnpromptedTurnStart = (start.index - removedBefore, start.revision)
@@ -5970,8 +6003,9 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
         let discardsLaterPrompts = first.map { messages[$0...].dropFirst().contains(where: Self.opensHermesTurn) } ?? false
         isStartingChat = true
         defer { isStartingChat = false }
+        let promptID = "local-\(UUID().uuidString)"
         do {
-            try await hermes.rewind(before: rowID, text: text, discardsLaterPrompts: discardsLaterPrompts)
+            try await hermes.rewind(before: rowID, text: text, discardsLaterPrompts: discardsLaterPrompts, localPromptID: promptID)
         } catch is HermesChatTurnCoordinator.RewoundButNotSent {
             removeCutRows(cut, insertingPrompt: nil)
             unsentHermesEdit = text
@@ -5981,7 +6015,7 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
             return hermesHistoryFailure(error, on: hermes, reconnect: reconnect)
         }
         removeCutRows(cut, insertingPrompt: HermesChatTurnCoordinator.displayed(ChatMessage(
-            role: "user", content: text, timestamp: Date().timeIntervalSince1970, messageId: "local-\(UUID().uuidString)"
+            role: "user", content: text, timestamp: Date().timeIntervalSince1970, messageId: promptID
         )))
         return nil
     }
@@ -5998,6 +6032,8 @@ final class ChatViewModel: ChatAudioPlaybackOwner {
 
     private func hermesHistoryFailure(_ error: Error, on hermes: HermesChatTurnCoordinator, reconnect: String) -> String {
         switch error {
+        case is HermesChatTurnCoordinator.UndoHistoryChanged:
+            return String(localized: "The chat changed. Check the latest messages and try again.")
         case let notSent as HermesChatTurnCoordinator.NotSent where notSent.followedReplacedChat:
             return Self.notSentToReplacedChat
         case BotSettingFailure.rejected(4001, "session_busy"):

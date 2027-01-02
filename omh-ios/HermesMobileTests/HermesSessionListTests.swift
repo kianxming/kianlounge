@@ -477,21 +477,28 @@ import Observation
 
     func testWaitingRowsTellApprovalFromInput() async {
         let wire = HermesSessionListWire()
-        wire.pages["default"] = [0: page(["approve", "ask", "work"].map { HermesSessionRow(id: $0) })]
+        wire.speaksCanonicalProtocol = true
+        wire.pages["research"] = [0: page(["approve", "ask", "work"].map { HermesSessionRow(id: $0) })]
         wire.active = [live("approve", "waiting"), live("ask", "waiting"), live("work", "working")]
         wire.approvals["runtime-approve"] = [.object(["request_id": .string("r1")])]
         wire.holdsApprovals = true
-        let list = makeList(wire)
+        let list = makeList(wire, profile: "research")
         defer { list.closeHermes() }
 
+        let approve = SessionSummary.hermesID("approve", profile: "research")
+        let ask = SessionSummary.hermesID("ask", profile: "research")
+        let work = SessionSummary.hermesID("work", profile: "research")
         await list.openHermes()
         await waitUntil("states read") { !list.attentionStatesBySessionID.isEmpty }
-        XCTAssertEqual(list.attentionStatesBySessionID, ["approve": .input, "ask": .input, "work": .working])
+        XCTAssertEqual(list.attentionStatesBySessionID, [approve: .input, ask: .input, work: .working])
 
         wire.holdsApprovals = false
         wire.release()
-        await waitUntil("approvals read") { list.attentionStatesBySessionID["approve"] == .approval }
-        XCTAssertEqual(list.attentionStatesBySessionID, ["approve": .approval, "ask": .input, "work": .working])
+        await waitUntil("approvals read") { list.attentionStatesBySessionID[approve] == .approval }
+        XCTAssertEqual(list.attentionStatesBySessionID, [approve: .approval, ask: .input, work: .working])
+        for method in ["session.active_list", "approval.pending"] {
+            XCTAssertEqual(wire.requested.first { $0.method == method }?.profile, "research", method)
+        }
         XCTAssertEqual(list.scheduledSessionGroups(searchText: "", selectedProjectID: nil).needsYou.compactMap(\.sessionId),
                        ["approve", "ask"])
 
@@ -500,8 +507,8 @@ import Observation
         wire.approvals = ["runtime-ask": [.object(["request_id": .string("r2")])]]
         wire.failingApprovals = ["runtime-approve-2"]
         wire.emit("sessions.changed")
-        await waitUntil("approvals read again") { list.attentionStatesBySessionID["ask"] == .approval }
-        XCTAssertEqual(list.attentionStatesBySessionID["approve"], .approval)
+        await waitUntil("approvals read again") { list.attentionStatesBySessionID[ask] == .approval }
+        XCTAssertEqual(list.attentionStatesBySessionID[approve], .approval)
     }
 
     func testTheArchivedRowCountsTheListedProfile() async {
@@ -1180,7 +1187,11 @@ import Observation
     func testAllProfilesSearchesEveryProfile() async {
         let wire = HermesSessionListWire()
         wire.pages = ["default": [0: page([])], "research": [0: page([])]]
-        wire.searchResults = [HermesSessionSearchResult(row: HermesSessionRow(id: "far", title: "Nimbus plan"))]
+        let twin = HermesSessionRow(id: "far", title: "Plan", lineageRootID: "root")
+        wire.profileSearchResults = [
+            "default": [HermesSessionSearchResult(row: twin, snippet: ">>>nimbus<<< north")],
+            "research": [HermesSessionSearchResult(row: twin, snippet: ">>>nimbus<<< south")]
+        ]
         HermesProfilePreference.saveShowsAllProfiles(true, for: server, in: defaults)
         let list = makeList(wire)
         await list.openHermes()
@@ -1188,7 +1199,80 @@ import Observation
         await list.searchSessions(query: "nimbus", debounceNanoseconds: 0)
 
         XCTAssertEqual(wire.searches.map(\.profile).sorted(), ["default", "research"])
-        XCTAssertEqual(list.visibleSessions(searchText: "nimbus", selectedProjectID: nil).compactMap(\.sessionId), ["far"])
+        let matches = list.visibleSessions(searchText: "nimbus", selectedProjectID: nil)
+        XCTAssertEqual(Set(matches.map(\.id)).count, 2)
+        XCTAssertEqual(matches.compactMap(\.profile), ["default", "research"])
+        XCTAssertEqual(matches.map { list.searchExcerpt(for: $0, searchText: "nimbus")?.text }, ["nimbus north", "nimbus south"])
+    }
+
+    func testLiveStatusUsesTheRequestedProfileWhenTheHostOmitsIt() async throws {
+        let wire = HermesSessionListWire()
+        wire.speaksCanonicalProtocol = true
+        wire.profileActive["research"] = [live("tip", "working")]
+        let profiles = ["default", "research"]
+        let rows = profiles.map { HermesSessionRow(id: "tip").summary(in: $0) }
+        let items = try await SessionRowAttentionState.listedHermesItems(on: wire, profiles: profiles, rows: rows)
+        XCTAssertEqual(SessionRowAttentionState.hermesStates(items), [rows[1].storedRowID: .working])
+        wire.unservedProfile = "default"
+        let served = try await SessionRowAttentionState.listedHermesItems(on: wire, profiles: profiles, rows: rows)
+        XCTAssertEqual(SessionRowAttentionState.hermesStates(served), [rows[1].storedRowID: .working])
+        wire.speaksCanonicalProtocol = false
+        wire.active = [live("tip", "working")]
+        let ambiguous = try await SessionRowAttentionState.listedHermesItems(on: wire, profiles: profiles, rows: rows)
+        XCTAssertTrue(ambiguous.isEmpty)
+    }
+
+    func testOnlyTheWaitingTwinAsksItsOwnerForApproval() async throws {
+        let wire = HermesSessionListWire()
+        wire.speaksCanonicalProtocol = true
+        let twin = HermesSessionRow(id: "tip", lineageRootID: "root")
+        wire.pages = ["default": [0: page([twin])], "research": [0: page([twin])]]
+        wire.profileActive = ["default": [live("tip", "working")], "research": [live("tip", "waiting")]]
+        wire.approvals["runtime-tip"] = [.object(["request_id": .string("r1")])]
+        let gate = OMHRequestGate()
+        wire.approvalGate = gate
+        HermesProfilePreference.saveShowsAllProfiles(true, for: server, in: defaults)
+        let list = makeList(wire)
+        defer { list.closeHermes() }
+
+        await list.openHermes()
+        await waitUntil("waiting twin checked") { gate.calls == 1 }
+        XCTAssertEqual(wire.requested.filter { $0.method == "approval.pending" }.compactMap(\.profile), ["research"])
+        gate.release()
+        let first = try XCTUnwrap(list.sessions.first { $0.profile == "default" })
+        let second = try XCTUnwrap(list.sessions.first { $0.profile == "research" })
+        await waitUntil("approval read") { list.attentionState(for: second) == .approval }
+        XCTAssertEqual(list.attentionState(for: first), .working)
+        XCTAssertEqual(list.scheduledSessionGroups(searchText: "", selectedProjectID: nil).needsYou, [second])
+        XCTAssertNil(list.sessionNeedingYou(excluding: [second.storedRowID]))
+    }
+
+    func testTwinRowsKeepReadMarksAndPinsWithTheirOwner() async throws {
+        let wire = HermesSessionListWire()
+        let twin = HermesSessionRow(id: "tip", pinned: false, unread: true, lineageRootID: "root")
+        wire.pages = ["default": [0: page([twin])], "research": [0: page([twin])]]
+        HermesProfilePreference.saveShowsAllProfiles(true, for: server, in: defaults)
+        let list = makeList(wire)
+        await list.openHermes()
+        let first = try XCTUnwrap(list.sessions.first { $0.profile == "default" })
+        let second = try XCTUnwrap(list.sessions.first { $0.profile == "research" })
+        XCTAssertNotEqual(first.id, second.id)
+        let marked = await list.markAllHermesRead(rows: [second])
+        XCTAssertEqual(marked, 1)
+        XCTAssertTrue(list.isUnread(first))
+        XCTAssertFalse(list.isUnread(second))
+        XCTAssertEqual(wire.unreadWrites.map(\.profile), ["research"])
+        let gate = OMHRequestGate()
+        wire.pinGate = gate
+        let pin = Task { await list.setPinned(true, for: second) }
+        await waitUntil("pin request") { gate.calls == 1 }
+        XCTAssertTrue(list.isMutating(second))
+        XCTAssertFalse(list.isMutating(first))
+        XCTAssertEqual(list.sessions.first { $0.profile == second.profile }?.pinned, true)
+        XCTAssertEqual(list.sessions.first { $0.profile == first.profile }?.pinned, false)
+        gate.release()
+        let pinned = await pin.value
+        XCTAssertTrue(pinned)
     }
 
     func testANewChatWaitsAgainAfterTheListLosesTheHost() async {
@@ -1733,6 +1817,7 @@ import Observation
 
     var pages: [String: [Int: HermesSessionPage]] = [:]
     var active: [BotJSON] = []
+    var profileActive: [String: [BotJSON]] = [:]
     var archivedTotals: [String: Int] = [:]
     var approvals: [String: [BotJSON]] = [:]
     var roster: [String: [BotJSON]] = [:]
@@ -1743,6 +1828,8 @@ import Observation
     private(set) var answeredSetups = 0
     var holdsActive = false
     var holdsApprovals = false
+    var approvalGate: OMHRequestGate?
+    var unservedProfile: String?
     var holdsArchivedCount = false
     var holdsProjects: Set<String> = []
     var failingApprovals: Set<String> = []
@@ -1751,6 +1838,7 @@ import Observation
     var removed: Set<String> = []
     var holdsPages = false
     var holdsUnread = false
+    var pinGate: OMHRequestGate?
     var unreadFails = false
     var failingUnreadKeys: Set<String> = []
     var pageFailure: BotFailure?
@@ -1760,6 +1848,7 @@ import Observation
     private(set) var scheduledReads: [(profile: String, offset: Int)] = []
     private(set) var scheduledSearches: [(query: String, profile: String)] = []
     var searchResults: [HermesSessionSearchResult] = []
+    var profileSearchResults: [String: [HermesSessionSearchResult]] = [:]
     var searchFailure: Error?
     var holdsSearch = false
     var holdsConnect = false
@@ -1801,16 +1890,19 @@ import Observation
     override func close() { closes += 1 }
 
     override func call(_ call: HermesCall, validateDispatch: (() throws -> Void)?) async throws -> BotJSON {
-        let params = try call.params()
+        let legacy = try call.params()
+        let params = speaksCanonicalProtocol ? call.canonicalParams(legacy) : legacy
         requested.append((call.method, params["profile"]?.text))
         switch call.method {
         case "session.most_recent":
             if removed.contains(params["profile"]?.text ?? "") { throw BotFailure.rejected(4064) }
             return .object(["session_id": .null])
         case "session.active_list":
+            if let unservedProfile, params["profile"]?.text == unservedProfile { throw BotFailure.rejected(4001) }
             if holdsActive { await withCheckedContinuation { held.append($0) } }
-            return .object(["sessions": .array(active)])
+            return .object(["sessions": .array(profileActive[params["profile"]?.text ?? ""] ?? active)])
         case "approval.pending":
+            await approvalGate?.enter()
             if holdsApprovals { await withCheckedContinuation { held.append($0) } }
             let runtime = params["session_id"]?.text ?? ""
             if failingApprovals.contains(runtime) { throw BotFailure.rejected(500) }
@@ -1864,6 +1956,7 @@ import Observation
     }
 
     override func updateSession(_ change: HermesSessionChange, key: String, profile: String) async throws -> String? {
+        if case .pinned = change { await pinGate?.enter() }
         guard case .unread(let unread) = change else { changes.append(change); return nil }
         unreadWrites.append(UnreadWrite(key: key, profile: profile, unread: unread))
         if holdsUnread { await withCheckedContinuation { held.append($0) } }
@@ -1880,7 +1973,7 @@ import Observation
         guard attached else { throw BotFailure.stale }
         searches.append((query, profile))
         if let searchFailure { throw searchFailure }
-        let reply = searchResults
+        let reply = profileSearchResults[profile] ?? searchResults
         if holdsSearch { await withCheckedContinuation { held.append($0) } }
         return reply
     }

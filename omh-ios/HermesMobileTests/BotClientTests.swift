@@ -32,7 +32,7 @@ import XCTest
             XCTAssertEqual(client.serverVersion, "0.22.0")
             let roster = try await client.call(.profilesList(includeSessions: false))
             XCTAssertEqual(roster["profiles"].list, [])
-            await XCTAssertThrowsErrorAsync(try await client.call(.sessionInterrupt(sessionID: "runtime")) { throw BotFailure.stale },
+            await XCTAssertThrowsErrorAsync(try await client.call(.sessionInterrupt(sessionID: "runtime", fence: .init(profile: "default", generation: nil))) { throw BotFailure.stale },
                                             BotFailure.stale, "A stale action must not dispatch")
             client.close()
         }
@@ -115,7 +115,7 @@ import XCTest
             status["version"] = release.version.map(BotJSON.string)
             let socket = BotScriptedSocket()
             let client = try await connected(socket) { $0.url?.path == "/api/status" ? .json(200, .object(status)) : nil }
-            _ = try await client.call(.connectionRespond(sessionID: "runtime", opID: "op-1", answer: .continueWithout))
+            _ = try await client.call(.connectionRespond(profile: "default", sessionID: "runtime", opID: "op-1", answer: .continueWithout))
             XCTAssertEqual(socket.sentRequests.last?["params"], .object([
                 release.key: release.session, "op_id": .string("op-1"),
                 "result": .object(["settled_by": .string("continue")])
@@ -128,9 +128,9 @@ import XCTest
         let client = try await connected(socket)
 
         let calls: [HermesCall] = [
-            .subagentList(sessionID: "runtime"), .subagentTail(sessionID: "runtime", subagentID: "worker"), .sessionActiveList(),
-            .subagentRoster(profile: "default"), .processList(sessionID: "runtime"),
-            .fileAttach(sessionID: "runtime", name: "a.txt", dataURL: "data:text/plain;base64,aGVsbG8=")
+            .subagentList(profile: "default", sessionID: "runtime"), .subagentTail(profile: "default", sessionID: "runtime", subagentID: "worker"), .sessionActiveList(),
+            .subagentRoster(profile: "default"), .processList(profile: "default", sessionID: "runtime"),
+            .fileAttach(profile: "default", sessionID: "runtime", name: "a.txt", dataURL: "data:text/plain;base64,aGVsbG8=")
         ]
         for call in calls {
             let method = call.method
@@ -164,8 +164,8 @@ import XCTest
         try await client.connect()
         defer { client.close() }
 
-        for call in [HermesCall.subagentList(sessionID: "runtime"), .sessionActiveList(), .subagentRoster(profile: "default"),
-                     .processList(sessionID: "runtime")] {
+        for call in [HermesCall.subagentList(profile: "default", sessionID: "runtime"), .sessionActiveList(), .subagentRoster(profile: "default"),
+                     .processList(profile: "default", sessionID: "runtime")] {
             await XCTAssertThrowsErrorAsync(try await client.call(call), BotFailure.transport, call.method)
         }
 
@@ -194,7 +194,7 @@ import XCTest
     }
 
     func testEachPromptModeUsesItsMethodAndQueueFlag() throws {
-        let calls = BotPromptMode.allCases.map { $0.call(runtime: "runtime", text: "one operation") }
+        let calls = BotPromptMode.allCases.map { $0.call(runtime: "runtime", text: "one operation", fence: .init(profile: "default", generation: nil)) }
         XCTAssertEqual(calls.map(\.method), ["prompt.submit", "session.steer", "prompt.submit", "session.redirect"])
         XCTAssertEqual(try calls.map { try $0.params()["queued"] }, [.bool(true), nil, .bool(true), nil])
     }

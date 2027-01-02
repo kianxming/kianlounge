@@ -124,6 +124,59 @@ final class TurnFileChangeAggregatorTests: XCTestCase {
         XCTAssertEqual(summary.changes.map(\.path), ["src/keep.swift"])
     }
 
+    func testWindowsPathsWithoutGitRowsKeepFirstSpellingAndIgnoreGeneratedTrees() {
+        let calls = [
+            tool("create_file", ["path": .string("Src/App.py")]),
+            tool("edit_file", ["path": .string("src/app.py")]),
+            tool("write_file", ["path": .string("NODE_MODULES/pkg/index.js")])
+        ]
+        let summary = TurnFileChangeAggregator.summarize(toolCalls: calls, files: [], windows: true)
+        XCTAssertEqual(summary.changes.map(\.path), ["Src/App.py"])
+        XCTAssertEqual(summary.changes.map(\.action), [.added])
+        let posix = TurnFileChangeAggregator.summarize(toolCalls: calls, files: [])
+        XCTAssertEqual(posix.changes.map(\.path), ["Src/App.py", "src/app.py", "NODE_MODULES/pkg/index.js"])
+    }
+
+    @MainActor
+    func testWindowsRelativeToolPathsMatchGitBeforeRootLookup() throws {
+        let git = HermesGitHost.client(cwd: #"C:\Repo"#) { _ in nil }
+        let rows = try status("""
+        {"git":{"is_git":true,"files":[{"path":"Src/새 파일.py","status":"M","additions":4}]}}
+        """)
+        let calls = [#"Src\새 파일.py"#, #".\Src\새 파일.py"#].map { tool("edit_file", ["path": .string($0)]) }
+        let summary = TurnFileChangeAggregator.summarize(
+            toolCalls: calls, files: rows.files ?? [], windows: true, rowPath: git.rowPath(forToolPath:)
+        )
+        XCTAssertEqual(summary.changes.map(\.path), ["Src/새 파일.py"])
+        XCTAssertEqual(summary.totalAdditions, 4)
+        let posix = TurnFileChangeAggregator.summarize(toolCalls: calls, files: [])
+        XCTAssertEqual(posix.changes.map(\.path), [#"Src\새 파일.py"#, #".\Src\새 파일.py"#])
+    }
+
+    func testHostResolvedPathsMatchOnlyTheirOwnRepositoryRows() throws {
+        let rows = try status("""
+        {"git":{"is_git":true,"files":[{"path":"Src/새 파일.py","status":"M","additions":4,"deletions":1}]}}
+        """)
+        for (root, path, outside) in [
+            (#"C:\Repo\내 작업"#, #"c:/repo/내 작업\src\새 파일.py"#, "D:/Repo/내 작업/Src/새 파일.py"),
+            ("/Repo/내 작업", "/Repo/내 작업/Src/새 파일.py", "/repo/내 작업/Src/새 파일.py")
+        ] {
+            let calls = [path, outside].map { value in
+                ToolCall(name: "write_file", preview: BotJSON.object(["resolved_path": .string(value)]).toolResultPreview,
+                         args: ["path": .string("새 파일.py")])
+            }
+            let summary = TurnFileChangeAggregator.summarize(toolCalls: calls, files: rows.files ?? []) {
+                HermesGitClient.rowPath($0, folder: root + "/Src", root: root)
+            }
+            XCTAssertEqual(summary.changes.map(\.path), ["Src/새 파일.py"])
+            XCTAssertEqual(summary.totalAdditions, 4)
+            XCTAssertEqual(summary.totalDeletions, 1)
+            XCTAssertEqual(summary.diffFiles.map(\.displayPath), ["Src/새 파일.py"])
+        }
+        XCTAssertNil(HermesGitClient.rowPath(#"..\outside.py"#, folder: "C:/Repo", root: "C:/Repo"))
+        XCTAssertNil(HermesGitClient.rowPath("C:/Repo2/outside.py", folder: "C:/Repo", root: "C:/Repo"))
+    }
+
     func testJoinMatchesAbsoluteToolPathToRelativeStatusEntry() throws {
         let gitStatus = try status("""
         {"git": {"is_git": true, "files": [

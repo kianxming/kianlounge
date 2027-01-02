@@ -328,21 +328,25 @@ struct CronDeliveryOption: Decodable, Equatable, Identifiable {
 
     let value: String?
     let label: String?
+    let homeTargetSet: Bool?
 
     enum CodingKeys: String, CodingKey {
         case value
         case label
+        case homeTargetSet
     }
 
-    init(value: String?, label: String?) {
+    init(value: String?, label: String?, homeTargetSet: Bool? = nil) {
         self.value = value
         self.label = label
+        self.homeTargetSet = homeTargetSet
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         value = container.decodeLossyStringIfPresent(forKey: .value)
         label = container.decodeLossyStringIfPresent(forKey: .label)
+        homeTargetSet = container.decodeLossyBoolIfPresent(forKey: .homeTargetSet)
     }
 }
 
@@ -350,6 +354,7 @@ struct CronDeliverPickerOption: Equatable, Identifiable {
     let value: String
     let label: String
     let isCustom: Bool
+    var isDisabled = false
 
     var id: String { value }
 }
@@ -372,7 +377,8 @@ enum CronDeliverPicker {
             return CronDeliverPickerOption(
                 value: value,
                 label: (label?.isEmpty == false ? label : nil) ?? value,
-                isCustom: false
+                isCustom: false,
+                isDisabled: option.homeTargetSet == false
             )
         }
 
@@ -486,7 +492,7 @@ struct CronJobEditorDraft: Equatable {
                               offeredSkills: [String]?) {
         if let offeredTargets, deliver == earlier.deliver {
             let kept = deliver.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { offeredTargets.contains(String($0.prefix { $0 != ":" })) }
+                .filter { offeredTargets.contains($0) || offeredTargets.contains(String($0.prefix { $0 != ":" })) }
             deliver = kept.isEmpty ? "local" : kept.joined(separator: ",")
         }
         if let offeredSkills {

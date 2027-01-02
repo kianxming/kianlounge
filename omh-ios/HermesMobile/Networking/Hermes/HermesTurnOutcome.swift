@@ -18,7 +18,7 @@ struct HermesTurnOutcome: Equatable, Sendable {
     var warning: String?
 
     init?(inflight: BotJSON) {
-        guard inflight["error"] != .null else { return nil }
+        guard inflight["error"] != .null || inflight["status"].text == "error" else { return nil }
         self.init(failure: inflight)
     }
 
@@ -33,7 +33,7 @@ struct HermesTurnOutcome: Equatable, Sendable {
     }
 
     private init(failure fields: BotJSON) {
-        error = fields["error"].text?.nonEmpty
+        error = fields["error"].text?.nonEmpty ?? (fields["status"].text == "error" ? fields["text"].text?.nonEmpty : nil)
         recoverable = fields["recoverable"].flag
         let surface = fields["error_surface"]
         if surface.fields != nil {

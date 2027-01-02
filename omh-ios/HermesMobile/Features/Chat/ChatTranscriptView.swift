@@ -73,6 +73,9 @@ struct ChatTranscriptView: View {
     var activityProgress: TranscriptActivityProgress?
     let isCompacting: Bool
     let requestWithdrawal: BotRequestWithdrawal?
+    var lateAnswer: BotLateAnswer? = nil
+    var onSendLateAnswer: (BotLateAnswer) -> Void = { _ in }
+    var onDismissLateAnswer: (BotLateAnswer) -> Void = { _ in }
     let showsScrollToBottomButton: Bool
     let shouldFollowLatestMessage: Bool
     let isDisclosureSettling: Bool
@@ -184,7 +187,7 @@ struct ChatTranscriptView: View {
     @ViewBuilder
     private var transcript: some View {
         switch Placeholder(isLoading: isLoading, errorMessage: loadFailure?.message, isEmpty: messages.isEmpty,
-                           showsTurnOutcome: turnOutcome != nil,
+                           showsTurnOutcome: turnOutcome != nil || lateAnswer != nil || requestWithdrawal != nil,
                            showsQueuedPrompt: !queuedPrompts.isEmpty || lostTurn != nil || queuePause != nil || waitingSend != nil,
                            showsDelegatedWork: (delegatedWork?.activeCount ?? 0) > 0, showsFind: find?.isPresented == true) {
         case .loading?:
@@ -320,6 +323,9 @@ struct ChatTranscriptView: View {
                     followLiveEndChange(proxy: proxy)
                 }
                 .onChange(of: queuedPrompts.map(\.content) + [lostTurn.map { _ in "lost" }, queuePause.map { _ in "paused" }, waitingSend?.content]) {
+                    followLiveEndChange(proxy: proxy)
+                }
+                .onChange(of: lateAnswer?.text) {
                     followLiveEndChange(proxy: proxy)
                 }
                 .onChange(of: delegatedWork?.activeCount) {
@@ -573,7 +579,9 @@ struct ChatTranscriptView: View {
             screenCard
             workingRow
             turnOutcome
-            if let requestWithdrawal {
+            if let lateAnswer {
+                BotLateAnswerNote(answer: lateAnswer, send: onSendLateAnswer, dismiss: onDismissLateAnswer)
+            } else if let requestWithdrawal {
                 BotRequestWithdrawalNote(withdrawal: requestWithdrawal)
             }
             turnChangesCard

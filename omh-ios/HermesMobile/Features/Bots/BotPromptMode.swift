@@ -23,10 +23,12 @@ enum BotPromptMode: CaseIterable, Hashable, SendChoice {
 
     var startsTurn: Bool { self == .send || self == .queue }
 
-    func call(runtime: String, text: String, fence: HermesCall.Fence? = nil, images: [BotUploadedImage] = [],
-              titlePreview: String? = nil) -> HermesCall {
+    func call(runtime: String, text: String, fence: HermesCall.Fence, images: [BotUploadedImage] = [],
+              titlePreview: String? = nil, submissionID: String = UUID().uuidString) -> HermesCall {
         switch self {
-        case .send, .queue: return .promptSubmit(sessionID: runtime, text: text, fence: fence, images: images, titlePreview: titlePreview)
+        case .send, .queue:
+            return .promptSubmit(sessionID: runtime, text: text, fence: fence, images: images,
+                                 titlePreview: titlePreview, submissionID: submissionID)
         case .steer: return .sessionSteer(sessionID: runtime, text: text, fence: fence)
         case .redirect: return .sessionRedirect(sessionID: runtime, text: text, fence: fence)
         }
@@ -39,6 +41,7 @@ enum BotPromptMode: CaseIterable, Hashable, SendChoice {
             switch reply["status"].text {
             case "queued": return turnRunning ? .followUpQueued : .started
             case "started": return .started
+            case "terminal": return .settled
             default: return .unknown
             }
         }
@@ -64,5 +67,5 @@ enum BotPromptMode: CaseIterable, Hashable, SendChoice {
 }
 
 enum BotPromptOutcome: Equatable {
-    case guidanceQueued, redirected, redirectQueued, followUpQueued, started, voiceStopped, rejected, unknown
+    case guidanceQueued, redirected, redirectQueued, followUpQueued, started, settled, voiceStopped, rejected, unknown
 }

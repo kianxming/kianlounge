@@ -202,6 +202,15 @@ struct BotQuestionRequest: Equatable {
         )]
     }
 
+    func message(for answers: [BotQuestionAnswer]) -> String? {
+        let pairs = questions.compactMap { item -> String? in
+            guard !item.isAnswered, let answer = answers.first(where: { $0.questionID == item.wireID }),
+                  !answer.messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return "\(item.prompt)\n\(answer.messageText)"
+        }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "\n\n")
+    }
+
     private static func choices(_ json: BotJSON) -> [Choice] {
         (json.list ?? []).enumerated().compactMap { index, row in
             guard let label = row.text?.nonEmpty else { return nil }
@@ -256,7 +265,7 @@ struct BotCredentialRequest: Equatable {
     var detail: String? {
         switch kind {
         case .sudo:
-            return String(localized: "A command on this Mac needs an administrator password to run.")
+            return String(localized: "A command on this computer needs an administrator password to run.")
         case .secret:
             return prompt ?? String(localized: "Hermes needs a secret value to carry on.")
         case .vaultCode:
@@ -298,10 +307,10 @@ struct BotDesktopTaskRequest: Equatable {
 
         var title: String {
             switch self {
-            case .terminalRead: return String(localized: "Hermes is reading a terminal on the Mac.")
-            case .windowRead: return String(localized: "Hermes is reading a window on the Mac.")
-            case .previewRead: return String(localized: "Hermes is reading the preview pane on the Mac.")
-            case .previewAct: return String(localized: "Hermes is using the preview pane on the Mac.")
+            case .terminalRead: return String(localized: "Hermes is reading a terminal on the computer.")
+            case .windowRead: return String(localized: "Hermes is reading a window on the computer.")
+            case .previewRead: return String(localized: "Hermes is reading the preview pane on the computer.")
+            case .previewAct: return String(localized: "Hermes is using the preview pane on the computer.")
             case .tour: return String(localized: "Hermes is running a tour in Hermes Desktop.")
             }
         }
@@ -463,16 +472,20 @@ struct BotConnectionOperation: Equatable {
 struct BotQuestionAnswer: Equatable {
     let questionID: String?
     let text: String
+    let messageText: String
 
     init(questionID: String?, selections: [String]) {
         self.questionID = questionID
+        let plain = selections.joined(separator: ", ")
+        messageText = plain
         let data = try? JSONSerialization.data(withJSONObject: selections)
-        text = data.map { String(decoding: $0, as: UTF8.self) } ?? selections.joined(separator: ", ")
+        text = data.map { String(decoding: $0, as: UTF8.self) } ?? plain
     }
 
     init(questionID: String?, text: String) {
         self.questionID = questionID
         self.text = text
+        messageText = text
     }
 }
 

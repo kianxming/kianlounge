@@ -197,15 +197,27 @@ struct HermesPlanState: Equatable {
         failedPrompt = nil; failedPromptRowID = nil; failedTurnStartedAt = nil
     }
 
-    func readSnapshot(_ snapshot: BotJSON, promptRowID: Int?, followsTurn: Bool, followedPromptRowID: Int? = nil) {
+    func readSnapshot(_ snapshot: BotJSON, promptRowID: Int?, followsTurn: Bool, followedPromptRowID: Int? = nil,
+                      canonicalRows: [BotJSON]? = nil) {
         let inflight = snapshot["inflight"]
-        let next = HermesTurnOutcome(inflight: inflight)
-        if next != failure { failure = next }
-        let startedAt = next == nil ? nil : inflight["started_at"].number
-        failedPrompt = next == nil ? nil : inflight["user"].text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        failedPromptRowID = next == nil ? nil
-            : promptRowID ?? (startedAt != nil && startedAt == failedTurnStartedAt ? failedPromptRowID : nil)
-        failedTurnStartedAt = startedAt
+        if let canonicalRows, inflight == .null, failure != nil {
+            failedPrompt = nil
+            failedPromptRowID = nil
+            if let id = turnPromptRowID, let row = canonicalRows.last(where: HermesTranscriptProjection.isPrompt),
+               HermesTranscriptHistory.id(row) == id, row["active"].integer != 0, row["archived"].flag != true,
+               let text = row["content"].text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                failedPromptRowID = id
+                failedPrompt = text
+            }
+        } else {
+            let next = HermesTurnOutcome(inflight: inflight)
+            if next != failure { failure = next }
+            let startedAt = next == nil ? nil : inflight["started_at"].number
+            failedPrompt = next == nil ? nil : inflight["user"].text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            failedPromptRowID = next == nil ? nil
+                : promptRowID ?? (startedAt != nil && startedAt == failedTurnStartedAt ? failedPromptRowID : nil)
+            failedTurnStartedAt = startedAt
+        }
         if applyRevision(snapshot["todo_state"]) {
             placePlan(inTurn: followsTurn && !planRuntimeIsNew, promptRowID: followedPromptRowID)
         } else if followsTurn, !planRuntimeIsNew, planTurn?.turn == turn {
@@ -215,6 +227,8 @@ struct HermesPlanState: Equatable {
     }
 
     func newestTurnWasUndone() {
+        failure = nil
+        turnPromptRowID = nil
         if planTurn?.turn == turn { planTurn = nil }
     }
 
@@ -404,7 +418,7 @@ struct HermesBackgroundProcess: Identifiable, Equatable, Sendable {
         }
         guard await read(owner), owns(owner), runningIndex(process) != nil else { return }
         do {
-            let reply = try await wire.call(.processKill(sessionID: owner.runtime, processID: process.id)) { [weak self] in
+            let reply = try await wire.call(.processKill(profile: owner.profile, sessionID: owner.runtime, processID: process.id)) { [weak self] in
                 guard let self, self.owns(owner), self.runningIndex(process) != nil else { throw BotFailure.stale }
             }
             guard owns(owner), let index = runningIndex(process) else { return }
@@ -456,7 +470,7 @@ struct HermesBackgroundProcess: Identifiable, Equatable, Sendable {
         updatedOutputs.removeAll()
         defer { if requestID == request { isRefreshing = false } }
         do {
-            let result = try await wire.call(.processList(sessionID: owner.runtime)) { [weak self] in
+            let result = try await wire.call(.processList(profile: owner.profile, sessionID: owner.runtime)) { [weak self] in
                 guard let self, self.owns(owner), self.requestID == request else { throw BotFailure.stale }
             }
             guard owns(owner), requestID == request else { return false }

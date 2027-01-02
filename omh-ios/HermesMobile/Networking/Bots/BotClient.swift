@@ -59,8 +59,8 @@ import Foundation
         try await gateway.send(call, for: consumerID, validateDispatch: validateDispatch)
     }
 
-    func respond(toRequest id: String, result: BotJSON, validateDispatch: (() throws -> Void)?) async throws {
-        try await gateway.respond(toRequest: id, result: result, for: consumerID, validateDispatch: validateDispatch)
+    func respond(toRequest id: String, response: BotRequestResponse, validateDispatch: (() throws -> Void)?) async throws {
+        try await gateway.respond(toRequest: id, response: response, for: consumerID, validateDispatch: validateDispatch)
     }
 
     private func artifactRequest(path: String, context: BotArtifactContext) throws -> URLRequest {

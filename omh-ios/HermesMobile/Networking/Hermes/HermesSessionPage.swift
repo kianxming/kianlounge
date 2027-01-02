@@ -300,7 +300,7 @@ struct HermesSessionPages: Equatable {
         case .pinned(let pinned): rows[index].pinned = pinned
         case .title(let title): rows[index].title = title
         case .archived(let archived) where archived != self.archived: remove(id)
-        case .archived, .unread: break
+        case .archived, .unread, .projectMembership: break
         }
         return (before, index)
     }
@@ -349,20 +349,6 @@ struct HermesProfilePages: Equatable {
         }
     }
 
-    func profile(holding id: String) -> String? {
-        pages.first { $0.value.row(id) != nil }?.key
-    }
-
-    mutating func apply(_ change: HermesSessionChange, to id: String) -> (profile: String, row: HermesSessionRow, index: Int)? {
-        guard let profile = profile(holding: id), let before = pages[profile]?.apply(change, to: id) else { return nil }
-        return (profile, before.row, before.index)
-    }
-
-    mutating func remove(_ id: String) {
-        guard let profile = profile(holding: id) else { return }
-        pages[profile]?.remove(id)
-    }
-
     private var frontier: Double? {
         pages.values.filter(\.hasMore).compactMap { $0.rows.filter { $0.pinned != true }.map(Self.recency).min() }.max()
     }
@@ -371,6 +357,29 @@ struct HermesProfilePages: Equatable {
 }
 
 extension SessionRowAttentionState {
+    @MainActor
+    static func listedHermesItems(on wire: any BotTransport, profiles: [String], rows: [SessionSummary]) async throws -> [BotJSON] {
+        let listed = Dictionary(grouping: rows, by: \.sessionId)
+        var items: [BotJSON] = []
+        for batch in try await wire.activeSessions(profiles: profiles) {
+            items += batch.rows.compactMap { item -> BotJSON? in
+                guard let key = item["session_key"].text, let matches = listed[key],
+                      var fields = item.fields else { return nil }
+                let row: SessionSummary?
+                if let profile = batch.profile ?? item["profile"].text {
+                    row = matches.first { $0.profile == profile }
+                } else {
+                    row = matches.count == 1 ? matches.first : nil
+                }
+                guard let row, let owner = row.profile else { return nil }
+                fields["session_key"] = .string(row.storedRowID)
+                fields["profile"] = .string(owner)
+                return .object(fields)
+            }
+        }
+        return items
+    }
+
     static func hermesStates(_ items: [BotJSON]) -> [String: SessionRowAttentionState] {
         var states: [String: SessionRowAttentionState] = [:]
         for item in items {

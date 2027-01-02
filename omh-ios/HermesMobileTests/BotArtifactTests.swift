@@ -8,6 +8,32 @@ import UniformTypeIdentifiers
         BotArtifactContext(connectionID: connectionID, profile: "inbox-triage", sessionID: "compression-tip", generation: 1)
     }
 
+    func testLocalFileURLsKeepOnlyNativePathComponents() throws {
+        for (url, expected) in [("file:///C:/작업/최종%20보고서.pdf", "C:/작업/최종 보고서.pdf"),
+                                ("file://localhost/작업/최종%20보고서.pdf", "/작업/최종 보고서.pdf"),
+                                ("file:///D:/작업/100%2520.pdf", "D:/작업/100%20.pdf")] {
+            XCTAssertEqual(try BotArtifactReference.path(url, address: address), expected)
+        }
+        for url in ["file://other/C:/a.pdf", "file:////other/a.pdf", "file:///C:/..%2Fa.pdf", "file:///C:/..%5Ca.pdf"] {
+            XCTAssertThrowsError(try BotArtifactReference.path(url, address: address))
+        }
+    }
+
+    func testDownloadQueryRejectsNetworkPathsAfterDecoding() throws {
+        let prefix = "https://bot.example/api/fs/download?path="
+        for path in ["%5C%5Cevil%5Cshare%5Csecret.pdf", "//evil/share/a.pdf", "/%5Cevil%5Cshare%5Ca.pdf",
+                     "%5C/evil/share/a.pdf", "%00secret.pdf", "file://evil/share/a.pdf"] {
+            XCTAssertThrowsError(try BotArtifactReference.path(prefix + path, address: address)) { error in
+                XCTAssertEqual(error as? BotArtifactFailure, .invalidReference)
+            }
+        }
+        for (raw, encoded) in [("//", "//"), ("/\\", "/%5C"), ("\\/", "%5C/"), ("\\\\", "%5C%5C")] {
+            XCTAssertThrowsError(try BotArtifactReference.path(raw + "\u{0301}evil/share/a.pdf", address: address))
+            XCTAssertThrowsError(try BotArtifactReference.path(prefix + encoded + "%CC%81evil/share/a.pdf", address: address))
+        }
+        XCTAssertEqual(try BotArtifactReference.path(prefix + "C:%5Cout%5Ca.pdf", address: address), #"C:\out\a.pdf"#)
+    }
+
     func testReferencesCannotSelectAnotherHostOrOverrideSession() throws {
         for path in ["https://other.example/a.pdf", "//other.example/a.pdf", "data:text/plain;base64,YQ==", "file://other/server/a.pdf", ""] {
             XCTAssertThrowsError(try BotArtifactReference.path(path, address: address))

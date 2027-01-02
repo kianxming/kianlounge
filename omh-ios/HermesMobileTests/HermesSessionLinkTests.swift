@@ -119,7 +119,7 @@ import XCTest
         covers.chat = HermesSessionChat(server: hermes, connection: connection, target: .new(profile: "research"))
         covers.renaming = session
         covers.exported = SessionExportShareItem(fileURL: URL(fileURLWithPath: "/tmp/export/chat.json"))
-        covers.moving = HermesProjectMove(session: session, projectName: "Docs", folder: "/docs", isBusy: false)
+        covers.moving = HermesProjectMove(session: session, projectName: "Docs", folder: "/docs", projectID: "docs", isBusy: false)
         covers.showingArchived = true
         covers.showingKanban = true
         return covers

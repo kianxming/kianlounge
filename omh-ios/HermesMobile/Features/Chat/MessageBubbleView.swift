@@ -182,7 +182,8 @@ struct MessageBubbleView: View {
                         inputs: SettledReplyInputs(
                             workspaceRoot: chatWorkspaceRoot,
                             resolvesBarePaths: resolvesBareMediaPaths,
-                            cacheNamespace: transcriptMediaCacheNamespace
+                            cacheNamespace: transcriptMediaCacheNamespace,
+                            mediaOriginID: message.messageId ?? renderID
                         ),
                         reach: responseReach,
                         onAskHermex: onAskHermex
@@ -232,6 +233,7 @@ struct MessageBubbleView: View {
             TranscriptMediaContentView(
                 segments: segments,
                 cacheNamespace: transcriptMediaCacheNamespace,
+                originID: message.messageId ?? renderID,
                 loadMediaImage: loadTranscriptMediaImage,
                 loadMediaData: loadTranscriptMediaData,
                 onPreviewMedia: onPreviewTranscriptMedia.map { preview in
@@ -821,4 +823,5 @@ private struct SettledReplyInputs: Hashable {
     let workspaceRoot: String?
     let resolvesBarePaths: Bool
     let cacheNamespace: String
+    let mediaOriginID: String?
 }

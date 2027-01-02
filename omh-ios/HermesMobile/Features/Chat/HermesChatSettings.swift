@@ -72,7 +72,6 @@ enum HermesProfilePreference {
     private(set) var pendingPersonality: String?
     private var reportedEffort: (requested: String, sent: String)?
     @ObservationIgnored private var latestInfo: BotJSON?
-    @ObservationIgnored private var reportedModel: String?
     @ObservationIgnored private(set) var presetApplication: Task<Void, Never>?
     private let engine: HermesConversation
 
@@ -90,7 +89,6 @@ enum HermesProfilePreference {
 
     private func pickRan(_ option: ModelCatalogOption, replacing previous: ModelCatalogOption?,
                          preserving edits: Set<BotChatControls.PresetField>) {
-        reportedModel = option.id
         ModelRecentsStore(server: engine.server).recordRecent(option, replacing: previous)
         applyPreset(for: option, preserving: edits)
     }
@@ -111,8 +109,7 @@ enum HermesProfilePreference {
     }
 
     private var liveModelKey: ModelFavoriteKey? {
-        guard !controls.isVerifyingModel, let active = controls.catalog.active else { return nil }
-        if let reportedModel, reportedModel != active.id { return nil }
+        guard !controls.isVerifyingModel, let active = controls.catalog.active, active == controls.activeModel else { return nil }
         return active.favoriteKey
     }
 
@@ -121,7 +118,7 @@ enum HermesProfilePreference {
         record(ModelPresetStore(server: engine.server), model)
     }
 
-    var selectedModel: ModelCatalogOption? { controls.pendingModel ?? controls.catalog.active }
+    var selectedModel: ModelCatalogOption? { controls.pendingModel ?? controls.activeModel }
 
     var profileOptions: [ProfileSummary] {
         profiles.map {
@@ -166,12 +163,11 @@ enum HermesProfilePreference {
         PushAvatarPublisher.shared.chatLoaded(bots, server: engine.server, connectionID: connectionID)
     }
 
-    func disconnect() { reportedModel = nil; controls.disconnect() }
+    func disconnect() { controls.disconnect() }
 
     func apply(info: BotJSON, idle: Bool) {
         latestInfo = info
         if let model = info["model"].text, !model.isEmpty {
-            reportedModel = model
             controls.reportedModel(model, provider: info["provider"].text)
         }
         let awaited = controls.awaitsDeferredPick(named: info["model"].text)
@@ -199,7 +195,7 @@ enum HermesProfilePreference {
     var showsEffort: Bool { controls.supportsEffort }
 
     var effortLevels: [String] {
-        guard let active = controls.catalog.active,
+        guard let active = controls.activeModel,
               controls.catalog.capabilities[active.favoriteKey]?["can_disable_reasoning"].flag == false
         else { return HermesModelCatalog.effortLevels }
         return HermesModelCatalog.effortLevels.filter { $0 != "none" }
@@ -235,7 +231,7 @@ enum HermesProfilePreference {
 
     func personalities() async throws -> [(name: String, description: String)] {
         guard engine.connectionState == .connected, let runtime = engine.runtime else { throw BotFailure.stale }
-        let reply = try await engine.request(.completeSlash(text: "/personality ", sessionID: runtime),
+        let reply = try await engine.request(.completeSlash(profile: profile, text: "/personality ", sessionID: runtime),
                                              attempt: engine.generation)
         guard let items = reply["items"].list else { throw BotFailure.unsupported }
         return items.compactMap { item in

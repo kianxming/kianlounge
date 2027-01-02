@@ -40,8 +40,9 @@ struct TurnFileChangeSummary: Equatable {
 
 enum TurnFileChangeAggregator {
     static func summarize(toolCalls: [ToolCall], files: [GitFile], scope: GitReviewScope? = nil,
-                          rowPath: (String) -> String? = { $0 }) -> TurnFileChangeSummary {
+                          windows: Bool = false, rowPath: (String) -> String? = { $0 }) -> TurnFileChangeSummary {
         var orderedPaths: [String] = []
+        var windowsSpellings: [String: String] = [:]
         var actionByPath: [String: TurnFileChange.Action] = [:]
 
         for toolCall in toolCalls {
@@ -49,8 +50,17 @@ enum TurnFileChangeAggregator {
             let resolved = found.count == 1 ? resolvedPath(of: toolCall) : nil
             for candidate in found {
                 guard let trimmed = trimRawPath(resolved ?? candidate.path),
-                      let anchored = rowPath(trimmed),
-                      let path = normalize(anchored) else { continue }
+                      let anchored = rowPath(trimmed) else { continue }
+                let isWindows = windows || HostPath.isDrive(trimmed)
+                guard let normalized = normalize(anchored, windows: isWindows) else { continue }
+                let path: String
+                if isWindows {
+                    let key = normalized.lowercased()
+                    path = windowsSpellings[key] ?? files.first { $0.displayPath.lowercased() == key }?.displayPath ?? normalized
+                    windowsSpellings[key] = path
+                } else {
+                    path = normalized
+                }
 
                 if let existing = actionByPath[path] {
                     if existing == .edited, candidate.action != .edited {
@@ -164,14 +174,15 @@ enum TurnFileChangeAggregator {
         return path
     }
 
-    static func normalize(_ raw: String) -> String? {
+    static func normalize(_ raw: String, windows: Bool = false) -> String? {
         guard var path = trimRawPath(raw), path.count <= 240 else { return nil }
+        if windows { path = HostPath.windowsPath(path) }
 
         if path.hasPrefix("~/") { path.removeFirst(2) }
         while path.hasPrefix("./") { path.removeFirst(2) }
         path = path.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !path.isEmpty, !isIgnored(path) else { return nil }
+        guard !path.isEmpty, !isIgnored(windows ? path.lowercased() : path) else { return nil }
         return path
     }
 

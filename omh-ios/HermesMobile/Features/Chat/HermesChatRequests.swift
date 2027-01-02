@@ -6,14 +6,35 @@ import Observation
     var typed: [String: String] = [:]
     var focusedQuestion: String?
 
+    func answers(for question: BotQuestionRequest) -> [BotQuestionAnswer] {
+        question.questions.compactMap { item in
+            guard !item.isAnswered else { return nil }
+            let labels = item.choices.filter { picked[item.id]?.contains($0.id) == true }.map(\.wireLabel)
+            let free = (typed[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !labels.isEmpty || !free.isEmpty else { return nil }
+            if item.allowsMultipleChoices {
+                return BotQuestionAnswer(questionID: item.wireID, selections: labels + (free.isEmpty ? [] : [free]))
+            }
+            return BotQuestionAnswer(questionID: item.wireID, text: free.isEmpty ? (labels.first ?? "") : free)
+        }
+    }
+
     var isEmpty: Bool {
         focusedQuestion == nil && picked.values.allSatisfy(\.isEmpty) && typed.values.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }
 
-@MainActor final class BotQuestionDrafts {
+@MainActor @Observable final class BotLateAnswer {
+    let text: String
+    var isSending = false
+
+    init(_ text: String) { self.text = text }
+}
+
+@MainActor @Observable final class BotQuestionDrafts {
     static let shared = BotQuestionDrafts()
-    private var kept: [ApprovalSummaries.Scope: (request: BotServerRequest, draft: BotQuestionDraft)] = [:]
+    fileprivate var late: [ApprovalSummaries.Scope: BotLateAnswer] = [:]
+    @ObservationIgnored private var kept: [ApprovalSummaries.Scope: (request: BotServerRequest, draft: BotQuestionDraft)] = [:]
 
     func draft(for request: BotServerRequest, in scope: ApprovalSummaries.Scope) -> BotQuestionDraft? {
         guard let entry = kept[scope], entry.request == request else { return nil }
@@ -26,9 +47,19 @@ import Observation
 
     func forget(_ scope: ApprovalSummaries.Scope) { kept[scope] = nil }
 
-    func forget(server: URL) { kept = kept.filter { $0.key.server != server } }
+    func recoverTimeout(_ id: String, in scope: ApprovalSummaries.Scope) {
+        guard let entry = kept[scope], entry.request.id == id, case .question(let question)? = entry.request.pending,
+              let text = question.message(for: entry.draft.answers(for: question)) else { return }
+        late[scope] = BotLateAnswer(text)
+        forget(scope)
+    }
 
-    func forgetAll() { kept = [:] }
+    func forget(server: URL) {
+        kept = kept.filter { $0.key.server != server }
+        late = late.filter { $0.key.server != server }
+    }
+
+    func forgetAll() { kept = [:]; late = [:] }
 }
 
 @MainActor @Observable final class HermesChatRequests {
@@ -44,6 +75,8 @@ import Observation
             let question = open.first(where: Self.isQuestion)
             if question != oldValue.first(where: Self.isQuestion) {
                 if let question, let scope = summaryScope {
+                    attemptedAnswer = nil
+                    lateAnswer = nil
                     questionDraft = BotQuestionDrafts.shared.draft(for: question, in: scope) ?? BotQuestionDraft()
                     BotQuestionDrafts.shared.keep(questionDraft, for: question, in: scope)
                 } else {
@@ -66,6 +99,23 @@ import Observation
     private(set) var answeringRequestID: String?
     private(set) var errorMessage: String?
     private(set) var withdrawal: BotRequestWithdrawal?
+    @ObservationIgnored private var attemptedAnswer: String?
+
+    private(set) var lateAnswer: BotLateAnswer? {
+        get {
+            guard let scope = summaryScope else { return nil }
+            return BotQuestionDrafts.shared.late[scope]
+        }
+        set {
+            guard let scope = summaryScope else { return }
+            BotQuestionDrafts.shared.late[scope] = newValue
+        }
+    }
+
+    func dismissLateAnswer(_ answer: BotLateAnswer) {
+        if lateAnswer === answer { lateAnswer = nil }
+    }
+
     private(set) var approvalBypass = false
     private(set) var approvalMode: String?
     private var hostApprovesAll: Bool { approvalMode == HermesApprovalMode.off.rawValue }
@@ -193,6 +243,8 @@ import Observation
         } else {
             guard answers.count == 1, answers[0].questionID == nil else { return false }
         }
+        attemptedAnswer = question.message(for: answers)
+        defer { if action.generation == engine.generation { attemptedAnswer = nil } }
         return await deliver(.questions(answers), action) == .answered
     }
 
@@ -200,11 +252,8 @@ import Observation
     func skipQuestion(_ action: HermesAnswerAction) async -> Bool {
         guard case .question(let question)? = onScreen, question.requestID == action.requestID,
               action == prepareAnswer() else { return false }
-        let answers = question.isBatch
-            ? question.questions.filter { !$0.isAnswered }.compactMap { $0.wireID.map { BotQuestionAnswer(questionID: $0, text: "") } }
-            : [BotQuestionAnswer(questionID: nil, text: "")]
-        guard !answers.isEmpty else { return false }
-        return await deliver(.questions(answers), action) == .answered
+        if question.isBatch { return await deliver(.skipBatch, action) == .answered }
+        return await deliver(.questions([BotQuestionAnswer(questionID: nil, text: "")]), action) == .answered
     }
 
     @discardableResult
@@ -223,7 +272,28 @@ import Observation
         return released == .answered || released == .alreadyResolved
     }
 
+    func refreshApprovalBypass() async {
+        guard !isChangingApprovalBypass else { return }
+        await readApprovalBypass()
+    }
+
+    @discardableResult
+    private func readApprovalBypass() async -> Bool {
+        guard engine.connectionState == .connected, let runtime = engine.runtime else { return false }
+        guard engine.wire.speaksCanonicalProtocol else { return true }
+        bypassReports += 1
+        let report = bypassReports
+        let call = HermesCall.sessionYolo(sessionID: runtime, profile: engine.target.profile)
+        guard let reply = try? await engine.request(call, attempt: engine.generation),
+              report == bypassReports, engine.connectionState == .connected, engine.runtime == runtime,
+              reply["key"].text == "yolo", let value = reply["value"].text, ["0", "1"].contains(value) else { return false }
+        approvalBypass = hostApprovesAll || value == "1"
+        bypassOutlivedTurnOff = false
+        return true
+    }
+
     func toggleApprovalBypass() async -> Bool? {
+        guard !isChangingApprovalBypass, await readApprovalBypass() else { return nil }
         let enabled = !approvalBypass
         guard enabled || mayTurnOffApprovalBypass, await setApprovalBypass(enabled, for: nil) else { return nil }
         return approvalBypass
@@ -239,24 +309,25 @@ import Observation
         guard engine.connectionState == .connected, let runtime = engine.runtime, !isChangingApprovalBypass,
               answeringRequestID == nil else { return false }
         let attempt = engine.generation
+        bypassReports += 1
         let reportsBefore = bypassReports
         isChangingApprovalBypass = true
+        defer { if attempt == engine.generation { isChangingApprovalBypass = false } }
         errorMessage = nil
         var dispatched = false
         do {
             let reply = try await engine.write(.configSet(sessionID: runtime, profile: engine.target.profile, setting: .approvalMode(mode)),
                                                attempt: attempt, runtime: runtime) { dispatched = true }
             guard attempt == engine.generation, !Task.isCancelled else { return false }
-            isChangingApprovalBypass = false
             guard reply["key"].text == "approvals.mode", reply["value"].text == mode.rawValue else {
                 throw BotSettingFailure.unknownOutcome
             }
             approvalMode = mode.rawValue
             if bypassReports == reportsBefore, mode == .off { approvalBypass = true }
-            return true
+            await readApprovalBypass()
+            return attempt == engine.generation && !Task.isCancelled
         } catch {
             guard attempt == engine.generation, !Task.isCancelled else { return false }
-            isChangingApprovalBypass = false
             failChange(error, dispatched: dispatched)
             return false
         }
@@ -269,7 +340,7 @@ import Observation
         answeringRequestID = action.requestID
         errorMessage = nil
         do {
-            let reply = try await engine.write(.connectionRespond(sessionID: action.runtime, opID: action.requestID, answer: answer),
+            let reply = try await engine.write(.connectionRespond(profile: engine.target.profile, sessionID: action.runtime, opID: action.requestID, answer: answer),
                                                attempt: action.generation, runtime: action.runtime) { [weak self] in
                 guard let self, case .connection(let current)? = self.onScreen, current.opID == action.requestID,
                       answer.isOffered(by: current) else { throw BotFailure.stale }
@@ -306,7 +377,7 @@ import Observation
         answeringRequestID = opID
         defer { if answeringRequestID == opID { answeringRequestID = nil } }
         do {
-            let reply = try await engine.write(.connectionRespond(sessionID: runtime, opID: opID, answer: .continueWithout),
+            let reply = try await engine.write(.connectionRespond(profile: engine.target.profile, sessionID: runtime, opID: opID, answer: .continueWithout),
                                                attempt: attempt, runtime: runtime) { [weak self] in
                 guard let self, self.connection?.opID == opID else { throw BotFailure.stale }
             }
@@ -341,6 +412,9 @@ import Observation
                 fail(BotRequestResolution(requestID: action.requestID, outcome: .uncertain).message, about: action.requestID)
                 return outcome
             }
+            if outcome == .alreadyResolved, case .questions = answer, let attemptedAnswer {
+                lateAnswer = BotLateAnswer(attemptedAnswer)
+            }
             open.removeAll { $0.pending?.requestID == action.requestID }
             retireSummary(action.requestID)
             return outcome
@@ -365,8 +439,10 @@ import Observation
         guard engine.connectionState == .connected, let runtime = engine.runtime, !isChangingApprovalBypass,
               answeringRequestID == nil else { return false }
         let attempt = engine.generation
+        bypassReports += 1
         let reportsBefore = bypassReports
         isChangingApprovalBypass = true
+        defer { if attempt == engine.generation { isChangingApprovalBypass = false } }
         errorMessage = nil
         var dispatched = false
         do {
@@ -376,7 +452,6 @@ import Observation
                 dispatched = true
             }
             guard attempt == engine.generation, !Task.isCancelled else { return false }
-            isChangingApprovalBypass = false
             guard reply["key"].text == "yolo", let value = reply["value"].text, ["0", "1"].contains(value) else {
                 throw BotSettingFailure.unknownOutcome
             }
@@ -386,10 +461,11 @@ import Observation
             } else if !enabled, approvalBypass {
                 bypassOutlivedTurnOff = true
             }
-            return true
+            await readApprovalBypass()
+            guard attempt == engine.generation else { return false }
+            return !Task.isCancelled && approvalBypass == enabled
         } catch {
             guard attempt == engine.generation, !Task.isCancelled else { return false }
-            isChangingApprovalBypass = false
             failChange(error, dispatched: dispatched)
             return false
         }
@@ -429,8 +505,14 @@ import Observation
         for row in open where row.id == id && row.method == method {
             if case .approval(let approval)? = row.pending { retireSummary(approval.requestID) }
         }
+        let ending = note(envelope, reason: payload["reason"].text)
+        if shown, ending?.reason == .timeout, case .question(let question)? = onScreen {
+            let text = answeringRequestID == id ? attemptedAnswer : question.message(for: questionDraft.answers(for: question))
+            if let text { lateAnswer = BotLateAnswer(text) }
+            attemptedAnswer = nil
+        }
         open.removeAll { $0.id == id && $0.method == method }
-        if shown { withdrawal = onScreen == nil ? note(envelope, reason: payload["reason"].text) : nil }
+        if shown { withdrawal = onScreen == nil && lateAnswer == nil ? ending : nil }
     }
 
     func receiveConnection(_ payload: BotJSON, opens: Bool) {
@@ -466,7 +548,7 @@ import Observation
         if let scope = summaryScope {
             ApprovalSummaries.shared.leave(scope)
             if let question = open.first(where: Self.isQuestion) {
-                if questionDraft.isEmpty {
+                if questionDraft.isEmpty || (answeringRequestID == question.id && attemptedAnswer == nil) {
                     BotQuestionDrafts.shared.forget(scope)
                 } else {
                     BotQuestionDrafts.shared.keep(questionDraft, for: question, in: scope)
@@ -484,6 +566,7 @@ import Observation
     func reset() {
         if let scope = summaryScope { ApprovalSummaries.shared.leave(scope) }
         isSuspending = true
+        attemptedAnswer = nil
         open = []; answeringRequestID = nil; isChangingApprovalBypass = false
         isSuspending = false
         errorMessage = nil; withdrawal = nil
@@ -493,11 +576,16 @@ import Observation
     func willReplay() { replayRevision = revision }
 
     func didReplay(_ reply: BotJSON, frames: [BotJSON]) {
+        if let scope = summaryScope, let cancel = frames.last(where: {
+            $0["type"].text == "request.cancel" && $0["payload"]["method"].text == "clarify"
+        })?["payload"], cancel["reason"].text == "timeout", let id = cancel["id"].text {
+            BotQuestionDrafts.shared.recoverTimeout(id, in: scope)
+        }
         if replayRevision == revision { restore(reply["open_requests"]) }
         if let left = envelopeShownWhenLeft {
             envelopeShownWhenLeft = nil
             let cancel = frames.last { $0["type"].text == "request.cancel" }?["payload"]
-            if !engine.replayWasReset, let cancel, onScreen == nil,
+            if !engine.replayWasReset, let cancel, onScreen == nil, lateAnswer == nil,
                BotRequestWithdrawal.Envelope(id: cancel["id"].text ?? "", method: cancel["method"].text ?? "") == left {
                 withdrawal = note(left, reason: cancel["reason"].text)
             }
@@ -589,7 +677,7 @@ import Observation
             AppAppearanceSettings.applyStoredToConnectedScenes()
             answer = .value(change.answer)
         } else {
-            answer = .said(HermesThemeRequest.said(params))
+            answer = .notShown
         }
         let action = HermesAnswerAction(generation: engine.generation, runtime: runtime, requestID: id)
         Task { [weak self, engine] in

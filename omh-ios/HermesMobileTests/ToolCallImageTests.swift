@@ -16,6 +16,21 @@ final class ToolCallImageTests: XCTestCase {
         XCTAssertEqual(reference(for: toolCall)?.rawReference, "/fixture/workspace/shot.png")
     }
 
+    func testScreenshotSummariesReadPlainAndJSONPathsWithoutEscapingThemTwice() {
+        for folder in [#"C:\내 작업\화면 기록\"#, "/내 작업/화면 기록/"] {
+            let path = folder + "computer_use_0123456789abcdef0123456789abcdef.png"
+            let summary = "(shareable screenshot saved to \(path))"
+            let parts = BotJSON.array([.object(["text": .string(summary)])])
+            let previews: [String?] = [summary, parts.toolResultPreview, BotJSON.object(["text_summary": .string(summary)]).toolResultPreview]
+            for preview in previews {
+                let call = ToolCall(name: "computer_use", preview: preview, args: nil, isCompleted: true)
+                XCTAssertEqual(reference(for: call)?.rawReference, path)
+            }
+            let truncated = ToolCall(name: "computer_use", preview: "{\"summary\":\"" + summary, args: nil, isCompleted: true)
+            XCTAssertNil(reference(for: truncated))
+        }
+    }
+
     func testAStoredComputerUseRowShowsItsShareableScreenshot() {
         let path = "/home/user/.hermes/cache/computer_use/computer_use_0123456789abcdef0123456789abcdef.png"
         let content = BotJSON.array([

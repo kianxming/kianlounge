@@ -98,7 +98,7 @@ struct CustomEndpointForm: View {
     var body: some View {
         AppForm {
             Section {
-                field("Name") { TextField("Name", text: $form.name, prompt: Text(verbatim: "Studio Mac")) }
+                field("Name") { TextField("Name", text: $form.name, prompt: Text("Studio computer")) }
                 field("URL") {
                     TextField("URL", text: $form.address, prompt: Text(verbatim: "http://studio:1234/v1"))
                         .keyboardType(.URL)

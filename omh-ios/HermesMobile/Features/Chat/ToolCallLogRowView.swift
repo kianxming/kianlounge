@@ -85,6 +85,7 @@ struct ToolCallDetailBodyView: View {
                 TranscriptMediaContentView(
                     segments: [.media(image)],
                     cacheNamespace: imageContext.cacheNamespace,
+                    originID: renderID,
                     loadMediaImage: imageContext.loadImage,
                     loadMediaData: nil,
                     onPreviewMedia: imageContext.preview

@@ -250,7 +250,7 @@ import Observation
     }
 
     func testAResumeRefusedWhileTheHostSwapsOrSettlesTheRuntimeReconnects() async {
-        for code in [4007, 4009] {
+        for code in [4007, 4009, 5001] {
             let host = runningTurn()
             host.next("session.resume", .init(error: code))
             var delays: [Duration] = []
@@ -269,8 +269,13 @@ import Observation
     }
 
     func testAResumeRefusalThatOutlastsAMinuteStops() async {
+        await assertBoundedResumeRefusal(4007)
+        await assertBoundedResumeRefusal(5001)
+    }
+
+    private func assertBoundedResumeRefusal(_ code: Int) async {
         let host = runningTurn()
-        host.always("session.resume", .init(error: 4007))
+        host.always("session.resume", .init(error: code))
         var clock = ContinuousClock.now
         var delays: [Duration] = []
         let (conversation, owner, _) = attach(host, .session(profile: profile, key: "tip"), now: { clock },
@@ -281,7 +286,7 @@ import Observation
         await fulfillment(of: [stopped], timeout: 5)
         XCTAssertEqual(delays, [1, 2, 4, 8, 16, 30].map { .seconds($0) }, "refused at 0, 1, 3, 7, 15, 31 and 61 s")
         XCTAssertEqual(conversation.connectionState, .disconnected)
-        XCTAssertEqual(owner.disconnects.last?.failure, .rejected(4007))
+        XCTAssertEqual(owner.disconnects.last?.failure, .rejected(code))
         XCTAssertEqual(owner.disconnects.last?.retrying, false)
         XCTAssertEqual(Set(host.requests.compactMap { $0["method"].text }), ["session.resume"],
                        "a reconnect only reads")

@@ -4,6 +4,34 @@ import XCTest
 final class TranscriptMarkdownImageTests: XCTestCase {
     private let workspace = "/Users/hermes/projects/app"
 
+    func testHostImagesResolveDriveAndRelativePathsWithoutChangingPOSIXNames() {
+        for (root, absolute, relative) in [
+            (#"C:\내 작업"#, "C:/내 작업/사진/새 그림.png", #".\사진\새 그림.png"#),
+            ("/내 작업", "/내 작업/사진/새 그림.png", "./사진/새 그림.png")
+        ] {
+            for target in [absolute, relative, "./사진/새%20그림.png"] {
+                let segments = TranscriptMediaParser.segments(in: "![결과](<\(target)>)", workspaceRoot: root)
+                XCTAssertEqual(mediaReferences(in: segments).map(\.rawReference), [absolute], target)
+            }
+        }
+        XCTAssertEqual(FileReference.absoluteMediaPath(#"D:\내 작업\새 그림.png"#, workspaceRoot: nil),
+                       "D:/내 작업/새 그림.png")
+        XCTAssertEqual(FileReference.absoluteMediaPath("./새 그림.png", workspaceRoot: "D:/"), "D:/새 그림.png")
+        XCTAssertNil(FileReference.absoluteMediaPath(#"C:\..\새 그림.png"#, workspaceRoot: nil))
+        let share = #"![결과](<\\server\내 작업\새 그림.png>)"#
+        XCTAssertEqual(TranscriptMediaParser.segments(in: share, workspaceRoot: "C:/내 작업"), [.text(share)])
+    }
+
+    func testWindowsImageSeparatorsBeforePunctuationAreNotMarkdownEscapes() {
+        let grouped = TranscriptMediaParser.segments(in: #"![shot](<C:\작업\(최종)\그림.png>)"#, workspaceRoot: #"C:\작업"#)
+        XCTAssertEqual(grouped, [.media(.init(rawReference: "C:/작업/(최종)/그림.png", altText: "shot"))])
+
+        let relative = TranscriptMediaParser.segments(
+            in: #"![pic](docs\_final\a.png)"#, workspaceRoot: #"C:\Repo"#, resolvesBarePaths: true
+        )
+        XCTAssertEqual(relative, [.media(.init(rawReference: "C:/Repo/docs/_final/a.png", altText: "pic"))])
+    }
+
     func testResolvesAnAbsoluteWorkspaceImage() throws {
         let segments = TranscriptMediaParser.segments(
             in: "Here it is: ![Login screen](/Users/hermes/projects/app/shots/login.png) done",

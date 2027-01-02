@@ -148,12 +148,17 @@ struct HermesLostTurn: Equatable {
     @ObservationIgnored private var endSeenAt: Date?
     @ObservationIgnored private var completedFailed = false
     @ObservationIgnored private var awaitingStart = false
+    @ObservationIgnored private var awaitingPromptID: String?
     @ObservationIgnored private var stopRequested = false
     @ObservationIgnored private var isSubmittingSend = false
     @ObservationIgnored private var turnsStarted = 0
     @ObservationIgnored private var needsRebuild = false
+    @ObservationIgnored private var historyRewritten = false
     @ObservationIgnored private var heldFrames: [BotJSON] = []
-    @ObservationIgnored private var replayedReply = ""
+    @ObservationIgnored private var replayedFrames: [BotJSON] = []
+    @ObservationIgnored private var savedReplyRemainder = ""
+    @ObservationIgnored private var rebuiltReplyRows: [ChatMessage] = []
+    @ObservationIgnored private var streamPosition: (turn: String, segment: Int, end: Int)?
     @ObservationIgnored private var deltasInRebuild: Set<Int> = []
     @ObservationIgnored private var promptAccepted = false
     @ObservationIgnored private var promptSent = false
@@ -169,7 +174,9 @@ struct HermesLostTurn: Equatable {
     @ObservationIgnored private var rebuiltRunningTurn = false
     @ObservationIgnored private var historyRefresh: Task<Void, Never>?
     @ObservationIgnored private var promptLookup: Task<Void, Never>?
-    @ObservationIgnored private var submitsInFlight = 0
+    @ObservationIgnored private var submitsInFlight = 0 {
+        didSet { if submitsInFlight == 0 { refreshRewrittenHistoryIfIdle() } }
+    }
     @ObservationIgnored private var followedReplacements = 0
     @ObservationIgnored private var shownReplacements = 0
     @ObservationIgnored private var draftKey: ChatDraftKey
@@ -364,7 +371,8 @@ struct HermesLostTurn: Equatable {
     var isUploadingAttachments: Bool { attachmentUpload != nil }
 
     func submit(_ text: String, mode: BotPromptMode, attachments: [OutgoingAttachment] = [],
-                beforePrompt: () async throws -> Void = {},
+                localPromptID: String? = nil, annotatesMentions: Bool = true,
+                beforePrompt: () async throws -> String = { UUID().uuidString },
                 stillCurrent: @escaping () throws -> Void = {}) async throws -> BotPromptOutcome {
         delegate?.stopListening()
         submitsInFlight += 1
@@ -401,13 +409,14 @@ struct HermesLostTurn: Equatable {
         func checkTransfer() throws {
             if let transfer, attachmentTransfer !== transfer { throw BotFailure.stale }
         }
+        let submissionID: String
         do {
             try checkTransfer()
-            try await beforePrompt()
+            submissionID = try await beforePrompt()
             try checkTransfer()
         } catch { throw NotSent(underlying: error) }
         let prompt = ([text] + references).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let mentionNote = mentions?.annotation(for: text) ?? ""
+        let mentionNote = annotatesMentions ? (mentions?.annotation(for: text) ?? "") : ""
         let startsBefore = turnsStarted
         if mode == .send {
             isSubmittingSend = true
@@ -428,7 +437,8 @@ struct HermesLostTurn: Equatable {
         let reply: BotJSON
         do {
             reply = try await engine.write(mode.call(runtime: runtime, text: prompt + mentionNote, fence: engine.fence,
-                                                     images: images.map(\.stored), titlePreview: titlePreview),
+                                                     images: images.map(\.stored), titlePreview: titlePreview,
+                                                     submissionID: submissionID),
                                            attempt: attempt, runtime: runtime) {
                 try checkTransfer()
                 try stillCurrent()
@@ -449,6 +459,9 @@ struct HermesLostTurn: Equatable {
             if turnsStarted == startsBefore, activeStreamID == nil {
                 beginTurn(startedAt: nil, prompt: nil)
                 awaitingStart = true
+                runningAdmission = reply["status"].text == "queued" ? reply["admission_id"].text : nil
+                awaitingPromptID = localPromptID
+                queuedPrompts.removeAll { $0.id == runningAdmission }
             }
         case .followUpQueued, .redirectQueued:
             if let admission = reply["admission_id"].text, !admission.isEmpty {
@@ -462,6 +475,13 @@ struct HermesLostTurn: Equatable {
             } else {
                 let merged = queuedPrompts.first.map { "\($0.text)\n\n\(prompt)" } ?? prompt
                 queuedPrompts = [HermesQueuedPrompt(id: HermesQueuedPrompt.dashboardSlot, text: merged, rawText: merged)]
+            }
+        case .settled:
+            if activeStreamID == nil {
+                await readNewestRows(attempt: attempt)
+                if engine.generation == attempt, activeStreamID == nil, historyFailure == nil {
+                    delegate?.hermesReplaceTranscript(historyTranscript())
+                }
             }
         case .guidanceQueued, .redirected, .voiceStopped:
             break
@@ -519,7 +539,7 @@ struct HermesLostTurn: Equatable {
                         references.append(BotAttachmentUpload.imageReference(path: path))
                     }
                 } else {
-                    let call = await BotAttachmentUpload.fileAttach(data: data, runtime: runtime,
+                    let call = await BotAttachmentUpload.fileAttach(data: data, profile: context.profile, runtime: runtime,
                                                                     filename: attachment.name, mime: attachment.mime)
                     try checkOwner()
                     let reply = try await engine.write(call, attempt: attempt, runtime: runtime, stillCurrent: checkOwner)
@@ -753,6 +773,14 @@ struct HermesLostTurn: Equatable {
         let attempt = engine.generation
         let fence = engine.fence
         do {
+            if isCanonical, awaitingStart, let admission = runningAdmission {
+                let reply = try await engine.write(.promptCancel(profile: engine.target.profile, sessionID: runtime,
+                                                                 admissionID: admission), attempt: attempt, runtime: runtime)
+                if reply["status"].text == "terminal", awaitingStart, runningAdmission == admission {
+                    cancelBeforeStart(admission)
+                }
+                return true
+            }
             if isCanonical, !holdsQueue {
                 for admission in queuedPrompts.map(\.id) + hiddenQueuedAdmissions {
                     _ = try await engine.write(.promptCancel(profile: engine.target.profile, sessionID: runtime, admissionID: admission),
@@ -774,7 +802,14 @@ struct HermesLostTurn: Equatable {
         return true
     }
 
-    func rewind(before rowID: Int, text: String, discardsLaterPrompts: Bool) async throws {
+    private func cancelBeforeStart(_ admission: String) {
+        queuedPrompts.removeAll { $0.id == admission }
+        queuedImages[admission] = nil
+        if let awaitingPromptID { delegate?.rollbackOptimisticMessage(id: awaitingPromptID) }
+        finish(.cancelled)
+    }
+
+    func rewind(before rowID: Int, text: String, discardsLaterPrompts: Bool, localPromptID: String) async throws {
         delegate?.stopListening()
         submitsInFlight += 1
         defer { submitsInFlight -= 1 }
@@ -807,15 +842,18 @@ struct HermesLostTurn: Equatable {
             if turnsStarted == startsBefore, activeStreamID == nil {
                 beginTurn(startedAt: nil, prompt: nil)
                 awaitingStart = true
+                runningAdmission = reply["status"].text == "queued" ? reply["admission_id"].text : nil
+                awaitingPromptID = localPromptID
+                queuedPrompts.removeAll { $0.id == runningAdmission }
             }
             requests.promptAccepted()
             return
         }
         let reply: BotJSON
         do {
-            reply = try await writeOnce(.promptRewind(sessionID: runtime, text: text, beforeRowID: rowID, deep: false), runtime: runtime)
+            reply = try await writeOnce(.promptRewind(profile: engine.target.profile, sessionID: runtime, text: text, beforeRowID: rowID, deep: false), runtime: runtime)
         } catch BotSettingFailure.rejected(4033, _) where discardsLaterPrompts {
-            reply = try await writeOnce(.promptRewind(sessionID: runtime, text: text, beforeRowID: rowID, deep: true), runtime: runtime)
+            reply = try await writeOnce(.promptRewind(profile: engine.target.profile, sessionID: runtime, text: text, beforeRowID: rowID, deep: true), runtime: runtime)
         }
         guard reply["status"].text == "streaming" else { throw BotFailure.unsupported }
         history.cut(before: rowID)
@@ -826,21 +864,57 @@ struct HermesLostTurn: Equatable {
         requests.promptAccepted()
     }
 
+    struct UndoHistoryChanged: Error {}
+
+    private var visibleLastTurn: [ChatMessage] {
+        let messages = delegate?.messages ?? []
+        guard let start = messages.lastIndex(where: { $0.role == "user" && !$0.isCompacted }) else { return [] }
+        return messages[start...].filter { $0.role == "user" || $0.role == "assistant" }
+    }
+
+    private func undoTarget(in rows: [BotJSON], matching shown: [ChatMessage]) -> Int? {
+        guard let index = rows.lastIndex(where: { $0["archived"].flag != true && HermesTranscriptProjection.isPrompt($0) }),
+              let prompt = rows[index]["row_id"].integer, shown.first?.rowID == prompt,
+              ["", "steer"].contains(rows[index]["display_kind"].text ?? ""),
+              !ChatMarkerMessageClassifier.isContextCompactionText(rows[index]["content"].text) else { return nil }
+        var turn: [BotJSON] = []
+        for row in rows[index...] where row["display_metadata"]["model_only"].flag != true {
+            guard var fields = row.fields, row["row_id"].integer != nil else { return nil }
+            fields["id"] = row["row_id"]
+            turn.append(.object(fields))
+        }
+        let fresh = HermesTranscriptProjection.project(turn, root: engine.storedKey ?? "").messages.map(Self.displayed)
+        guard shown.elementsEqual(fresh, by: { $0.rowID == $1.rowID && $0.role == $1.role && $0.content == $1.content })
+        else { return nil }
+        return prompt
+    }
+
     func undo() async throws {
+        let shown = visibleLastTurn
         let runtime = try await attachForWrite()
         let attempt = engine.generation
         if isCanonical {
-            let operation: HermesCall.SessionMutation.Operation
-            if case .rewind? = engine.unansweredOperation, let unanswered = engine.unansweredOperation {
-                operation = unanswered
-            } else {
-                guard let prompt = HermesTranscriptHistory.lastPrompt(in: history.rows) else { return }
-                operation = .rewind(targetMessageID: prompt)
+            let snapshot = try await engine.request(.sessionResume(profile: engine.target.profile, sessionID: runtime,
+                                                                   omitMessages: false), attempt: attempt)
+            guard engine.isCurrent(snapshot),
+                  snapshot["messages_omitted"].flag != true, let rows = snapshot["messages"].list,
+                  let revision = snapshot["revision"].integer, let generation = snapshot["execution_generation"].integer
+            else { throw NotSent(underlying: BotFailure.stale) }
+            engine.adoptFences(revision: revision, generation: generation)
+            if shown.isEmpty && !rows.contains(where: HermesTranscriptProjection.isPrompt) { return }
+            guard isIdle, snapshot["running"].flag == false, shown == visibleLastTurn,
+                  let prompt = undoTarget(in: rows, matching: shown),
+                  engine.revision == revision, engine.executionGeneration == generation else {
+                if isIdle {
+                    historyRefresh?.cancel()
+                    await reloadHistory(attempt: attempt)
+                }
+                throw UndoHistoryChanged()
             }
-            let reply = try await mutateOnce(operation, runtime: runtime)
+            let reply = try await mutateOnce(.rewind(targetMessageID: prompt), runtime: runtime)
             guard reply["rewound_count"].integer != 0 else { return }
         } else {
-            let reply = try await writeOnce(.sessionUndo(runtime: runtime), runtime: runtime)
+            let reply = try await writeOnce(.sessionUndo(profile: engine.target.profile, runtime: runtime), runtime: runtime)
             guard reply["removed"].integer != 0 else { return }
         }
         activity.newestTurnWasUndone()
@@ -899,7 +973,7 @@ struct HermesLostTurn: Equatable {
             compactionPending = false
             historyRefresh?.cancel()
             history = HermesTranscriptHistory()
-            await showCompactedHistory(attempt: attempt)
+            await reloadHistory(attempt: attempt)
             return compacted
         }
     }
@@ -943,9 +1017,9 @@ struct HermesLostTurn: Equatable {
         return outcome
     }
 
-    private func showCompactedHistory(attempt: Int) async {
+    private func reloadHistory(attempt: Int) async {
         await readNewestRows(attempt: attempt)
-        guard attempt == engine.generation, isIdle else { return }
+        guard !Task.isCancelled, attempt == engine.generation, isIdle else { return }
         if let historyFailure {
             reportHistoryFailure(historyFailure)
         } else {
@@ -953,12 +1027,32 @@ struct HermesLostTurn: Equatable {
         }
     }
 
+    private static func rewritesHistory(_ frame: BotJSON) -> Bool {
+        frame["type"].text == "session.updated" && ["rewind", "reset", "compress"].contains(frame["payload"]["operation"].text ?? "")
+    }
+
+    private func historyDidChange(live: Bool) {
+        historyRefresh?.cancel()
+        promptLookup?.cancel()
+        activity.newestTurnWasUndone()
+        turnBase = nil
+        historyRewritten = true
+        if live { refreshRewrittenHistoryIfIdle() }
+    }
+
+    private func refreshRewrittenHistoryIfIdle() {
+        guard historyRewritten, isIdle, engine.connectionState == .connected else { return }
+        historyRefresh?.cancel()
+        let attempt = engine.generation
+        historyRefresh = Task { [weak self] in await self?.reloadHistory(attempt: attempt) }
+    }
+
     private func pendingCompactionDidFinish() {
         compactionPending = false
         historyRefresh?.cancel()
         history = HermesTranscriptHistory()
         let attempt = engine.generation
-        historyRefresh = Task { [weak self] in await self?.showCompactedHistory(attempt: attempt) }
+        historyRefresh = Task { [weak self] in await self?.reloadHistory(attempt: attempt) }
     }
 
     private func forgetHistoryUntilRebuild() {
@@ -1000,7 +1094,7 @@ struct HermesLostTurn: Equatable {
             guard let through = HermesBranchCount.count(through: rowID, in: history.rows) else { throw BranchRowGone() }
             count = through
         }
-        let reply = try await writeOnce(.sessionBranch(runtime: runtime, name: name, count: count), runtime: runtime)
+        let reply = try await writeOnce(.sessionBranch(profile: engine.target.profile, runtime: runtime, name: name, count: count), runtime: runtime)
         guard let key = reply["stored_session_id"].text, !key.isEmpty else { throw BotFailure.unsupported }
         return key
     }
@@ -1085,6 +1179,10 @@ struct HermesLostTurn: Equatable {
             delegate?.hermesApplyResponseSpeed(liveTokensPerSecond, savedRowID: savedTurn?.replyRowID)
         }
         liveTokensPerSecond = nil
+        runningAdmission = nil
+        awaitingPromptID = nil
+        savedReplyRemainder = ""
+        rebuiltReplyRows = []
         activeStreamID = nil; activeRunStartedAt = nil
         turnStartedAt = nil; pendingEnding = nil; endSeenAt = nil; awaitingStart = false; stopRequested = false
         activity.turnDidEnd()
@@ -1094,7 +1192,9 @@ struct HermesLostTurn: Equatable {
         delegate?.flushPinnedLocalNoticesToTranscript()
         delegate?.streamCoordinatorDidFinishStream()
         delegate?.streamCoordinatorDidResetRecoveryState()
-        if savedTurn?.complete == true || rebuiltRunningTurn && startedAt != nil {
+        if historyRewritten {
+            refreshRewrittenHistoryIfIdle()
+        } else if savedTurn?.complete == true || rebuiltRunningTurn && startedAt != nil {
             refreshHistory(after: startedAt, receipt: savedTurn, replacing: liveReplyID)
         }
         savedTurn = nil
@@ -1126,9 +1226,20 @@ struct HermesLostTurn: Equatable {
         if isCompacting, Self.compactionResumeTypes.contains(type) { endCompaction() }
         switch type {
         case "message.start":
-            if payload["turn_id"].text?.isEmpty == false { hostRunning = true }
+            if let turn = payload["turn_id"].text, !turn.isEmpty {
+                if streamPosition?.turn == turn { return }
+                savedReplyRemainder = ""
+                streamPosition = (turn, 0, 0)
+                hostRunning = true
+            }
             if activeStreamID != nil {
-                if awaitingStart { awaitingStart = false; return }
+                if awaitingStart, runningAdmission == nil || runningAdmission == frame["admission_id"].text {
+                    awaitingStart = false
+                    awaitingPromptID = nil
+                    runningAdmission = frame["admission_id"].text
+                    queuedPrompts.removeAll { $0.id == runningAdmission }
+                    return
+                }
                 finish(pendingEnding ?? .completed, seenAt: endTime(live: live))
             }
             var prompt: HermesQueuedPrompt?
@@ -1147,7 +1258,8 @@ struct HermesLostTurn: Equatable {
             if prompt == nil, !isSubmittingSend { showSavedPrompt() }
         case "message.delta":
             if let seq = frame["seq"].integer, deltasInRebuild.remove(seq) != nil { return }
-            guard let text = payload["text"].text, !text.isEmpty else { return }
+            let text = unsavedDelta(newDelta(payload))
+            guard !text.isEmpty else { return }
             ensureTurn()
             drivenLiveActivity?.update(showsLiveActivityExcerpts ? .token(text) : .responding)
             if delegate?.appendAssistantToken(text) == true, live, !stopRequested, pendingEnding == nil {
@@ -1189,8 +1301,12 @@ struct HermesLostTurn: Equatable {
             applyInfo(payload, live: live)
         case "session.updated":
             settings.controls.receiveDeferredPickUpdate(payload)
+            if Self.rewritesHistory(frame) { historyDidChange(live: live) }
         case "message.complete":
-            if frame["admission_id"].text != nil, frame["execution_generation"] == .null { return }
+            if let admission = frame["admission_id"].text, frame["execution_generation"] == .null {
+                if awaitingStart, admission == runningAdmission { cancelBeforeStart(admission) }
+                return
+            }
             complete(payload, live: live)
         case "approval.request", "clarify.request":
             if let envelope = HermesCanonicalPrompts.envelope(payload, sessionID: frame["session_id"].text ?? "") {
@@ -1341,6 +1457,15 @@ struct HermesLostTurn: Equatable {
         } else {
             hostTurnStartedAt = nil
             endCompaction()
+            if awaitingStart, let admission = runningAdmission, let index = queuedPrompts.firstIndex(where: { $0.id == admission }) {
+                if queueHeld {
+                    if let awaitingPromptID { delegate?.rollbackOptimisticMessage(id: awaitingPromptID) }
+                    finish(.cancelled, seenAt: endTime(live: live))
+                } else {
+                    queuedPrompts.remove(at: index)
+                }
+                return
+            }
             guard pendingEnding != nil || !awaitingStart else { return }
             finish(pendingEnding ?? (stopRequested ? .cancelled : .completed), seenAt: endTime(live: live))
         }
@@ -1354,7 +1479,10 @@ struct HermesLostTurn: Equatable {
             turnsStarted += 1
             turnBase = nil
             activity.unseenTurnDidComplete()
-            if payload["status"].text == "error" { readFailedTurn() }
+            if payload["status"].text == "error" {
+                activity.turnDidComplete(payload)
+                readFailedTurn()
+            }
             return
         }
         let ending: TranscriptTurnRunOutcome.Ending
@@ -1364,7 +1492,8 @@ struct HermesLostTurn: Equatable {
         default: ending = .completed
         }
         if let reply = payload["text"].text, !reply.isEmpty, ending != .failed || payload["partial"].flag == true {
-            delegate?.hermesTurnDidComplete(reply: reply)
+            let remaining = rebuiltReplyRows.isEmpty ? reply : unsavedReply(reply, after: rebuiltReplyRows)
+            delegate?.hermesTurnDidComplete(reply: remaining)
         }
         activity.turnDidComplete(payload)
         completedFailed = ending == .failed
@@ -1437,6 +1566,11 @@ struct HermesLostTurn: Equatable {
             startLiveActivity()
             deviceAccess?.turnDidStart()
         }
+        if isCanonical, !running, let generation = snapshot["execution_generation"].integer,
+           let last = replayedFrames.last(where: { $0["type"].text == "message.complete" &&
+               $0["execution_generation"].integer == generation }), last["payload"]["status"].text == "error" {
+            activity.turnDidComplete(last["payload"])
+        }
         readOutcome(snapshot, in: history, followsTurn: continuing, endedTurnStartedAt: running ? nil : followedStart)
         if let restored { rebuild(restored, from: snapshot, running: running) }
     }
@@ -1448,7 +1582,7 @@ struct HermesLostTurn: Equatable {
             : savedPromptRowID(startedAt: inflight["started_at"].number ?? snapshot["turn_started_at"].number, in: rows)
         let endedPromptRowID = savedPromptRowID(startedAt: endedTurnStartedAt, in: rows)
         activity.readSnapshot(snapshot, promptRowID: promptRowID, followsTurn: followsTurn || endedPromptRowID != nil,
-                              followedPromptRowID: endedPromptRowID)
+                              followedPromptRowID: endedPromptRowID, canonicalRows: isCanonical ? rows.rows : nil)
         syncBotWorkSummary()
     }
 
@@ -1473,8 +1607,9 @@ struct HermesLostTurn: Equatable {
             guard let reply = try? await self?.engine.resume(attempt: attempt), let self,
                   attempt == self.engine.generation, turns == self.turnsStarted, self.engine.isCurrent(reply) else { return }
             var rows = self.history
-            if HermesTurnOutcome(inflight: reply["inflight"])?.offersRetry == true,
-               let fresh = try? await self.newestRows(attempt: attempt) {
+            let retryable = HermesTurnOutcome(inflight: reply["inflight"])?.offersRetry == true
+                || (self.isCanonical && self.activity.failure?.offersRetry == true)
+            if retryable, let fresh = try? await self.newestRows(attempt: attempt) {
                 rows.mergeNewest(fresh.rows, reachedStart: fresh.reachedStart)
             }
             guard attempt == self.engine.generation, turns == self.turnsStarted else { return }
@@ -1499,15 +1634,41 @@ struct HermesLostTurn: Equatable {
             promptIsSaved = Self.holdsPrompt(prompt, in: transcript.messages, startedAt: startedAt)
             if !promptIsSaved { transcript.live.append(prompt) }
         }
-        let reply = inflight["assistant"].text ?? ""
-        let unsaved = promptIsSaved ? Self.unsavedReply(reply, after: transcript.messages) : reply
+        var reply = inflight["assistant"].text ?? ""
+        streamPosition = nil
+        savedReplyRemainder = ""
+        if isCanonical, running, reply.isEmpty, let generation = snapshot["execution_generation"].integer {
+            let frames = replayedFrames.filter { $0["execution_generation"].integer == generation }
+            let turn = frames.last(where: { $0["type"].text == "message.start" })?["payload"]["turn_id"].text
+            if let turn { streamPosition = (turn, 0, 0) }
+            for frame in frames where frame["type"].text == "message.delta" {
+                if let turn, let id = frame["payload"]["turn_id"].text, id != turn { continue }
+                reply += newDelta(frame["payload"])
+            }
+            var cursor = engine.sequence
+            for frame in heldFrames {
+                guard let seq = frame["seq"].integer, seq > cursor else { continue }
+                guard seq == cursor + 1, frame["type"].text != "message.start", frame["type"].text != "message.complete" else { break }
+                cursor = seq
+                guard frame["execution_generation"].integer == generation, frame["type"].text == "message.delta" else { continue }
+                reply += newDelta(frame["payload"])
+                deltasInRebuild.insert(seq)
+            }
+            let pending = snapshot["pending"].list?.first { $0["status"].text == "started" &&
+                $0["execution_generation"].integer == generation }
+            let prompt = history.rows.last(where: HermesTranscriptProjection.isPrompt)
+            promptIsSaved = pending?["text"].text == nil || pending?["text"].text == prompt?["content"].text
+        }
+        rebuiltReplyRows = isCanonical && running && promptIsSaved ? transcript.messages : []
+        let unsaved = promptIsSaved ? unsavedReply(reply, after: transcript.messages) : reply
         let row = ChatMessage(role: "assistant", content: unsaved, timestamp: nil, messageId: "\(root)/live-\(UUID().uuidString)")
         if running {
             transcript.streamingReply = row
             transcript.runningTools = HermesTranscriptProjection.unansweredCalls(history.rows, since: startedAt)
         } else if !unsaved.allSatisfy(\.isWhitespace) { transcript.live.append(row) }
-        if !reply.isEmpty {
-            deltasInRebuild = Self.heldDeltas(heldFrames, after: engine.sequence, alreadyIn: reply, following: replayedReply)
+        if inflight["assistant"].text?.isEmpty == false {
+            deltasInRebuild = Self.heldDeltas(heldFrames, after: engine.sequence, alreadyIn: reply,
+                                              following: Self.replyText(replayedFrames))
         }
         transcript.anchorTrailingCards()
         if running { rebuiltRunningTurn = true }
@@ -1534,7 +1695,9 @@ struct HermesLostTurn: Equatable {
     private func newestRows(attempt: Int, through startedAt: Double? = nil) async throws -> (rows: [BotJSON], reachedStart: Bool) {
         var rows: [BotJSON] = []
         var reachesHistory = false
-        for _ in 0..<Self.newestPageLimit {
+        let pagesHeld = (history.rows.count + HermesREST.transcriptPageSize - 1) / HermesREST.transcriptPageSize
+        let limit = historyRewritten ? max(pagesHeld, Self.newestPageLimit) : Self.newestPageLimit
+        for _ in 0..<limit {
             let page: [BotJSON]
             do {
                 page = try await self.page(at: rows.count, attempt: attempt)
@@ -1548,7 +1711,7 @@ struct HermesLostTurn: Equatable {
                 page.contains { row in row["timestamp"].number.map { $0 < start } == true }
             } ?? true
             reachesHistory = reachesHistory || history.reaches(page)
-            if reachesHistory && reachedTurn { break }
+            if reachesHistory && reachedTurn && (!historyRewritten || rows.count >= history.rows.count) { break }
         }
         return (rows, false)
     }
@@ -1571,6 +1734,11 @@ struct HermesLostTurn: Equatable {
         do {
             let fresh = opensSettledChat ? try await openingRows(attempt: attempt)
                 : try await newestRows(attempt: attempt, through: startedAt)
+            if historyRewritten {
+                guard engine.connectionState == .recovering || isIdle else { return }
+                history = HermesTranscriptHistory()
+                historyRewritten = false
+            }
             history.mergeNewest(fresh.rows, reachedStart: fresh.reachedStart)
             historyRead = (attempt, turns)
             historyFailure = nil
@@ -1830,6 +1998,20 @@ struct HermesLostTurn: Equatable {
         return Set(matched)
     }
 
+    private func newDelta(_ payload: BotJSON) -> String {
+        guard let text = payload["text"].text, !text.isEmpty else { return "" }
+        guard let turn = payload["turn_id"].text, !turn.isEmpty, let segment = payload["segment"].integer,
+              let offset = payload["offset"].integer, offset >= 0, offset <= Int.max - text.utf16.count else { return text }
+        var overlap = 0
+        if let position = streamPosition, position.turn == turn {
+            guard segment >= position.segment else { return "" }
+            if segment == position.segment { overlap = max(0, position.end - offset) }
+        }
+        guard overlap < text.utf16.count else { return "" }
+        streamPosition = (turn, segment, offset + text.utf16.count)
+        return overlap == 0 ? text : (text as NSString).substring(from: overlap)
+    }
+
     private static func replyText(_ frames: [BotJSON]) -> String {
         let start = frames.lastIndex { $0["type"].text == "message.start" }.map { $0 + 1 } ?? frames.startIndex
         return frames[start...].reduce(into: "") { text, frame in
@@ -1837,13 +2019,27 @@ struct HermesLostTurn: Equatable {
         }
     }
 
-    private static func unsavedReply(_ reply: String, after messages: [ChatMessage]) -> String {
+    private func unsavedDelta(_ text: String) -> String {
+        guard !savedReplyRemainder.isEmpty, !text.isEmpty else { return text }
+        if savedReplyRemainder.hasPrefix(text) {
+            savedReplyRemainder.removeFirst(text.count)
+            return ""
+        }
+        defer { savedReplyRemainder = "" }
+        return text.hasPrefix(savedReplyRemainder) ? String(text.dropFirst(savedReplyRemainder.count)) : text
+    }
+
+    private func unsavedReply(_ reply: String, after messages: [ChatMessage]) -> String {
         guard let boundary = messages.lastIndex(where: TranscriptTurnClassifier.isTurnBoundary) else { return reply }
         var rest = Substring(reply)
         var consumed = false
         for message in messages[(boundary + 1)...] where message.role == "assistant" {
             let saved = (message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let remaining = rest.drop(while: \.isWhitespace)
+            if isCanonical, !remaining.isEmpty, saved.hasPrefix(remaining), saved.count > remaining.count {
+                savedReplyRemainder = String(saved.dropFirst(remaining.count))
+                return ""
+            }
             guard !saved.isEmpty, remaining.hasPrefix(saved) else { break }
             rest = remaining.dropFirst(saved.count)
             consumed = true
@@ -2000,7 +2196,7 @@ extension HermesChatTurnCoordinator: HermesConversationOwner {
         settings.disconnect()
         activity.delegatedWork.disconnect()
         activity.processes.disconnect()
-        heldFrames = []; deltasInRebuild = []; replayedReply = ""
+        heldFrames = []; deltasInRebuild = []; replayedFrames = []
     }
 
     func conversationWillReplay(newRuntime: Bool, newEpoch: Bool) {
@@ -2012,12 +2208,13 @@ extension HermesChatTurnCoordinator: HermesConversationOwner {
     func conversationDidReplay(_ reply: BotJSON, frames: [BotJSON]) {
         requests.didReplay(reply, frames: frames)
         defer { requests.willReadSnapshot() }
-        let lostFrames = engine.replayWasReset || needsRebuild
+        if frames.contains(where: Self.rewritesHistory) { historyDidChange(live: false) }
+        let lostFrames = engine.replayWasReset || needsRebuild || historyRewritten
         sideTasks.didReplay(frames, lostFrames: lostFrames)
         if lostFrames { activity.dropNotice() }
         guard !lostFrames else {
             frames.forEach { hostNotices.receive($0, live: false); endDeferredPick(on: $0) }
-            replayedReply = Self.replyText(frames)
+            replayedFrames = frames
             return
         }
         frames.forEach { apply($0) }
@@ -2025,7 +2222,9 @@ extension HermesChatTurnCoordinator: HermesConversationOwner {
 
     func conversationDidReadSnapshot(_ snapshot: BotJSON, runtime: String, attempt: Int) async throws {
         guard engine.isCurrent(snapshot) else { throw BotFailure.unsupported }
-        if engine.replayWasReset || needsRebuild {
+        let needsFailedPrompt = isCanonical && activity.failure?.offersRetry == true && snapshot["running"].flag == false
+        if engine.replayWasReset || needsRebuild || historyRewritten || needsFailedPrompt {
+            needsRebuild = true
             if compactionPending { history = HermesTranscriptHistory() }
             let running = snapshot["running"].flag ?? snapshot["info"]["running"].flag ?? false
             let startedAt = running ? (snapshot["turn_started_at"].number ?? snapshot["inflight"]["started_at"].number) : nil
@@ -2042,7 +2241,7 @@ extension HermesChatTurnCoordinator: HermesConversationOwner {
     }
 
     func conversationDidConnect(runtime: String, attempt: Int) async throws {
-        heldFrames = []; deltasInRebuild = []; replayedReply = ""
+        heldFrames = []; deltasInRebuild = []; replayedFrames = []
         needsSignIn = false
         delegate?.hermesConnectionDidChange(failure: nil, unserved: nil, mayRetry: true)
         delegate?.hermesChainTipDidResolve()
@@ -2052,7 +2251,8 @@ extension HermesChatTurnCoordinator: HermesConversationOwner {
         sideTasks.didConnect(runtime: runtime, attempt: attempt)
         Task { [settings] in await settings.connect(runtime: runtime, attempt: attempt) }
         Task { [slashCommands] in await slashCommands.connect(runtime: runtime, attempt: attempt) }
-        let context = HermesDelegatedWork.Context(connectionID: engine.connection.id, runtime: runtime, generation: attempt)
+        let context = HermesDelegatedWork.Context(connectionID: engine.connection.id, profile: engine.target.profile,
+                                                  runtime: runtime, generation: attempt)
         Task { [weak self] in
             guard let self, self.engine.generation == attempt, self.engine.connectionState == .connected else { return }
             await self.activity.delegatedWork.connect(context)

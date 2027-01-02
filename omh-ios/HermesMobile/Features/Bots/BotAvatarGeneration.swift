@@ -102,7 +102,7 @@ enum BotAvatarGeneration {
                     _ = try? await transport.mutateStoredSession(profile: profile, key: stored ?? runtime, .delete)
                     return
                 }
-                _ = try? await transport.call(.sessionClose(runtime: runtime), validateDispatch: nil)
+                _ = try? await transport.call(.sessionClose(profile: profile, runtime: runtime), validateDispatch: nil)
                 guard let stored else { return }
                 for attempt in 1...deleteAttempts {
                     if (try? await transport.call(.sessionDelete(profile: profile, storedKey: stored), validateDispatch: nil)) != nil { return }
@@ -111,7 +111,7 @@ enum BotAvatarGeneration {
             }
         }
         guard !waiter.isFinished else { return try await waiter.answer(within: answerDeadline) }
-        let accepted = try await transport.call(.promptBtw(sessionID: runtime, text: prompt), validateDispatch: validateDispatch)
+        let accepted = try await transport.call(.promptBtw(profile: profile, sessionID: runtime, text: prompt), validateDispatch: validateDispatch)
         guard let task = accepted["task_id"].text else { throw BotFailure.unsupported }
         waiter.expect(task)
         return try await waiter.answer(within: answerDeadline)

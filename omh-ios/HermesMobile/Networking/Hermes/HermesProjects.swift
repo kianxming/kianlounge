@@ -39,19 +39,22 @@ enum HermesFolderCompletion {
     }
 
     static func completes(_ word: String) -> Bool {
-        (word.hasPrefix("/") || word.hasPrefix("~/")) && !word.contains(where: \.isNewline)
+        HostPath.isAnchored(word) && !word.contains(where: \.isNewline)
     }
 
     static func suggestions(from reply: BotJSON, typed word: String) -> Suggestions {
-        guard let slash = word.lastIndex(of: "/") else { return Suggestions() }
-        let parent = word[...slash]
+        guard let slash = HostPath.lastSeparator(in: word) else { return Suggestions() }
+        let windows = HostPath.isDrive(word)
+        let parent = String(word[...slash])
         let showsHidden = word[word.index(after: slash)...].hasPrefix(".")
         let items = reply["items"].list ?? []
         let folders: [String] = items.compactMap { item in
             guard item["meta"].text == "dir", var name = item["display"].text ?? item["text"].text else { return nil }
-            while name.hasSuffix("/") { name.removeLast() }
-            guard !name.isEmpty, !name.contains("/"), showsHidden || !name.hasPrefix(".") else { return nil }
-            return parent + name + "/"
+            while name.hasSuffix("/") || (windows && name.hasSuffix("\\")) { name.removeLast() }
+            guard !name.isEmpty, !name.contains("/"), name != ".", name != "..",
+                  !windows || (!name.contains("\\") && !name.contains(":")),
+                  showsHidden || !name.hasPrefix(".") else { return nil }
+            return parent + name + String(word[slash])
         }
         return Suggestions(folders: folders, needsMoreTyping: folders.isEmpty && items.count >= hostListingLimit)
     }

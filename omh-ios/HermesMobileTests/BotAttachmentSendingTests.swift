@@ -30,6 +30,22 @@ import UIKit
         XCTAssertEqual(jpeg.mime, "image/jpeg")
     }
 
+    func testAnimatedGIFRetainsBothFramesAndMIMEThroughUpload() throws {
+        let gif = try XCTUnwrap(Data(base64Encoded:
+            "R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH5BAAKAAAALAAAAAACAAIAAAgGAAEIBBAQACH5BAEKAAEALAAAAAACAAIAgQAA/wAAAAAAAAAAAAgGAAEIBBAQADs="))
+        for path in [#"C:\내 작업\움직이는 그림.GIF"#, "/내 작업/움직이는 그림.GIF"] {
+            let prepared = try BotAttachmentUpload.prepare(data: gif, filename: path)
+            XCTAssertEqual(prepared.name, "움직이는 그림.GIF")
+            XCTAssertTrue(prepared.image)
+            XCTAssertEqual(prepared.mime, "image/gif")
+            let request = try BotAttachmentUpload.request(data: prepared.data, filename: prepared.name, profile: "default",
+                                                          base: URL(string: "https://bot.example")!)
+            let body = try XCTUnwrap(apiTestBodyData(from: request))
+            let payload = try JSONDecoder().decode([String: String].self, from: body)
+            XCTAssertEqual(payload["data_url"], "data:image/gif;base64," + gif.base64EncodedString())
+        }
+    }
+
     func testAnyFileTypeIsPreparedAsItIs() throws {
         let tool = try BotAttachmentUpload.prepare(data: Data([1]), filename: "tool.exe")
         XCTAssertEqual(tool.data, Data([1]))

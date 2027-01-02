@@ -55,7 +55,7 @@ struct TranscriptMediaReference: Equatable, Identifiable {
             let name = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? String(localized: "Image") : name
         case .localPath:
-            let name = URL(fileURLWithPath: trimmed).lastPathComponent
+            let name = HostPath.name(trimmed)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? trimmed : name
         }
@@ -118,7 +118,7 @@ struct TranscriptMediaReference: Equatable, Identifiable {
     var exportFileExtension: String? {
         let url = switch source {
         case let .remoteURL(url): url
-        case let .localPath(path): URL(fileURLWithPath: path)
+        case let .localPath(path): URL(fileURLWithPath: HostPath.name(path))
         }
         let fileExtension = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return fileExtension.isEmpty ? nil : fileExtension
@@ -148,7 +148,8 @@ enum TranscriptMediaSegmentCache {
     static func segments(in markdown: String, workspaceRoot: String?, resolvesBarePaths: Bool = false,
                          isStreaming: Bool) -> [TranscriptMediaSegment] {
         func parse() -> [TranscriptMediaSegment] {
-            TranscriptMediaParser.segments(in: markdown, workspaceRoot: workspaceRoot, resolvesBarePaths: resolvesBarePaths)
+            TranscriptMediaParser.segments(in: markdown, workspaceRoot: workspaceRoot,
+                                           resolvesBarePaths: resolvesBarePaths, isStreaming: isStreaming)
         }
         guard !isStreaming else { return parse() }
         return cache.value(for: key(markdown, workspaceRoot, resolvesBarePaths), compute: parse)
@@ -169,7 +170,7 @@ enum TranscriptMediaSegmentCache {
 
 enum TranscriptMediaParser {
     static func segments(in markdown: String, workspaceRoot: String? = nil,
-                         resolvesBarePaths: Bool = false) -> [TranscriptMediaSegment] {
+                         resolvesBarePaths: Bool = false, isStreaming: Bool = false) -> [TranscriptMediaSegment] {
         guard !markdown.isEmpty else { return [] }
         guard mayContainMedia(markdown) else {
             return [.text(markdown)]
@@ -178,7 +179,16 @@ enum TranscriptMediaParser {
         var segments = SegmentBuilder()
         for line in MarkdownCodeScanner.lines(in: markdown) {
             if !line.isFenced, mayContainMedia(line.text) {
-                appendMediaSegments(in: line.text, to: &segments, workspaceRoot: workspaceRoot, resolvesBarePaths: resolvesBarePaths)
+                var text = line.text
+                var partial = ""
+                if isStreaming, let start = text.suffix(mediaMarker.count - 1).lastIndex(of: "M"),
+                   mediaMarker.hasPrefix(text[start...]), text[..<start].contains(mediaMarker),
+                   !hasDeliverableExtension(text[...]) {
+                    partial = String(text[start...])
+                    text.removeSubrange(start...)
+                }
+                appendMediaSegments(in: text, to: &segments, workspaceRoot: workspaceRoot, resolvesBarePaths: resolvesBarePaths)
+                segments.appendText(partial)
             } else {
                 segments.appendText(line.text)
             }
@@ -231,14 +241,27 @@ enum TranscriptMediaParser {
               !inlineCodeRanges.contains(where: { $0.contains(cursor) }) else { return nil }
 
         if rest.hasPrefix(markdownImageMarker) {
-            guard let image = markdownImage(in: line, from: cursor),
+            guard let image = markdownImage(in: line, from: cursor, workspaceRoot: workspaceRoot),
                   let reference = markdownImageReference(for: image, workspaceRoot: workspaceRoot,
                                                          resolvesBarePaths: resolvesBarePaths) else { return nil }
             return (reference, image.end)
         }
         if rest.hasPrefix(mediaMarker) {
-            return mediaToken(in: line, markerStart: cursor, from: line.index(cursor, offsetBy: mediaMarker.count))
-                .map { (TranscriptMediaReference(rawReference: String(line[$0.path])), $0.end) }
+            let afterMarker = line.index(cursor, offsetBy: mediaMarker.count)
+            var start = afterMarker
+            while start < line.endIndex, line[start] == " " || line[start] == "\t" {
+                start = line.index(after: start)
+            }
+            guard start < line.endIndex, line[start] != "`",
+                  let token = mediaToken(in: line, markerStart: cursor, from: start) else { return nil }
+            let raw = String(line[token.path])
+            if raw.lowercased().hasPrefix("file:") {
+                guard let url = URL(string: raw), let path = HostPath.filePath(url) else { return nil }
+                return (TranscriptMediaReference(rawReference: path), token.end)
+            }
+            guard HostPath.isLocal(raw, windows: HostPath.isDrive(workspaceRoot ?? "")),
+                  start == afterMarker || isMediaPathAnchored(line[token.path]) else { return nil }
+            return (TranscriptMediaReference(rawReference: raw), token.end)
         }
         guard isBareFileURLStart(cursor, in: line) else { return nil }
         if rest.hasPrefix(previewDirectiveMarker) {
@@ -247,8 +270,9 @@ enum TranscriptMediaParser {
         }
         return referenceRange(
             in: line, markerStart: cursor, from: line.index(cursor, offsetBy: fileURLMarker.count), syntax: .fileURL
-        ).map {
-            let path = normalizedLocalPath(fromFileURL: String(line[cursor..<$0.upperBound]))
+        ).flatMap {
+            guard let url = URL(string: String(line[cursor..<$0.upperBound])),
+                  let path = HostPath.filePath(url) else { return nil }
             return (TranscriptMediaReference(rawReference: path), $0.upperBound)
         }
     }
@@ -259,7 +283,7 @@ enum TranscriptMediaParser {
         let end: String.Index
     }
 
-    private static func markdownImage(in line: String, from start: String.Index) -> MarkdownImage? {
+    private static func markdownImage(in line: String, from start: String.Index, workspaceRoot: String?) -> MarkdownImage? {
         guard let altOpen = line.index(start, offsetBy: line[start] == "!" ? 1 : 0, limitedBy: line.endIndex),
               altOpen < line.endIndex,
               let altEnd = balancedEnd(in: line, after: altOpen, open: "[", close: "]")
@@ -267,20 +291,25 @@ enum TranscriptMediaParser {
 
         let openParenthesis = line.index(after: altEnd)
         guard openParenthesis < line.endIndex, line[openParenthesis] == "(" else { return nil }
+        let bodyStart = line.index(after: openParenthesis)
+        let bodyText = line[bodyStart...].drop(while: \.isWhitespace)
+        let path = bodyText.first == "<" ? bodyText.dropFirst() : bodyText
+        let windows = HostPath.isDrive(path) || (HostPath.isDrive(workspaceRoot ?? "") && !path.hasPrefix("/"))
         guard let closeParenthesis = balancedEnd(
             in: line,
             after: openParenthesis,
             open: "(",
-            close: ")"
+            close: ")",
+            escapes: !windows
         ) else { return nil }
 
-        let body = String(line[line.index(after: openParenthesis)..<closeParenthesis])
+        let body = String(line[bodyStart..<closeParenthesis])
         guard let destination = destination(inLinkBody: body) else { return nil }
 
         return MarkdownImage(
             alt: String(line[line.index(after: altOpen)..<altEnd])
                 .trimmingCharacters(in: .whitespacesAndNewlines),
-            destination: destination,
+            destination: windows ? destination : unescaped(destination),
             end: line.index(after: closeParenthesis)
         )
     }
@@ -289,14 +318,15 @@ enum TranscriptMediaParser {
         in line: String,
         after openIndex: String.Index,
         open: Character,
-        close: Character
+        close: Character,
+        escapes: Bool = true
     ) -> String.Index? {
         var depth = 1
         var index = line.index(after: openIndex)
 
         while index < line.endIndex {
             switch line[index] {
-            case "\\":
+            case "\\" where escapes:
                 index = line.index(after: index)
             case open:
                 depth += 1
@@ -320,15 +350,16 @@ enum TranscriptMediaParser {
 
         if trimmed.hasPrefix("<") {
             guard let close = trimmed.firstIndex(of: ">") else { return nil }
-            return unescaped(String(trimmed[trimmed.index(after: trimmed.startIndex)..<close]))
+            return String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
         }
 
-        guard let space = trimmed.firstIndex(where: \.isWhitespace) else { return unescaped(trimmed) }
-        return unescaped(String(trimmed[..<space]))
+        guard let space = trimmed.firstIndex(where: \.isWhitespace) else { return trimmed }
+        return String(trimmed[..<space])
     }
 
     private static func unescaped(_ destination: String) -> String {
-        guard destination.contains("\\") else { return destination }
+        guard destination.contains("\\"), !destination.hasPrefix("\\"),
+              !destination.hasPrefix(".\\"), !destination.hasPrefix("..\\") else { return destination }
 
         var result = ""
         var isEscaped = false
@@ -443,7 +474,7 @@ enum TranscriptMediaParser {
               let file = match.output.double ?? match.output.single
         else { return nil }
 
-        let path = isLocalPathAnchored(file)
+        let path = HostPath.isAnchored(file)
             ? String(file)
             : FileReference.absoluteMediaPath(String(file), workspaceRoot: workspaceRoot, resolvesBarePaths: true)
         guard let path else { return nil }
@@ -479,7 +510,7 @@ enum TranscriptMediaParser {
     ) -> Range<String.Index>? {
         guard bare.upperBound < line.endIndex,
               line[bare.upperBound].isWhitespace,
-              isLocalPathAnchored(line[bare]),
+              HostPath.isAnchored(line[bare]),
               !hasDeliverableExtension(line[bare])
         else { return nil }
 
@@ -519,14 +550,10 @@ enum TranscriptMediaParser {
         return deliverableExtensions.contains(path[path.index(after: dot)...].lowercased())
     }
 
-    private static func isLocalPathAnchored(_ path: Substring) -> Bool {
-        let isWindowsPath = path.first?.isLetter == true
-            && (path.dropFirst().hasPrefix(":/") || path.dropFirst().hasPrefix(":\\"))
-        return isWindowsPath || path.hasPrefix("/") || path.hasPrefix("~/")
-    }
-
     private static func isMediaPathAnchored(_ path: Substring) -> Bool {
-        isLocalPathAnchored(path) || path.hasPrefix("http://") || path.hasPrefix("https://")
+        if HostPath.isAnchored(path) { return true }
+        guard let url = URL(string: String(path)), let scheme = url.scheme?.lowercased() else { return false }
+        return (scheme == "http" || scheme == "https") && url.host?.isEmpty == false
     }
 
     private static func referenceRange(
@@ -539,6 +566,7 @@ enum TranscriptMediaParser {
 
         var end = start
         while end < line.endIndex, !isReferenceTerminator(line[end], syntax: syntax) {
+            if syntax == .mediaToken, line[end] == "M", line[end...].hasPrefix(mediaMarker) { break }
             end = line.index(after: end)
         }
 
@@ -598,39 +626,27 @@ enum TranscriptMediaParser {
         index == line.startIndex || line[line.index(before: index)].isWhitespace
     }
 
-    private static func normalizedLocalPath(fromFileURL rawURL: String) -> String {
-        if let components = URLComponents(string: rawURL) {
-            let encodedPath = components.percentEncodedPath
-            if !encodedPath.isEmpty {
-                return encodedPath.removingPercentEncoding ?? encodedPath
-            }
-        }
-
-        let schemeStripped = String(rawURL.dropFirst(fileURLMarker.count))
-        return schemeStripped.removingPercentEncoding ?? schemeStripped
-    }
-
     private static func codeWrappedMediaReference(in span: Substring) -> String? {
         let content = span.dropFirst().dropLast()
         guard content.hasPrefix("MEDIA:") else { return nil }
 
-        let reference = content.dropFirst("MEDIA:".count)
+        let reference = content.dropFirst("MEDIA:".count).drop(while: { $0 == " " || $0 == "\t" })
         guard !reference.contains(where: \.isWhitespace), isMediaPathAnchored(reference) else { return nil }
         return String(reference)
     }
 
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?"]
     private static let fileURLTerminators: Set<Character> = ["<", ">", "\"", "'"]
-    private static let mediaPathQuotes: Set<Character> = ["\"", "'", "`"]
+    private static let mediaPathQuotes: Set<Character> = ["\"", "'"]
     private static let spacedPathTerminators: Set<Character> = [
         "`", "\"", "'", "*", "_", ",", ";", ":", ")", "]", "}", "[",
         "（", "）", "〈", "〉", "《", "》", "：", "，", "。", "；", "！", "？", "、",
         "\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}", "【", "】"
     ]
     private static let deliverableExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg",
-        "mp4", "mov", "avi", "mkv", "webm", "3gp",
-        "mp3", "m2a", "wav", "ogg", "opus", "m4a", "flac",
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "ico", "svg",
+        "mp4", "m4v", "mov", "avi", "mkv", "webm", "3gp",
+        "mp3", "aac", "caf", "m2a", "wav", "ogg", "opus", "m4a", "flac",
         "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub",
         "xlsx", "xls", "ods", "csv", "tsv", "json", "xml", "yaml", "yml",
         "kmz", "kml", "geojson", "gpx",

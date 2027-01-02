@@ -22,6 +22,21 @@ import Observation
         XCTAssertEqual(ranked.filter { $0.name == "context" }.count, 1)
     }
 
+    func testSuggestionsHideOnlyExplicitlyRefusedHostCommandsAndTheirAliases() {
+        let names = ["/worktree", "/model", "/context", "/hello"]
+        let refused: BotJSON = .object(["slash_exec": .bool(false)])
+        let catalog = HermesSlashCatalog(.object([
+            "pairs": .array(names.map { .array([.string($0)]) }),
+            "canon": .object(["/worktree": .string("/worktree"), "/wt": .string("/worktree"),
+                              "/model": .string("/model"), "/context": .string("/context"), "/hello": .string("/hello")]),
+            "commands": .object(["/worktree": refused, "/model": refused, "/context": .object(["slash_exec": .bool(true)])])
+        ]))
+
+        XCTAssertEqual(catalog.commands.compactMap(\.name), ["model", "context", "hello"])
+        XCTAssertEqual(catalog.hostArgumentNames, ["context", "hello"])
+        XCTAssertEqual(catalog.command(named: "wt"), "worktree")
+    }
+
     func testAStaleCatalogReplyIsDropped() async throws {
         let chat = await openChat(catalog: false)
         let slash = chat.turn.slashCommands

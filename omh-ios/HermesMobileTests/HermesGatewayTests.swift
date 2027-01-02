@@ -64,7 +64,7 @@ import XCTest
         let sent = expectation(description: "both calls on the wire")
         sent.expectedFulfillmentCount = 2
         socket.withholdReply = { _ in sent.fulfill(); return true }
-        let prompt = Task { try await chat.call(.promptSubmit(sessionID: "runtime", text: "hello")) }
+        let prompt = Task { try await chat.call(.promptSubmit(sessionID: "runtime", text: "hello", fence: .init(profile: "default", generation: nil))) }
         let roster = Task { try await inbox.call(.profilesList(includeSessions: true)) }
         await fulfillment(of: [sent], timeout: 2)
 
@@ -378,7 +378,7 @@ import XCTest
         let first = try XCTUnwrap(sockets.first)
         let sent = expectation(description: "stop on the wire")
         first.withholdReply = { _ in sent.fulfill(); return true }
-        let stop = Task { try await chat.call(.sessionInterrupt(sessionID: "runtime")) }
+        let stop = Task { try await chat.call(.sessionInterrupt(sessionID: "runtime", fence: .init(profile: "default", generation: nil))) }
         await fulfillment(of: [sent], timeout: 2)
 
         first.cancel()
@@ -490,8 +490,8 @@ import XCTest
         let sent = expectation(description: "three calls on the wire")
         sent.expectedFulfillmentCount = 3
         socket.withholdReply = { _ in sent.fulfill(); return true }
-        let prompt = Task { try await chat.call(.promptSubmit(sessionID: "runtime", text: "hello")) }
-        let workers = Task { try await chat.call(.subagentList(sessionID: "runtime")) }
+        let prompt = Task { try await chat.call(.promptSubmit(sessionID: "runtime", text: "hello", fence: .init(profile: "default", generation: nil))) }
+        let workers = Task { try await chat.call(.subagentList(profile: "default", sessionID: "runtime")) }
         let roster = Task { try await inbox.call(.profilesList(includeSessions: false)) }
         await fulfillment(of: [sent], timeout: 2)
 

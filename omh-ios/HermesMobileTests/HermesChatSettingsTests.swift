@@ -271,6 +271,24 @@ import Observation
         assertNeverWritesHostDefaults(chat)
     }
 
+    func testSlashModelComparesWithTheLatestSessionModelAndProvider() async {
+        let chat = await openChat(canonical: true)
+        chat.turn.settings.apply(info: .object(["model": .string("claude-sonnet"), "provider": .string("other")]), idle: true)
+        XCTAssertEqual(chat.model.selectedModelProviderID, "other")
+        chat.turn.settings.apply(info: .object(["model": .string("hermes-4-70b"), "provider": .string("nous")]), idle: true)
+        XCTAssertEqual(chat.model.selectedModelID, "hermes-4-70b")
+        XCTAssertEqual(chat.model.selectedModelProviderID, "nous")
+        _ = await chat.model.executeSlashCommand(Self.command("model"), args: "hermes-4-70b")
+        XCTAssertTrue(chat.writes("session.mutate").isEmpty)
+
+        chat.host.next("session.mutate", .init(result: .object(["operation": .string("model"), "model": .string("claude-sonnet"),
+                                                                 "provider": .string("anthropic"), "revision": .number(3)])))
+        let result = await chat.model.executeSlashCommand(Self.command("model"), args: "claude-sonnet")
+        XCTAssertEqual(result, .executed(message: nil))
+        XCTAssertEqual(chat.writes("session.mutate").first?["payload"]?["model"], .string("claude-sonnet"))
+        XCTAssertEqual(chat.model.selectedModelProviderID, "anthropic")
+    }
+
     func testSlashModelUsesTheSamePick() async {
         let chat = await openChat()
         chat.host.always("config.set", .init(result: Self.modelReply()))

@@ -8,7 +8,8 @@ final class SessionNavigationStateTests: XCTestCase {
     func testAHermesRowOpensItsOwnIDInItsProfile() {
         let row = HermesSessionRow(id: "tip", profile: "research", lineageRootID: "root").summary(in: "default")
 
-        XCTAssertEqual(row.id, "root")
+        XCTAssertEqual(row.hermes?.lineageRoot, "root")
+        XCTAssertNotEqual(row.id, HermesSessionRow(id: "tip", lineageRootID: "root").summary(in: "default").id)
         XCTAssertEqual(row.hermesTarget(listedIn: "default"), .session(profile: "research", key: "tip"))
         XCTAssertEqual(HermesSessionRow(id: "plain").summary(in: "default").hermesTarget(listedIn: "default"),
                        .session(profile: "default", key: "plain"))

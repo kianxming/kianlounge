@@ -39,6 +39,13 @@ struct ChatDraft: Equatable, Sendable {
     var quotes: [ComposerQuote] = []
     var attachments: [ChatDraftAttachment] = []
     var settings: ChatDraftSettings?
+    struct Submission: Codable, Equatable, Sendable {
+        let id: String
+        let text: String
+        let attachments: [UUID]
+    }
+
+    var pendingSubmission: Submission?
     var botSubmissionUncertain = false
     var lastUsedAt: Date?
     var sharedImportIDs: Set<String> = []
@@ -52,7 +59,7 @@ struct ChatDraft: Equatable, Sendable {
 
     var isEmpty: Bool {
         text.isEmpty && quotes.isEmpty && attachments.isEmpty && (settings?.isEmpty ?? true) && !botSubmissionUncertain
-            && waitingSend == nil
+            && waitingSend == nil && pendingSubmission == nil
     }
 }
 
@@ -163,6 +170,7 @@ actor ChatDraftFilePersistence: ChatDraftPersisting {
         var connectionID: UUID?
         var profile: String?
         var cwd: String?
+        var pendingSubmission: ChatDraft.Submission?
         var botSubmissionUncertain: Bool?
         var sharedImportIDs: [String]?
         var textOrigin: String?
@@ -179,7 +187,7 @@ actor ChatDraftFilePersistence: ChatDraftPersisting {
             case quotes
             case attachments
             case settings, connectionID, profile, cwd, botSubmissionUncertain, lastUsedAt, sharedImportIDs, textOrigin
-            case waitingSendText, waitingSendCreatedAt
+            case waitingSendText, waitingSendCreatedAt, pendingSubmission
         }
 
         init(key: ChatDraftKey, draft: ChatDraft) {
@@ -204,6 +212,7 @@ actor ChatDraftFilePersistence: ChatDraftPersisting {
                 sessionID = nil
             }
             lastUsedAt = draft.lastUsedAt
+            pendingSubmission = draft.pendingSubmission
             botSubmissionUncertain = draft.botSubmissionUncertain
             text = draft.text
             quotes = draft.quotes.map { Lossy(QuoteRecord(id: $0.id, text: $0.text)) }
@@ -224,6 +233,7 @@ actor ChatDraftFilePersistence: ChatDraftPersisting {
             connectionID = try? container.decodeIfPresent(UUID.self, forKey: .connectionID)
             profile = try? container.decodeIfPresent(String.self, forKey: .profile)
             cwd = (try? container.decodeIfPresent(String.self, forKey: .cwd)) ?? nil
+            pendingSubmission = try? container.decodeIfPresent(ChatDraft.Submission.self, forKey: .pendingSubmission)
             botSubmissionUncertain = (try? container.decodeIfPresent(Bool.self, forKey: .botSubmissionUncertain))
                 ?? (["bot", "hermesSession"].contains(context) && container.contains(.botSubmissionUncertain))
             text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? nil
@@ -274,6 +284,7 @@ actor ChatDraftFilePersistence: ChatDraftPersisting {
                 quotes: (quotes ?? []).compactMap(\.value).map { ComposerQuote(id: $0.id, text: $0.text) },
                 attachments: (attachments ?? []).compactMap(\.value),
                 settings: settings,
+                pendingSubmission: pendingSubmission,
                 botSubmissionUncertain: ["bot", "hermesSession"].contains(context) && (botSubmissionUncertain ?? false),
                 lastUsedAt: lastUsedAt,
                 sharedImportIDs: Set(sharedImportIDs ?? []),
@@ -416,6 +427,10 @@ final class ChatDraftStore {
 
     func setDraft(_ text: String, for key: ChatDraftKey) {
         updateDraft(for: key) { $0.text = text }
+    }
+
+    func setPendingSubmission(_ submission: ChatDraft.Submission?, for key: ChatDraftKey) {
+        updateDraft(for: key) { $0.pendingSubmission = submission }
     }
 
     func setBotSubmissionUncertain(_ uncertain: Bool, for key: ChatDraftKey) {
@@ -709,6 +724,7 @@ final class ChatDraftStore {
         guard var moved = drafts[source] else { return .nothingToMove }
         moved.settings = nil
         moved.botSubmissionUncertain = false
+        moved.pendingSubmission = nil
         guard !moved.isEmpty else { return .nothingToMove }
         func holdsMoved(_ key: ChatDraftKey) -> Bool { drafts[key].map { Self.sameContent($0, moved) } ?? false }
 

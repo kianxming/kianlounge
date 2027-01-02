@@ -141,6 +141,13 @@ import Foundation
     }
 
     nonisolated static func rowPath(_ path: String, folder: String, root: String) -> String? {
+        if HostPath.isDrive(root) {
+            guard let repository = HostPath.Absolute(root),
+                  let target = HostPath.Absolute(path, relativeTo: HostPath.Absolute(folder)),
+                  let relative = target.relative(to: repository), !relative.isEmpty else { return nil }
+            return relative
+        }
+        guard !HostPath.isDrive(path) else { return nil }
         let target = canonicalAlias(components(path.hasPrefix("/") ? path : folder + "/" + path))
         let rootParts = canonicalAlias(components(root))
         let folderParts = canonicalAlias(components(folder))

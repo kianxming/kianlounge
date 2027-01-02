@@ -792,7 +792,8 @@ import XCTest
         let server = URL(string: "https://hermes.example")!
         let open: BotJSON = .object(["auth_required": .bool(false), "auth_providers": .array([]),
                                      "auth_flows": .array([]), "version": .string("0.21.6")])
-        for (saved, status) in [(openRecord, nil), (openRecord, HermesBrowserSignInTests.browserStatus), (record, open)] {
+        let browser = HermesBrowserSignInTests.browserStatus
+        for (saved, status) in [(openRecord, nil), (openRecord, browser), (record, open), (record, browser)] {
             HermesHostFixture.reset()
             let connections = HermesConnections(configuration: {
                 HermesHostFixture.configuration { request in

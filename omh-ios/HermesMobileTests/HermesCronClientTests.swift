@@ -245,7 +245,8 @@ import XCTest
             case "/api/cron/delivery-targets":
                 return .json(200, .object(["targets": .array([
                     .object(["id": .string("local"), "name": .string("Local (save only)"), "home_target_set": .bool(true)]),
-                    .object(["id": .string("telegram"), "name": .string("Telegram"), "home_target_set": .bool(false)])
+                    .object(["id": .string("telegram"), "name": .string("Telegram"), "home_target_set": .bool(false)]),
+                    .object(["id": .string("discord"), "name": .string("Discord")])
                 ])]))
             case "/api/skills":
                 return .json(200, .array([
@@ -261,11 +262,20 @@ import XCTest
         await loader.loadDeliveryOptions()
         await loader.loadSkills()
 
-        XCTAssertEqual(loader.deliveryOptions, [CronDeliveryOption(value: "local", label: "Local (save only)"),
-                                                CronDeliveryOption(value: "telegram", label: "Telegram")])
+        let picker = try XCTUnwrap(CronDeliverPicker.options(serverOptions: loader.deliveryOptions, currentValue: "local"))
+        XCTAssertEqual(picker.filter(\.isDisabled).map(\.value), ["telegram"])
+        XCTAssertEqual(picker.filter { !$0.isDisabled }.map(\.value), ["local", "discord"])
+        let saved = try XCTUnwrap(CronDeliverPicker.options(serverOptions: loader.deliveryOptions, currentValue: "telegram"))
+        XCTAssertEqual(saved.filter { $0.value == "telegram" }.map(\.isDisabled), [true])
         XCTAssertEqual(loader.skills.compactMap(\.name), ["arxiv"])
         let reads = HermesHostFixture.requests.filter { $0.url?.path == "/api/cron/delivery-targets" || $0.url?.path == "/api/skills" }
         XCTAssertEqual(reads.map { $0.url?.query }, ["profile=research", "profile=research"])
+    }
+
+    func testChangingProfilesKeepsTheNamedBotChatAndExplicitChannel() {
+        var draft = CronJobEditorDraft(deliver: "bot-chat:research,bot-chat:gone,discord:123")
+        draft.keepChoices(madeBefore: draft, offeredTargets: ["local", "bot-chat:research", "discord"], offeredSkills: nil)
+        XCTAssertEqual(draft.deliver, "bot-chat:research,discord:123")
     }
 
     func testAPickedProfileKeepsOnlyTheChoicesItOffers() {

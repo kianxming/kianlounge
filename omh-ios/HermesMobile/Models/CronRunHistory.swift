@@ -131,7 +131,7 @@ struct CronRunDetailResponse: Decodable, Equatable {
 }
 
 enum CronRunOutcome: Equatable {
-    case running, completed
+    case running, completed, deliveryFailed
     case failed(String?)
     case stopped(String?)
     case missed(String?)

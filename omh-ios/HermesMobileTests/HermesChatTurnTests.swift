@@ -866,6 +866,34 @@ import SwiftUI
         XCTAssertTrue(chat.model.queuedPromptMessages.isEmpty)
     }
 
+    func testOnlyManualRetriesOfTheSameUnconfirmedDraftReuseItsSubmissionID() async throws {
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(), canonical: true)
+        chat.host.always("prompt.submit", .init(result: .object([:])))
+        chat.host.next("prompt.submit", .init(result: .object([:])))
+        chat.host.next("prompt.submit", .init(error: 4001, message: "admission_conflict"))
+        for text in ["First", "First", "First", "Edited"] {
+            let sent = await chat.model.sendMessage(text)
+            XCTAssertFalse(sent)
+            await chat.turn.activate()
+            await chat.model.submissionMarkRelease?.value
+        }
+        let attempts = chat.writes("prompt.submit").compactMap { $0["submission_id"]?.text }
+        XCTAssertEqual(attempts.count, 4)
+        XCTAssertEqual(Set(attempts.prefix(3)).count, 1)
+        XCTAssertNotEqual(attempts.first, attempts.last)
+
+        serveHistory([userRow("Edited"), assistantRow("Done", id: 2)])
+        chat.host.always("prompt.submit", .init(result: .object(["status": .string("terminal"),
+                                                                 "admission_id": .string("already-done")])))
+        let confirmed = await chat.model.sendMessage("Edited")
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(chat.writes("prompt.submit").last?["submission_id"]?.text, attempts.last)
+        XCTAssertNil(chat.model.activeStreamID)
+        XCTAssertEqual(chat.model.messages.compactMap(\.content), ["Edited", "Done"])
+        _ = await chat.model.sendMessage("Edited")
+        XCTAssertNotEqual(chat.writes("prompt.submit").last?["submission_id"]?.text, attempts.last)
+    }
+
     func testACanonicalReceiptForTheRunningOrABlockedAdmissionShowsNoPhantomTurn() async throws {
         var receipt = try XCTUnwrap(try canonical("canonical-receipts")["idle"].fields)
         receipt["admission_id"] = .string("a1")
@@ -988,6 +1016,36 @@ import SwiftUI
         chat.host.next("session.interrupt", .init(result: .object(["execution_state": .string("running")])))
         _ = await chat.model.cancelActiveStream()
         XCTAssertEqual(Set(chat.writes("prompt.cancel").compactMap { $0["admission_id"]?.text }), ["a2", "a3"])
+    }
+
+    func testStopBeforeStartCancelsOnlyTheAcknowledgedAdmission() async {
+        let snapshot = canonicalSnapshot().replacing("queue_held", with: .bool(false))
+        let chat = await openChat(runtime: "tip", snapshot: snapshot, canonical: true)
+        chat.host.always("prompt.submit", .init(result: admission("mine", "queued", "Check")))
+        _ = await chat.model.sendMessage("Check")
+        XCTAssertNotNil(chat.model.activeStreamID)
+        chat.host.always("prompt.cancel", .init(result: admission("mine", "terminal", "Check"), before: [
+            canonicalEvent(1, "session.info", ["running": .bool(false), "pending": .array([])], admission: "mine", generation: nil)
+        ]))
+        chat.host.always("session.interrupt", .init(result: .object([:])))
+        let stopped = await chat.model.cancelActiveStream()
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(chat.writes("prompt.cancel").first?["admission_id"]?.text, "mine")
+        XCTAssertTrue(chat.writes("session.interrupt").isEmpty)
+        XCTAssertNil(chat.model.activeStreamID)
+        XCTAssertTrue(chat.model.messages.isEmpty)
+    }
+
+    func testRemoteStopBeforeStartLeavesThePromptOnlyInTheHeldQueue() async {
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(), canonical: true)
+        let pending = admission("mine", "queued", "Check")
+        chat.host.always("prompt.submit", .init(result: pending))
+        _ = await chat.model.sendMessage("Check")
+        chat.receive(event(1, "session.info", ["running": .bool(false), "queue_held": .bool(true),
+                                               "pending": .array([pending])], runtime: "tip"))
+        XCTAssertNil(chat.model.activeStreamID)
+        XCTAssertTrue(chat.model.messages.isEmpty)
+        XCTAssertEqual(chat.model.queuedPromptMessages.compactMap(\.content), ["Check"])
     }
 
     func testStopOnAHostThatHoldsTheQueueHoldsItAndALaterSendWaitsBehindIt() async {
@@ -1122,10 +1180,64 @@ import SwiftUI
         XCTAssertEqual(sent["expected_generation"], .number(1))
     }
 
+    func testRemoteHistoryChangesReplaceRowsAndKeepTheDraftAndReadingOffset() async throws {
+        let drafts = ChatDraftStore(persistence: BotMemoryDrafts(), debounceDuration: .seconds(60))
+        let first = userRow("First")
+        let chat = await openChat(runtime: "tip", drafts: drafts, history: [first, userRow("Second", id: 2)],
+                                  snapshot: canonicalSnapshot(), canonical: true)
+        let key = try XCTUnwrap(chat.model.hermesDraftKey)
+        drafts.setDraft("Unsent", for: key)
+        let offset = chat.model.messagesOffset
+        serveHistory([first])
+        let changed = expectation(description: "rewound rows")
+        withObservationTracking { _ = chat.model.messages } onChange: { changed.fulfill() }
+        chat.receive(event(1, "session.updated", ["operation": .string("rewind"), "revision": .number(3)], runtime: "tip"))
+        await fulfillment(of: [changed], timeout: 3)
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1])
+        XCTAssertEqual(chat.model.messagesOffset, offset)
+
+        for (seq, operation) in [(2, "compress"), (3, "reset")] {
+            chat.model.suspendStreamForBackground()
+            let rows = seq == 2 ? [userRow("Summary", id: 3)] : []
+            serveHistory(rows)
+            let update = event(seq, "session.updated", ["operation": .string(operation)], runtime: "tip")
+            chat.host.always("session.events.since", .init(result: BotFixtureWire.replay(latest: seq, events: [update])))
+            await chat.model.reconnectStreamIfNeeded()
+            XCTAssertEqual(chat.model.messages.compactMap(\.rowID), seq == 2 ? [3] : [])
+        }
+        let draft = await drafts.draft(for: key)
+        XCTAssertEqual(draft?.text, "Unsent")
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+    }
+
+    func testUndoUsesTheVisibleTurnAndItsFreshFencesWhenTheHistoryCacheLags() async throws {
+        let first = [userRow("First"), assistantRow("One", id: 2)]
+        let rows = first + [userRow("Second", id: 3), assistantRow("Two", id: 4)]
+        let chat = await openChat(runtime: "tip", history: first, snapshot: canonicalSnapshot(), canonical: true)
+        let visible = HermesTranscriptProjection.project(rows, root: "tip")
+        chat.model.hermesReplaceTranscript(.init(messages: visible.messages, toolCallGroups: [], reasoningGroups: []))
+        let snapshot = canonicalSnapshot(generation: 3).replacing("revision", with: .number(7))
+            .replacing("messages", with: .array(rows.map { $0.replacing("row_id", with: $0["id"]) }))
+        chat.host.always("session.resume", .init(result: snapshot))
+        chat.host.always("session.mutate", .init(result: .object(["rewound_count": .number(2)])))
+        try await chat.turn.undo()
+        let sent = try XCTUnwrap(chat.writes("session.mutate").first)
+        XCTAssertEqual(sent["payload"]?["target_message_id"].integer, 3)
+        XCTAssertEqual(sent["expected_revision"]?.integer, 7)
+        XCTAssertEqual(sent["expected_generation"]?.integer, 3)
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1, 2])
+    }
+
     func testALostCanonicalUndoIsSentAgainIdentical() async throws {
         let chat = await openChat(runtime: "tip", history: [userRow("First", id: 1), assistantRow("One", id: 2),
                                                              userRow("Second", id: 3), assistantRow("Two", id: 4)],
                                   snapshot: canonicalSnapshot(), rpcDeadline: .milliseconds(300), canonical: true)
+        var snapshot = canonicalSnapshot().fields ?? [:]
+        snapshot["messages"] = .array([
+            .object(["role": .string("user"), "content": .string("Second"), "row_id": .number(3)]),
+            .object(["role": .string("assistant"), "content": .string("Two"), "row_id": .number(4)])
+        ])
+        chat.host.always("session.resume", .init(result: .object(snapshot)))
         chat.host.withhold("session.mutate")
         do { try await chat.turn.undo(); XCTFail("The undo's answer was lost") } catch {}
 
@@ -1449,7 +1561,7 @@ import SwiftUI
         XCTAssertFalse(chat.model.filePathSearch.isLoading)
         XCTAssertEqual(chat.model.fileChipPaths, [])
         XCTAssertEqual(chat.turn.engine.connectionState, .connected)
-        let reply = try await chat.turn.engine.request(.subagentList(sessionID: "runtime"), attempt: chat.turn.engine.generation)
+        let reply = try await chat.turn.engine.request(.subagentList(profile: chat.turn.engine.target.profile, sessionID: "runtime"), attempt: chat.turn.engine.generation)
         XCTAssertEqual(reply["subagents"].list, [])
         XCTAssertEqual(chat.writes("session.resume").count, resumes, "the chat never reattached")
     }
@@ -1513,6 +1625,38 @@ import SwiftUI
         chat.host.always("session.resume", .init(result: resume(running: true)))
         await chat.model.reconnectStreamIfNeeded()
         XCTAssertNil(chat.turn.screenUse, "a replayed call is history, not the bot at work now")
+    }
+
+    func testColdCanonicalReplayKeepsOnlyUnsavedCurrentGenerationDeltasOnce() async {
+        func delta(_ seq: Int, _ text: String, offset: Int) -> BotJSON {
+            canonicalEvent(seq, "message.delta", ["text": .string(text), "turn_id": .string("t"),
+                                                  "segment": .number(0), "offset": .number(Double(offset))],
+                           admission: "current", generation: 2)
+        }
+        let replay = BotFixtureWire.replay(latest: 4, events: [
+            canonicalEvent(1, "message.delta", ["text": .string("old")], admission: "old", generation: 1),
+            delta(2, "Saved", offset: 0), delta(3, "🍎", offset: 5), delta(4, "🍎", offset: 5)
+        ])
+        let chat = await openChat(runtime: "tip", history: [userRow("Question"), assistantRow("Saved", id: 2)],
+                                  snapshot: canonicalSnapshot(running: true, generation: 2), canonical: true, replay: replay)
+        XCTAssertEqual(chat.model.messages.compactMap(\.content), ["Question", "Saved", "🍎"])
+        chat.receive(delta(5, "🍎", offset: 5))
+        chat.receive(delta(6, "🍎", offset: 7))
+        chat.model.flushPendingStreamingContent()
+        XCTAssertEqual(chat.model.messages.compactMap(\.content), ["Question", "Saved", "🍎🍎"])
+    }
+
+    func testReplayAndLiveDeltasCanSplitInsideAnAlreadySavedReply() async {
+        let replay = BotFixtureWire.replay(latest: 1, events: [
+            canonicalEvent(1, "message.delta", ["text": .string("Hello")], admission: "current", generation: 1)
+        ])
+        let chat = await openChat(runtime: "tip", history: [userRow("Question"), assistantRow("Hello world", id: 2)],
+                                  snapshot: canonicalSnapshot(running: true), canonical: true, replay: replay)
+        chat.receive(canonicalEvent(2, "message.delta", ["text": .string(" world!")], admission: "current", generation: 1))
+        chat.model.flushPendingStreamingContent()
+        chat.receive(canonicalEvent(3, "message.complete", ["status": .string("complete"), "text": .string("Hello world!")],
+                                    admission: "current", generation: 1))
+        XCTAssertEqual(chat.model.messages.compactMap(\.content), ["Question", "Hello world", "!"])
     }
 
     func testReattachContinuesFromTheReplayWithoutDuplicatingOrResending() async {
@@ -1836,6 +1980,46 @@ import SwiftUI
                                  showsQueuedPrompt: false))
     }
 
+    func testLiveCanonicalFailureSurvivesAnIdleResumeWithoutInflight() async {
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(), canonical: true)
+        serveHistory([userRow("Run it", id: 7)])
+        chat.receive(canonicalEvent(1, "message.start", admission: "failed", generation: 1))
+        chat.receive(canonicalEvent(2, "message.complete", [
+            "status": .string("error"), "error_surface": .object(["code": .string("timeout"), "retryable": .bool(true)]),
+            "persisted_turn": .object(["user_row_id": .number(7)])
+        ], admission: "failed", generation: 1))
+        chat.receive(canonicalEvent(3, "session.info", ["running": .bool(false)], admission: "failed", generation: 1))
+        let loaded = expectation(description: "saved prompt available for retry")
+        withObservationTracking { _ = chat.turn.activity.retryTarget } onChange: { loaded.fulfill() }
+        await fulfillment(of: [loaded], timeout: 3)
+        XCTAssertEqual(chat.turn.activity.failure?.surface?.code, "timeout")
+        XCTAssertEqual(chat.turn.activity.retryTarget?.text, "Run it")
+        await reattach(chat, canonicalSnapshot(), latest: 3)
+        XCTAssertEqual(chat.turn.activity.retryTarget?.rowID, 7)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+    }
+
+    func testCanonicalFailureWithoutInflightUsesOnlyTheFailedSavedPrompt() async {
+        let raw = "Summarize\n\n@file:/a/notes.txt"
+        let failure = canonicalEvent(1, "message.complete", [
+            "status": .string("error"), "text": .string("Too many requests"),
+            "error_surface": .object(["code": .string("rate_limit"), "retryable": .bool(true)]),
+            "persisted_turn": .object(["user_row_id": .number(7)])
+        ], admission: "failed", generation: 1)
+        let replay = BotFixtureWire.replay(latest: 1, events: [failure])
+        let chat = await openChat(runtime: "tip", history: [userRow(raw, id: 7)], snapshot: canonicalSnapshot(),
+                                  canonical: true, replay: replay)
+        XCTAssertEqual(chat.turn.activity.failure?.surface?.code, "rate_limit")
+        XCTAssertEqual(chat.turn.activity.retryTarget?.text, raw)
+        XCTAssertEqual(chat.turn.activity.retryTarget?.rowID, 7)
+        XCTAssertTrue(chat.model.mayRetryHermesTurn)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+
+        let newer = await openChat(runtime: "tip", history: [userRow(raw, id: 7), userRow("Later", id: 8)],
+                                   snapshot: canonicalSnapshot(), canonical: true, replay: replay)
+        XCTAssertNil(newer.turn.activity.retryTarget)
+    }
+
     func testAFailedTurnShowsItsOutcomeAndNeverRetriesOnItsOwn() async throws {
         let chat = await openChat()
         let activity = chat.turn.activity
@@ -2012,7 +2196,7 @@ import SwiftUI
         chat.host.always("process.list", .init(error: -32601))
         await model.refresh()
         let reads = chat.writes("process.list").count
-        await model.connect(.init(connectionID: owner.connectionID, runtime: "runtime-2", generation: owner.generation + 1))
+        await model.connect(.init(connectionID: owner.connectionID, profile: owner.profile, runtime: "runtime-2", generation: owner.generation + 1))
         XCTAssertEqual(chat.writes("process.list").count, reads)
         XCTAssertNil(model.runningCount)
         XCTAssertNil(model.errorMessage)

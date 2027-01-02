@@ -104,6 +104,7 @@ struct HermesDelegationCompletion: Identifiable, Equatable, Sendable {
 
     struct Context: Equatable, Sendable {
         let connectionID: UUID
+        let profile: String
         let runtime: String
         let generation: Int
     }
@@ -229,7 +230,7 @@ struct HermesDelegationCompletion: Identifiable, Equatable, Sendable {
         tail = nil
         errorMessage = nil
         do {
-            let reply = try await wire.call(.subagentTail(sessionID: owner.runtime, subagentID: worker.subagentID)) { [weak self] in
+            let reply = try await wire.call(.subagentTail(profile: owner.profile, sessionID: owner.runtime, subagentID: worker.subagentID)) { [weak self] in
                 guard let self, self.owns(owner), self.current(worker.identity) != nil else { throw BotFailure.stale }
             }
             guard owns(owner), tailRequestID == requestID, current(worker.identity) != nil else { return }
@@ -275,7 +276,7 @@ struct HermesDelegationCompletion: Identifiable, Equatable, Sendable {
                 errorMessage = String(localized: "This worker is no longer active.")
                 return
             }
-            let reply = try await wire.call(.subagentInterrupt(sessionID: action.context.runtime,
+            let reply = try await wire.call(.subagentInterrupt(profile: action.context.profile, sessionID: action.context.runtime,
                                                                subagentID: action.worker.subagentID)) { [weak self] in
                 guard let self, self.owns(action.context),
                       self.interruptingWorker == action.worker,
@@ -318,7 +319,7 @@ struct HermesDelegationCompletion: Identifiable, Equatable, Sendable {
         steeredWorker = nil
         errorMessage = nil
         do {
-            let reply = try await wire.call(.subagentSteer(sessionID: action.context.runtime, subagentID: identity.subagentID,
+            let reply = try await wire.call(.subagentSteer(profile: action.context.profile, sessionID: action.context.runtime, subagentID: identity.subagentID,
                                                            text: text)) { [weak self] in
                 guard let self, self.owns(action.context), self.steeringWorker == identity,
                       self.current(identity) != nil else { throw BotFailure.stale }
@@ -346,7 +347,7 @@ struct HermesDelegationCompletion: Identifiable, Equatable, Sendable {
 
     private func fetchWorkers(_ owner: Context) async throws -> [HermesDelegatedWorker] {
         guard owns(owner) else { throw BotFailure.stale }
-        let reply = try await wire.call(.subagentList(sessionID: owner.runtime)) { [weak self] in
+        let reply = try await wire.call(.subagentList(profile: owner.profile, sessionID: owner.runtime)) { [weak self] in
             guard let self, self.owns(owner) else { throw BotFailure.stale }
         }
         guard owns(owner), let rows = reply["subagents"].list else { throw BotFailure.unsupported }

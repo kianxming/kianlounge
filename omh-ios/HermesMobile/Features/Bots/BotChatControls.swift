@@ -37,6 +37,7 @@ import Observation
     private(set) var catalog = HermesModelCatalog(.null)
     private(set) var effort: String?
     private(set) var fast: Bool?
+    private(set) var activeModel: ModelCatalogOption?
     private(set) var pendingModel: ModelCatalogOption?
     @ObservationIgnored var onPickedModelActive: ((ModelCatalogOption, ModelCatalogOption?, Set<PresetField>) -> Void)?
     private(set) var modelPickRevision = 0
@@ -64,12 +65,12 @@ import Observation
     var isVerifyingModel: Bool { acceptedPick != nil }
 
     var showsFast: Bool {
-        guard fast != nil, let active = catalog.active else { return false }
+        guard fast != nil, let active = activeModel else { return false }
         return fast == true || catalog.capabilities[active.favoriteKey]?["fast"].flag != false
     }
 
     var supportsEffort: Bool {
-        guard let active = catalog.active else { return false }
+        guard let active = activeModel else { return false }
         return catalog.capabilities[active.favoriteKey]?["reasoning"].flag != false
     }
     private var unavailable: Set<String> { refused.union(wire?.unavailableMethods ?? []) }
@@ -87,7 +88,7 @@ import Observation
             acceptedPick = nil
         }
         lastContext = context
-        catalog = HermesModelCatalog(.null); effort = nil; fast = nil
+        catalog = HermesModelCatalog(.null); activeModel = nil; effort = nil; fast = nil
         self.context = context; self.wire = wire; self.mutate = mutate
         await reload()
         if self.context == context, let held = heldConfirmation {
@@ -114,12 +115,16 @@ import Observation
     func snapshot(_ info: BotJSON) {
         effort = info["reasoning_effort"].text
         fast = info["fast"].flag
-        if let pendingModel, let reported = info["model"].text, reported != pendingModel.id {
+        if let pendingModel, let reported = info["model"].text, !reported.isEmpty,
+           !pendingModel.matchesSelection(modelID: reported, providerID: info["provider"].text) {
             self.pendingModel = nil
         }
     }
 
     func reportedModel(_ model: String, provider: String?) {
+        if activeModel?.matchesSelection(modelID: model, providerID: provider) != true {
+            activeModel = ModelCatalogOption(id: model, displayName: model, providerID: provider)
+        }
         guard let pick = acceptedPick,
               pick.verification == .superseded || !pick.model.matchesSelection(modelID: model, providerID: provider) else { return }
         acceptedPick?.verification = .superseded
@@ -146,6 +151,7 @@ import Observation
         guard let owner = context, let wire else { return }
         readRevision += 1
         let revision = readRevision
+        let modelAtStart = activeModel
         isLoading = true
         defer {
             if context == owner && revision == readRevision { isLoading = false }
@@ -159,6 +165,7 @@ import Observation
             guard result["providers"].list != nil else { throw BotFailure.unsupported }
             catalogError = nil
             catalog = HermesModelCatalog(result)
+            if activeModel == modelAtStart { activeModel = catalog.active }
             if let pendingModel, catalog.active?.matchesSelection(modelID: pendingModel.id, providerID: pendingModel.providerID) == true {
                 self.pendingModel = nil
             }
@@ -217,7 +224,7 @@ import Observation
 
     func prepare(_ change: Change) -> Action? {
         guard let context, allowed(change) else { return nil }
-        return Action(context: context, change: change, expectedModel: catalog.active)
+        return Action(context: context, change: change, expectedModel: activeModel)
     }
 
     func prepareSetting(_ change: Change) async -> Action? {
@@ -252,7 +259,7 @@ import Observation
               let token = payload["confirm"].text, !token.isEmpty, payload["payload"]["model"].text == option.id
         else { return }
         dropDeferredPick()
-        confirmation = Confirmation(action: Action(context: context, change: .model(option), expectedModel: catalog.active),
+        confirmation = Confirmation(action: Action(context: context, change: .model(option), expectedModel: activeModel),
                                     message: payload["confirm_message"].text ?? String(localized: "Confirm this model change?"),
                                     token: token)
     }
@@ -264,7 +271,7 @@ import Observation
         var canonicalModel: HermesCall.SessionMutation.Operation?
         switch action.change {
         case .model(let option):
-            guard action.expectedModel == catalog.active else {
+            guard action.expectedModel == activeModel else {
                 changeError = BotFailure.stale.localizedDescription; return
             }
             guard let value = HermesModelCatalog.sessionModelValue(option) else {
@@ -289,7 +296,7 @@ import Observation
             let check: () throws -> Void = { [weak self] in
                 guard let self, self.context == action.context, self.activeAction == action.id,
                       !Task.isCancelled else { throw BotFailure.stale }
-                if case .configSet = call, self.catalog.active != action.expectedModel { throw BotFailure.stale }
+                if case .configSet = call, self.activeModel != action.expectedModel { throw BotFailure.stale }
                 dispatched = true
                 self.consumed.insert(action.id)
             }

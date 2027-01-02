@@ -59,8 +59,11 @@ import SwiftUI
                         .padding(16)
                     }
                     .disabled(creator.hasStarted)
-                    if !creator.draft.sharesCredentials {
-                        Text("The bot starts with no API keys. Add them in Hermes Desktop before it can answer.")
+                    if creator.isDuplicate {
+                        Text("Hermes copies the original bot’s API keys when you duplicate it. To avoid copying keys, create a new bot instead.")
+                            .font(AppFont.footnote()).foregroundStyle(.appSecondary).padding(.horizontal, 12).padding(.top, 7)
+                    } else if !creator.draft.sharesCredentials {
+                        Text("Hermes won’t copy API keys, but this bot can still use accounts signed in on this server.")
                             .font(AppFont.footnote()).foregroundStyle(.appSecondary).padding(.horizontal, 12).padding(.top, 7)
                     }
 

@@ -1359,7 +1359,7 @@ struct SessionListRowsSection: View {
         if let error, !(error is BotFailure), CacheFallbackPolicy.shouldUseCache(for: error) {
             return (
                 String(localized: "Cannot reach server"),
-                String(localized: "Check that your Mac is awake and cloudflared is running.")
+                String(localized: "Check that your computer is awake and connected to the network.")
             )
         }
 
@@ -1380,7 +1380,7 @@ struct SessionInteractiveRow: View {
     var searchText: String = ""
 
     var body: some View {
-        let isSelected = selectedSessionID.map { $0 == session.sessionId || $0 == session.hermes?.lineageRoot } ?? false
+        let isSelected = selectedSessionID.map { $0 == session.storedRowID || $0 == session.id } ?? false
         Button {
             actions.open(session)
         } label: {

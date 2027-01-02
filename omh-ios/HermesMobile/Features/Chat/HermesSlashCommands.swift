@@ -15,15 +15,18 @@ struct HermesSlashCatalog: Equatable {
         for (key, target) in reply["canon"].fields ?? [:] {
             guard let alias = Self.name(key), let name = Self.name(target.text) else { continue }
             canonical[alias.lowercased()] = name
+            if SlashCommandCatalog.hermesCommand(named: alias) == nil, SlashCommandCatalog.hermesCommand(named: name) == nil {
+                let metadata = reply["commands"]
+                guard (metadata[key]["slash_exec"].flag ?? metadata["/\(name)"]["slash_exec"].flag) != false else { continue }
+                hostArgumentNames.insert(alias.lowercased())
+            }
             if alias.lowercased() != name.lowercased() { aliases[name.lowercased(), default: []].append(alias) }
         }
-        hostArgumentNames = Set(canonical.compactMap { alias, name in
-            [alias, name.lowercased()].contains { SlashCommandCatalog.hermesCommand(named: $0) != nil } ? nil : alias
-        })
         var seen = Set<String>()
         for row in reply["pairs"].list ?? [] {
             guard let cells = row.list, let name = Self.name(cells.first?.text),
                   canonical[name.lowercased()]?.lowercased() == name.lowercased(),
+                  hostArgumentNames.contains(name.lowercased()) || SlashCommandCatalog.hermesCommand(named: name) != nil,
                   seen.insert(name.lowercased()).inserted else { continue }
             commands.append(AgentCommand(name: name, description: cells.dropFirst().first?.text,
                                          aliases: aliases[name.lowercased()]?.sorted()))
@@ -256,7 +259,7 @@ struct HermesSlashCompletion: Equatable {
 
     func connect(runtime: String, attempt: Int) async {
         guard engine.generation == attempt, engine.connectionState == .connected,
-              let reply = try? await engine.request(.commandsCatalog(sessionID: runtime), attempt: attempt)
+              let reply = try? await engine.request(.commandsCatalog(profile: engine.target.profile, sessionID: runtime), attempt: attempt)
         else { return }
         catalog = HermesSlashCatalog(reply)
     }
@@ -273,7 +276,7 @@ struct HermesSlashCompletion: Equatable {
     }
 
     func run(_ line: String) async throws -> HermesSlashReply {
-        let reply = try await write { .slashExec(sessionID: $0, command: line) }
+        let reply = try await write { .slashExec(profile: engine.target.profile, sessionID: $0, command: line) }
         guard let parsed = HermesSlashReply(reply, typed: line) else { throw BotFailure.unsupported }
         return parsed
     }
@@ -281,12 +284,12 @@ struct HermesSlashCompletion: Equatable {
     func rename(_ title: String) async throws -> String {
         let reply = engine.wire.speaksCanonicalProtocol
             ? try await mutate(.rename(title))
-            : try await write { .sessionRename(runtime: $0, title: title) }
+            : try await write { .sessionRename(profile: engine.target.profile, runtime: $0, title: title) }
         return reply["title"].text.flatMap { $0.isEmpty ? nil : $0 } ?? title
     }
 
     func expand(_ skill: SkillSlashSuggestion, argument: String, typed: String) async throws -> HermesSlashReply {
-        let reply = try await write { .commandDispatch(name: skill.name, argument: argument, sessionID: $0) }
+        let reply = try await write { .commandDispatch(profile: engine.target.profile, name: skill.name, argument: argument, sessionID: $0) }
         guard reply["type"].text == "skill", let parsed = HermesSlashReply(reply, typed: typed) else {
             throw BotFailure.unsupported
         }
@@ -294,17 +297,17 @@ struct HermesSlashCompletion: Equatable {
     }
 
     func checkpoints() async throws -> [HermesCheckpoint]? {
-        HermesCheckpoint.list(try await write(reattachesOn: Self.isGoneRuntime) { .rollbackList(runtime: $0) })
+        HermesCheckpoint.list(try await write(reattachesOn: Self.isGoneRuntime) { .rollbackList(profile: engine.target.profile, runtime: $0) })
     }
 
     func checkpointDiff(_ hash: String) async throws -> (stat: String, diff: String) {
-        let reply = try await write(reattachesOn: Self.isGoneRuntime) { .rollbackDiff(runtime: $0, hash: hash) }
+        let reply = try await write(reattachesOn: Self.isGoneRuntime) { .rollbackDiff(profile: engine.target.profile, runtime: $0, hash: hash) }
         return (reply["stat"].text ?? "", reply["diff"].text ?? "")
     }
 
     func restoreCheckpoint(_ hash: String, filePath: String?) async throws -> HermesRollbackOutcome {
         HermesRollbackOutcome(try await write(reattachesOn: Self.isGoneRuntime) {
-            .rollbackRestore(runtime: $0, hash: hash, filePath: filePath)
+            .rollbackRestore(profile: engine.target.profile, runtime: $0, hash: hash, filePath: filePath)
         })
     }
 
@@ -350,7 +353,7 @@ struct HermesSlashCompletion: Equatable {
         }
         if let completion, !completion.applies(to: text) { self.completion = nil }
         do { try await Task.sleep(for: completionDelay) } catch { return }
-        let reply = try? await engine.request(.completeSlash(text: text, sessionID: runtime), attempt: engine.generation)
+        let reply = try? await engine.request(.completeSlash(profile: engine.target.profile, text: text, sessionID: runtime), attempt: engine.generation)
         guard revision == completionRevision, !Task.isCancelled else { return }
         let items = (reply?["items"].list ?? []).compactMap { item -> HermesSlashCompletion.Item? in
             guard let value = item["text"].text, !value.isEmpty else { return nil }

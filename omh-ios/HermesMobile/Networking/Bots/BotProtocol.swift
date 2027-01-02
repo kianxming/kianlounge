@@ -219,6 +219,11 @@ extension HermesAttemptRecord.Outcome {
     }
 }
 
+enum BotRequestResponse: Sendable {
+    case result(BotJSON)
+    case notShown
+}
+
 @MainActor protocol BotTransport: AnyObject {
     var replayEpoch: String? { get }
     var speaksCanonicalProtocol: Bool { get }
@@ -230,7 +235,7 @@ extension HermesAttemptRecord.Outcome {
     var onDisconnect: ((Error) -> Void)? { get set }
     func connect() async throws
     func call(_ call: HermesCall, validateDispatch: (() throws -> Void)?) async throws -> BotJSON
-    func respond(toRequest id: String, result: BotJSON, validateDispatch: (() throws -> Void)?) async throws
+    func respond(toRequest id: String, response: BotRequestResponse, validateDispatch: (() throws -> Void)?) async throws
     func uploadImage(data: Data, filename: String, context: BotArtifactContext) async throws -> BotUploadedImage
     func artifactData(path: String, context: BotArtifactContext, limit: Int?) async throws -> Data
     func mediaFile(path: String, context: BotArtifactContext,

@@ -44,7 +44,7 @@ enum BotAttachmentUpload {
     static let maximumTotalBytes = 100 * 1024 * 1024
 
     static func prepare(data: Data, filename: String) throws -> (data: Data, name: String, mime: String, image: Bool) {
-        let name = URL(fileURLWithPath: filename).lastPathComponent
+        let name = HostPath.name(filename)
         let type = UTType(filenameExtension: URL(fileURLWithPath: name).pathExtension) ?? .data
         if type.conforms(to: .image), let source = CGImageSourceCreateWithData(data as CFData, nil),
            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -52,6 +52,10 @@ enum BotAttachmentUpload {
                kCGImageSourceCreateThumbnailWithTransform: true,
                kCGImageSourceThumbnailMaxPixelSize: 4096
            ] as CFDictionary) {
+            if type.preferredMIMEType == "image/gif", CGImageSourceGetType(source) as String? == type.identifier {
+                guard data.count <= maximumFileBytes else { throw BotAttachmentFailure.limit }
+                return (data, name, "image/gif", true)
+            }
             let alpha = image.alphaInfo
             let hasAlpha = alpha == .first || alpha == .last || alpha == .premultipliedFirst
                 || alpha == .premultipliedLast || alpha == .alphaOnly
@@ -82,7 +86,11 @@ enum BotAttachmentUpload {
     }
 
     static func encodedMime(_ filename: String) -> String {
-        URL(fileURLWithPath: filename).pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg"
+        switch URL(fileURLWithPath: filename).pathExtension.lowercased() {
+        case "png": return "image/png"
+        case "gif": return "image/gif"
+        default: return "image/jpeg"
+        }
     }
 
     static func send(_ request: URLRequest, on session: URLSession) async throws -> BotUploadedImage {
@@ -102,23 +110,19 @@ enum BotAttachmentUpload {
         return BotUploadedImage(path: path, mime: mime)
     }
 
-    static func fileAttach(data: Data, runtime: String, filename: String, mime: String) async -> HermesCall {
-        .fileAttach(sessionID: runtime, name: UUID().uuidString + "-" + filename,
+    static func fileAttach(data: Data, profile: String, runtime: String, filename: String, mime: String) async -> HermesCall {
+        .fileAttach(profile: profile, sessionID: runtime, name: UUID().uuidString + "-" + filename,
                     dataURL: "data:" + mime + ";base64," + data.base64EncodedString())
     }
 
     static func verifiedPath(_ value: String?) throws -> String {
-        guard let value, isHostAbsolute(value), !value.contains("\n"), !value.contains("\r"),
+        guard let value, HostPath.isAbsolute(value), !value.contains("\n"), !value.contains("\r"),
               !value.contains("\0") else { throw BotFailure.unsupported }
         return value
     }
 
-    static func isHostAbsolute(_ path: String) -> Bool {
-        path.hasPrefix("/") || path.prefixMatch(of: /[A-Za-z]:[\\\/]/) != nil
-    }
-
     static func imageReference(path: String) -> String {
-        let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+        let name = HostPath.name(path)
         return "[The user attached an image: \(name)]\n"
             + "[Examine it with the vision_analyze tool using image_url: \(path)]"
     }

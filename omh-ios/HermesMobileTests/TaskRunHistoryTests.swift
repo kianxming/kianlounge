@@ -338,6 +338,35 @@ final class TaskRunHistoryTests: APIClientTestCase {
     }
 
     @MainActor
+    func testHermesHistoryKeepsEachExecutionsOutcomeAfterANewerSuccess() async throws {
+        let viewModel = try hermesViewModel(["last_status": .string("ok")]) { request in
+            request.url?.path == "/api/cron/jobs/a1/runs" ? .json(200, HermesRunFixture.runs([
+                HermesRunFixture.run("newest", started: 500, ended: 510, [
+                    "title": .string("FAILED · old title"), "execution_outcome": .object(["status": .string("completed")])
+                ]),
+                HermesRunFixture.run("failure", started: 400, ended: 410, [
+                    "execution_outcome": .object(["status": .string("failed")])
+                ]),
+                HermesRunFixture.run("undelivered", started: 300, ended: 310, [
+                    "execution_outcome": .object(["status": .string("completed"), "delivery_outcome": .string("failed")])
+                ]),
+                HermesRunFixture.run("stopped", started: 200, ended: 210, [
+                    "title": .string("CANCELLED · stopped by user"), "execution_outcome": .object(["status": .string("cancelled")])
+                ]),
+                HermesRunFixture.run("missed", started: 100, ended: 110, [
+                    "execution_outcome": .object(["status": .string("missed")])
+                ])
+            ])) : nil
+        }
+
+        await viewModel.loadHistory()
+
+        XCTAssertEqual(viewModel.runs.map(viewModel.outcome), [
+            .completed, .failed(nil), .deliveryFailed, .stopped("stopped by user"), .missed(nil)
+        ])
+    }
+
+    @MainActor
     func testHermesRunTitlesTheHostLabelledReadAsTheirOutcome() async throws {
         let titled = { (id: String, started: Double, title: String) in
             HermesRunFixture.run(id, started: started, ended: started + 30, ["title": .string(title)])

@@ -153,7 +153,11 @@ struct ChatOutputsView: View {
         return Button { open(item) } label: {
             layout {
                 if item.reference.isRasterImageCandidate {
-                    ChatOutputThumbnail(reference: item.reference, chat: chat, namespace: namespace)
+                    let key = TranscriptMediaImageCacheKey(
+                        namespace: namespace, reference: item.reference, originID: item.toolRenderID ?? item.anchorID
+                    )
+                    ChatOutputThumbnail(reference: item.reference, chat: chat, key: key)
+                        .id(key)
                         .frame(maxHeight: 210)
                         .frame(width: tiled ? nil : 108)
                         .padding(.trailing, tiled ? 8 : 0)
@@ -293,13 +297,12 @@ private extension ChatOutputs.Item {
 private struct ChatOutputThumbnail: View {
     let reference: TranscriptMediaReference
     let chat: ChatViewModel
-    let namespace: String
+    let key: TranscriptMediaImageCacheKey
 
     @State private var admitted: TranscriptMediaImageCacheKey?
     @State private var image: UIImage?
 
     var body: some View {
-        let key = TranscriptMediaImageCacheKey(namespace: namespace, reference: reference)
         let generation = chat.attachmentLoadKey
         Color(.appFillTertiary)
             .aspectRatio(1.6, contentMode: .fit)
@@ -316,10 +319,10 @@ private struct ChatOutputThumbnail: View {
             .task(id: TranscriptMediaLoadID(key: admitted, attach: generation)) {
                 guard admitted == key, image == nil, let generation else { return }
                 let loaded = await TranscriptImageCache.shared.image(forKey: key.cacheKey, generation: generation) {
-                    try await chat.transcriptMediaThumbnail(for: reference, expectedHermesNamespace: namespace)
+                    try await chat.transcriptMediaThumbnail(for: reference, expectedHermesNamespace: key.namespace)
                 }
                 guard !Task.isCancelled, chat.attachmentLoadKey == generation,
-                      chat.hermesAttachmentCacheNamespace == namespace else { return }
+                      chat.hermesAttachmentCacheNamespace == key.namespace else { return }
                 image = loaded
             }
     }

@@ -149,7 +149,7 @@ extension MessageAttachment {
         let footer = text.firstRange(of: /(?:^|\n)--- (?:Context Warnings|Attached Context) ---[ \t]*(?:\n|$)/)
         if let footer { text = String(text[..<footer.lowerBound]) }
         var kept: [String] = []
-        var attachments = notes.paths.map { MessageAttachment(name: hermesImageName(hostFileName($0)), path: $0, isImage: true) }
+        var attachments = notes.paths.map { MessageAttachment(name: hermesImageName(HostPath.name($0)), path: $0, isImage: true) }
         for block in text.components(separatedBy: "\n\n") {
             let line = block.trimmingCharacters(in: .whitespacesAndNewlines)
             if let image = line.wholeMatch(of: imageReference) {
@@ -205,7 +205,7 @@ extension MessageAttachment {
             } else if let path = match.output.2 ?? match.output.3 ?? match.output.4 ?? match.output.5 {
                 names.append(hermesFileName(path))
             } else if let path = match.output.6 ?? match.output.7 {
-                names.append(hermesImageName(hostFileName(path)))
+                names.append(hermesImageName(HostPath.name(String(path))))
             }
         }
         for match in matches.reversed() { line.removeSubrange(match.range) }
@@ -230,13 +230,8 @@ extension MessageAttachment {
         String(name).replacing(/^dashboard_\d{8}_\d{6}_[0-9a-f]{8}_/, with: "")
     }
 
-    private static func hostFileName(_ path: some StringProtocol) -> String {
-        let path = String(path)
-        return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
-    }
-
     private static func hermesFileName(_ path: Substring) -> String {
-        URL(fileURLWithPath: String(path)).lastPathComponent
+        HostPath.name(String(path))
             .replacing(/^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}-/, with: "")
     }
 

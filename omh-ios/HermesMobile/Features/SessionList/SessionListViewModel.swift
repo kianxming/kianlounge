@@ -208,7 +208,7 @@ final class SessionListViewModel {
     @ObservationIgnored private var hermesReadsSetup = true
     @ObservationIgnored private var hermesRetriesStatus = false
     @ObservationIgnored private var hermesReturnedFrom: Set<String> = []
-    @ObservationIgnored private var hermesProjectOwners: [String: String] = [:]
+    @ObservationIgnored private var hermesProjectOwners: [String: [String: String]] = [:]
     @ObservationIgnored private var hermesProjectsRead = false
     private(set) var projectSheetErrorMessage: String?
     @ObservationIgnored private var hermesSearchResults: [(profile: String, row: HermesSessionRow)] = []
@@ -627,17 +627,18 @@ final class SessionListViewModel {
     }
 
     func attentionState(for session: SessionSummary) -> SessionRowAttentionState? {
-        guard let sessionID = session.sessionId?.nonEmpty else { return nil }
+        guard session.sessionId?.nonEmpty != nil else { return nil }
+        let sessionID = session.storedRowID
         if let state = attentionStatesBySessionID[sessionID] { return state }
         guard !hermesBackgroundWork.isEmpty else { return nil }
         let working = hermesBackgroundWork.contains(sessionID)
-            || session.hermes.map { hermesBackgroundWork.contains($0.lineageRoot) } == true
+            || hermesBackgroundWork.contains(session.id)
         return working ? .working : nil
     }
 
     func isUnread(_ session: SessionSummary) -> Bool {
         if let hermes = session.hermes {
-            return session.sessionId.flatMap { hermesUnreadMarks[$0]?.unread } ?? hermes.unread
+            return hermesUnreadMarks[session.storedRowID]?.unread ?? hermes.unread
         }
         guard let sessionID = session.sessionId?.nonEmpty,
               let timestamp = Self.messageTime(for: session),
@@ -778,7 +779,7 @@ final class SessionListViewModel {
             async let pendingApproval = client.approvalPending(sessionID: sessionID)
             async let pendingClarification = client.clarifyPending(sessionID: sessionID)
 
-            let previous = attentionStatesBySessionID[sessionID]
+            let previous = attentionStatesBySessionID[session.storedRowID]
             var hasPendingApproval = false
             var hasPendingClarification = false
             var probeErrors: [Error] = []
@@ -806,7 +807,7 @@ final class SessionListViewModel {
                 }
             }
 
-            refreshed[sessionID] = SessionRowAttentionState.resolve(
+            refreshed[session.storedRowID] = SessionRowAttentionState.resolve(
                 session: session,
                 hasPendingApproval: hasPendingApproval,
                 hasPendingClarification: hasPendingClarification
@@ -837,8 +838,8 @@ final class SessionListViewModel {
         guard !attentionStatesBySessionID.isEmpty else { return }
 
         let streamingSessionIDs = Set(sessions.compactMap { session -> String? in
-            guard SessionRowView.isActiveStreaming(session) else { return nil }
-            return session.sessionId?.nonEmpty
+            guard SessionRowView.isActiveStreaming(session), session.sessionId?.nonEmpty != nil else { return nil }
+            return session.storedRowID
         })
         let pruned = attentionStatesBySessionID.filter { streamingSessionIDs.contains($0.key) }
         guard pruned != attentionStatesBySessionID else { return }
@@ -1096,8 +1097,8 @@ final class SessionListViewModel {
     }
 
     func isMutating(_ session: SessionSummary) -> Bool {
-        guard let sessionId = session.sessionId?.nonEmpty else { return false }
-        return mutatingSessionIDs.contains(sessionId)
+        guard session.sessionId?.nonEmpty != nil else { return false }
+        return mutatingSessionIDs.contains(session.storedRowID)
     }
 
     func rename(_ session: SessionSummary, to rawTitle: String, modelContext: ModelContext? = nil) async -> Bool {
@@ -1207,8 +1208,8 @@ final class SessionListViewModel {
             return nil
         }
 
-        guard beginSessionMutation(sessionId) else { return nil }
-        defer { endSessionMutation(sessionId) }
+        guard beginSessionMutation(session.storedRowID) else { return nil }
+        defer { endSessionMutation(session.storedRowID) }
 
         actionErrorMessage = nil
 
@@ -1748,7 +1749,7 @@ final class SessionListViewModel {
     func sessionNeedingYou(excluding keys: Set<String>) -> SessionSummary? {
         guard !attentionStatesAreStale else { return nil }
         return sessions.first { session in
-            guard let id = session.sessionId, let state = attentionStatesBySessionID[id], state != .working else { return false }
+            guard let state = attentionStatesBySessionID[session.storedRowID], state != .working else { return false }
             return !Self.isChat(session, in: keys)
         }
     }
@@ -1763,12 +1764,12 @@ final class SessionListViewModel {
     private var hermesKeepsReadingStatus: Bool {
         guard let covering = hermesCoveringChat else { return !attentionStatesBySessionID.isEmpty }
         return sessions.contains { session in
-            session.sessionId.map { attentionStatesBySessionID[$0] != nil } == true && !Self.isChat(session, in: covering)
+            attentionStatesBySessionID[session.storedRowID] != nil && !Self.isChat(session, in: covering)
         }
     }
 
     private static func isChat(_ session: SessionSummary, in keys: Set<String>) -> Bool {
-        keys.contains(session.id) || session.sessionId.map(keys.contains) == true
+        keys.contains(session.id) || keys.contains(session.storedRowID)
     }
 
     func closeHermes() {
@@ -1861,8 +1862,8 @@ final class SessionListViewModel {
         hermesScheduledTotal = pages.totalCount
     }
 
-    func noteHermesReturn(from key: String) {
-        hermesReturnedFrom.insert(key)
+    func noteHermesReturn(from key: String, profile: String? = nil) {
+        hermesReturnedFrom.insert(SessionSummary.hermesID(key, profile: profile ?? hermesProfile))
         if hermesIsListening { requestHermesReload() }
     }
 
@@ -1962,13 +1963,13 @@ final class SessionListViewModel {
             isViewingCachedData = false
         }
         let live = hermesRows(pages) + hermesRows(hermesScheduledPages)
-        for row in live where row.sessionId.map(hermesReturnedFrom.contains) == true && row.hermes?.unread == true {
+        for row in live where hermesReturnedFrom.contains(row.storedRowID) && row.hermes?.unread == true {
             setHermesUnread(false, row)
         }
         if pages.isPartial || hermesScheduledPages.isPartial {
             let listed = Set(live.map(\.id))
             hermesHeldRows.removeAll { listed.contains($0.id) }
-            if isFromNewestRead { hermesReturnedFrom.subtract(live.compactMap(\.sessionId)) }
+            if isFromNewestRead { hermesReturnedFrom.subtract(live.map(\.storedRowID)) }
         } else {
             hermesHeldRows = []
             if isFromNewestRead {
@@ -1989,7 +1990,7 @@ final class SessionListViewModel {
         guard let hermesCache else { return }
         do {
             for profile in hermesListedProfiles {
-                let rows = (pages[profile].rows + hermesScheduledPages[profile].rows).map { $0.summary(in: profile, project: hermesProjectOwners[$0.id]) }
+                let rows = (pages[profile].rows + hermesScheduledPages[profile].rows).map { $0.summary(in: profile, project: hermesProjectOwners[profile]?[$0.id]) }
                 try CacheStore.cacheHermesSessions(rows, profile: profile, reachedEnd: !pages[profile].hasMore && !hermesScheduledPages[profile].hasMore,
                                                    serverURL: server, in: hermesCache)
             }
@@ -2044,7 +2045,7 @@ final class SessionListViewModel {
     }
 
     private func hermesRows(_ pages: HermesProfilePages) -> [SessionSummary] {
-        pages.rows.map { $0.row.summary(in: $0.profile, project: hermesProjectOwners[$0.row.id]) }
+        pages.rows.map { $0.row.summary(in: $0.profile, project: hermesProjectOwners[$0.profile]?[$0.row.id]) }
     }
 
     private func showHermesFailure(_ error: Error) {
@@ -2058,18 +2059,19 @@ final class SessionListViewModel {
     private func setHermesUnread(_ unread: Bool, _ session: SessionSummary) -> Task<Bool, Never>? {
         guard !isViewingCachedData, let wire = hermesWire, let key = session.sessionId?.nonEmpty,
               let profile = session.profile?.nonEmpty ?? hermesProfile else { return nil }
+        let rowID = session.storedRowID
         let mark = HermesUnreadMark(unread: unread)
-        hermesUnreadMarks[key] = mark
-        let earlier = hermesUnreadWrites[key]
+        hermesUnreadMarks[rowID] = mark
+        let earlier = hermesUnreadWrites[rowID]
         let write = Task<Bool, Never> { [weak self] in
             _ = await earlier?.value
             let written: Bool
             do { try await wire.updateSession(.unread(unread), key: key, profile: profile); written = true } catch { written = false }
-            guard let self, self.hermesUnreadMarks[key]?.id == mark.id else { return written }
-            if written { self.hermesUnreadMarks[key]?.settledBefore = self.hermesReadSerial + 1 } else { self.hermesUnreadMarks[key] = nil }
+            guard let self, self.hermesUnreadMarks[rowID]?.id == mark.id else { return written }
+            if written { self.hermesUnreadMarks[rowID]?.settledBefore = self.hermesReadSerial + 1 } else { self.hermesUnreadMarks[rowID] = nil }
             return written
         }
-        hermesUnreadWrites[key] = write
+        hermesUnreadWrites[rowID] = write
         return write
     }
 
@@ -2296,13 +2298,11 @@ final class SessionListViewModel {
         defer { if serial == hermesStatusSerial { hermesIsReadingStatus = false } }
         func current() -> Bool { !Task.isCancelled && hermesWire === wire && serial == hermesStatusSerial }
         do {
-            let reply = try await wire.call(.sessionActiveList())
+            let items = try await SessionRowAttentionState.listedHermesItems(on: wire, profiles: hermesListedProfiles, rows: sessions)
             guard current() else { return }
-            let listed = Set(sessions.compactMap(\.sessionId))
-            let items = reply["sessions"].list ?? []
-            var states = SessionRowAttentionState.hermesStates(items).filter { listed.contains($0.key) }
+            var states = SessionRowAttentionState.hermesStates(items)
             let waiting = hermesReadsApprovals ? Self.hermesWaitingRuntimes(items, states: states) : []
-            for (key, _) in waiting where attentionStatesBySessionID[key] == .approval { states[key] = .approval }
+            for (key, _, _) in waiting where attentionStatesBySessionID[key] == .approval { states[key] = .approval }
             setHermesStates(states)
             hermesRetriesStatus = false
             if !waiting.isEmpty {
@@ -2338,25 +2338,26 @@ final class SessionListViewModel {
     }
 
     private func readHermesRoster(_ wire: any BotTransport, profiles: [String], serial: Int) async {
-        let replies = await withTaskGroup(of: Result<BotJSON, Error>.self) { group in
+        let replies = await withTaskGroup(of: (String, Result<BotJSON, Error>).self) { group in
             for profile in profiles {
                 group.addTask { @MainActor in
-                    do { return .success(try await wire.call(.subagentRoster(profile: profile))) } catch { return .failure(error) }
+                    do { return (profile, .success(try await wire.call(.subagentRoster(profile: profile)))) }
+                    catch { return (profile, .failure(error)) }
                 }
             }
-            var replies: [Result<BotJSON, Error>] = []
+            var replies: [(String, Result<BotJSON, Error>)] = []
             for await reply in group { replies.append(reply) }
             return replies
         }
         guard !Task.isCancelled, hermesWire === wire, serial == hermesRosterSerial else { return }
         hermesRosterTask = nil
         var working: Set<String> = []
-        for reply in replies {
+        for (profile, reply) in replies {
             switch reply {
             case .success(let roster):
                 for entry in roster["sessions"].list ?? []
                 where (entry["subagents"].integer ?? 0) > 0 || (entry["background"].integer ?? 0) > 0 {
-                    if let id = entry["session_id"].text?.nonEmpty { working.insert(id) }
+                    if let id = entry["session_id"].text?.nonEmpty { working.insert(SessionSummary.hermesID(id, profile: profile)) }
                 }
             case .failure(let error):
                 if error as? BotFailure == .rejected(-32601) { hermesReadsRoster = false }
@@ -2377,22 +2378,23 @@ final class SessionListViewModel {
     }
 
     private static func hermesWaitingRuntimes(_ items: [BotJSON], states: [String: SessionRowAttentionState])
-        -> [(key: String, runtime: String)] {
+        -> [(key: String, runtime: String, profile: String)] {
         items.compactMap { item in
             guard let key = item["session_key"].text, states[key] == .input,
                   BotLiveStatus(wire: item["status"].text) == .waiting,
-                  let runtime = item["id"].text, !runtime.isEmpty else { return nil }
-            return (key, runtime)
+                  let runtime = item["id"].text, !runtime.isEmpty,
+                  let owner = item["profile"].text else { return nil }
+            return (key, runtime, owner)
         }
     }
 
-    private func hermesPendingApprovals(_ waiting: [(key: String, runtime: String)], wire: any BotTransport) async
+    private func hermesPendingApprovals(_ waiting: [(key: String, runtime: String, profile: String)], wire: any BotTransport) async
         -> (pending: [String: Bool], unsupported: Bool) {
         await withTaskGroup(of: (key: String, pending: Bool?, unsupported: Bool).self) { group in
-            for (key, runtime) in waiting {
+            for (key, runtime, profile) in waiting {
                 group.addTask { @MainActor in
                     do {
-                        let reply = try await wire.call(.approvalPending(sessionID: runtime))
+                        let reply = try await wire.call(.approvalPending(profile: profile, sessionID: runtime))
                         return (key, !(reply["approvals"].list ?? []).isEmpty, false)
                     } catch {
                         return (key, nil, error as? BotFailure == .rejected(-32601))
@@ -2438,7 +2440,8 @@ final class SessionListViewModel {
             guard writes == hermesSearchWrites else { continue }
             hermesSearchSnippets = Dictionary(found.compactMap { match in
                 match.result.snippet.map {
-                    (match.result.row.identity, SessionSearchExcerpt(hermesSnippet: $0, query: query, isFromUser: match.result.isFromUser))
+                    (SessionSummary.hermesID(match.result.row.identity, profile: match.profile),
+                     SessionSearchExcerpt(hermesSnippet: $0, query: query, isFromUser: match.result.isFromUser))
                 }
             }, uniquingKeysWith: { first, _ in first })
             showHermesSearch(found.map { ($0.profile, $0.result.row) })
@@ -2448,20 +2451,20 @@ final class SessionListViewModel {
 
     private func showHermesSearch(_ results: [(profile: String, row: HermesSessionRow)]) {
         hermesSearchResults = results
-        let rows = results.map { $0.row.summary(in: $0.profile, project: hermesProjectOwners[$0.row.id]) }
+        let rows = results.map { $0.row.summary(in: $0.profile, project: hermesProjectOwners[$0.profile]?[$0.row.id]) }
         if rows != hermesSearchRows { hermesSearchRows = rows }
     }
 
-    private func applyToHermesSearch(_ change: HermesSessionChange?, key: String) {
+    private func applyToHermesSearch(_ change: HermesSessionChange?, key: String, profile: String) {
         hermesSearchWrites += 1
-        guard let index = hermesSearchResults.firstIndex(where: { $0.row.id == key }) else { return }
+        guard let index = hermesSearchResults.firstIndex(where: { $0.profile == profile && $0.row.id == key }) else { return }
         var results = hermesSearchResults
         switch change {
         case nil: results.remove(at: index)
         case .pinned(let pinned)?: results[index].row.pinned = pinned
         case .archived(let archived)?: results[index].row.archived = archived
         case .title(let title)?: results[index].row.title = title
-        case .unread?: return
+        case .unread?, .projectMembership?: return
         }
         showHermesSearch(results)
     }
@@ -2508,26 +2511,26 @@ final class SessionListViewModel {
 
     private func changeHermesSession(_ session: SessionSummary, _ change: HermesSessionChange,
                                      animation: Animation?) async -> Bool {
-        guard let target = hermesTarget(session), beginSessionMutation(target.key) else { return false }
+        guard let target = hermesTarget(session), beginSessionMutation(session.storedRowID) else { return false }
         let (wire, key, profile) = target
         let listed = hermesListedProfiles
-        defer { endSessionMutation(key) }
+        defer { endSessionMutation(session.storedRowID) }
         actionErrorMessage = nil
         hermesReadSerial += 1
         var pages = session.isCronSession ? hermesScheduledPages : hermesPages
-        let before = pages.apply(change, to: key)
+        let before = pages[profile].apply(change, to: key)
         showHermesPages(pages, scheduled: session.isCronSession, animation: animation)
         do {
             try await wire.updateSession(change, key: key, profile: profile)
             if change == .archived(true) { forgetCachedHermesSession(session) }
-            applyToHermesSearch(change, key: key)
+            applyToHermesSearch(change, key: key, profile: profile)
             requestHermesReload()
             return true
         } catch {
             let unknown = error as? BotFailure == .stale
             if !unknown, hermesListedProfiles == listed, let before {
                 var pages = session.isCronSession ? hermesScheduledPages : hermesPages
-                pages[before.profile].restore(before.row, at: before.index)
+                pages[profile].restore(before.row, at: before.index)
                 showHermesPages(pages, scheduled: session.isCronSession, animation: animation)
             }
             requestHermesReload()
@@ -2537,9 +2540,9 @@ final class SessionListViewModel {
     }
 
     private func deleteHermesSession(_ session: SessionSummary, animation: Animation?) async -> Bool {
-        guard let target = hermesTarget(session), beginSessionMutation(target.key) else { return false }
+        guard let target = hermesTarget(session), beginSessionMutation(session.storedRowID) else { return false }
         let (wire, key, profile) = target
-        defer { endSessionMutation(key) }
+        defer { endSessionMutation(session.storedRowID) }
         actionErrorMessage = nil
         do {
             let outcome = try await HermesSessionDeletion.delete(key: key, profile: profile, on: wire)
@@ -2550,9 +2553,9 @@ final class SessionListViewModel {
             forgetCachedHermesSession(session)
             hermesReadSerial += 1
             var pages = session.isCronSession ? hermesScheduledPages : hermesPages
-            pages.remove(key)
+            pages[profile].remove(key)
             showHermesPages(pages, scheduled: session.isCronSession, animation: animation)
-            applyToHermesSearch(nil, key: key)
+            applyToHermesSearch(nil, key: key, profile: profile)
             requestHermesReload()
             return true
         } catch {
@@ -2576,9 +2579,9 @@ final class SessionListViewModel {
             let change = HermesSessionChange.title(kept?.nonEmpty ?? title)
             hermesReadSerial += 1
             var pages = session.isCronSession ? hermesScheduledPages : hermesPages
-            _ = pages.apply(change, to: key)
+            _ = pages[profile].apply(change, to: key)
             showHermesPages(pages, scheduled: session.isCronSession, animation: nil)
-            applyToHermesSearch(change, key: key)
+            applyToHermesSearch(change, key: key, profile: profile)
             requestHermesReload()
             return true
         } catch {
@@ -2588,9 +2591,9 @@ final class SessionListViewModel {
     }
 
     private func duplicateHermesSession(_ session: SessionSummary) async -> SessionSummary? {
-        guard let target = hermesTarget(session), beginSessionMutation(target.key) else { return nil }
+        guard let target = hermesTarget(session), beginSessionMutation(session.storedRowID) else { return nil }
         let (wire, key, profile) = target
-        defer { endSessionMutation(key) }
+        defer { endSessionMutation(session.storedRowID) }
         actionErrorMessage = nil
         do {
             let copy = try await HermesSessionDuplication.duplicate(key: key, profile: profile, title: SessionRowView.displayTitle(for: session),
@@ -2650,8 +2653,8 @@ final class SessionListViewModel {
         }
     }
 
-    func completeHermesFolder(_ word: String) async -> HermesFolderCompletion.Suggestions {
-        guard HermesFolderCompletion.completes(word), let wire = hermesWire, let profile = hermesProfile,
+    func completeHermesFolder(_ word: String, profile owner: String? = nil) async -> HermesFolderCompletion.Suggestions {
+        guard HermesFolderCompletion.completes(word), let wire = hermesWire, let profile = owner ?? hermesProfile,
               let reply = try? await wire.call(.completeFolder(word: word, profile: profile)) else { return .init() }
         return HermesFolderCompletion.suggestions(from: reply, typed: word)
     }
@@ -2660,11 +2663,12 @@ final class SessionListViewModel {
         projectSheetErrorMessage = nil
     }
 
-    func createHermesProject(named rawName: String, color: String, folder rawFolder: String) async -> String? {
+    func createHermesProject(named rawName: String, color: String, folder rawFolder: String,
+                             profile owner: String? = nil) async -> (folder: String, id: String)? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         var folder = rawFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        while folder.count > 1, folder.hasSuffix("/") { folder.removeLast() }
-        guard let wire = hermesWire, let profile = hermesProfile else {
+        while folder.count > (HostPath.isDrive(folder) ? 3 : 1), folder.hasSuffix("/") { folder.removeLast() }
+        guard let wire = hermesWire, let profile = owner ?? hermesProfile else {
             projectSheetErrorMessage = hermesActionFailure(BotFailure.transport)
             return nil
         }
@@ -2672,9 +2676,13 @@ final class SessionListViewModel {
         projectSheetErrorMessage = nil
         defer { isCreatingProject = false }
         do {
-            _ = try await wire.call(.projectsCreate(profile: profile, name: name, folder: folder, color: color))
-            await readHermesProjects(wire, readSerial: hermesReadSerial)
-            return folder
+            let reply = try await wire.call(.projectsCreate(profile: profile, name: name, folder: folder, color: color))
+            await readHermesProjects(wire, readSerial: hermesReadSerial, profile: profile)
+            guard let id = reply["project"]["id"].text?.nonEmpty else {
+                projectSheetErrorMessage = String(localized: "The server did not return the new project ID.")
+                return nil
+            }
+            return (folder, id)
         } catch {
             if !Task.isCancelled { projectSheetErrorMessage = hermesActionFailure(error) }
             return nil
@@ -2718,22 +2726,38 @@ final class SessionListViewModel {
         }
     }
 
-    func moveHermesSession(_ session: SessionSummary, toFolder folder: String) async -> String? {
-        guard let target = hermesTarget(session), beginSessionMutation(target.key) else { return nil }
+    func moveHermesSession(_ session: SessionSummary, toFolder folder: String,
+                           projectID: String?) async -> (folder: String, projectID: String?)? {
+        guard let target = hermesTarget(session), beginSessionMutation(session.storedRowID) else { return nil }
         let (wire, key, profile) = target
-        let left = (sessions.first { $0.sessionId == key } ?? session).workspace
-        defer { endSessionMutation(key) }
+        defer { endSessionMutation(session.storedRowID) }
         isMovingSession = true
         actionErrorMessage = nil
         defer { isMovingSession = false }
         do {
-            if wire.speaksCanonicalProtocol {
-                _ = try await wire.mutateStoredSession(profile: profile, key: key, .workspace(cwd: folder))
-            } else {
-                _ = try await wire.call(.sessionWorkspaceMove(profile: profile, storedKey: key, cwd: folder))
+            guard let row = try await wire.sessionRow(key: key, profile: profile),
+                  let membership = row.fields?["project_id"], membership == .null || membership.text != nil
+            else { throw BotFailure.unsupported }
+            let previous = row["cwd"].text?.nonEmpty
+            if previous != folder {
+                if wire.speaksCanonicalProtocol {
+                    _ = try await wire.mutateStoredSession(profile: profile, key: key, .workspace(cwd: folder))
+                } else {
+                    _ = try await wire.call(.sessionWorkspaceMove(profile: profile, storedKey: key, cwd: folder))
+                }
             }
-            requestHermesReload()
-            return left.flatMap { $0.isEmpty || $0 == folder ? nil : $0 }
+            defer { requestHermesReload() }
+            do {
+                try await wire.updateSession(.projectMembership(projectID), key: key, profile: profile)
+            } catch {
+                if previous == folder { showHermesActionFailure(error) }
+                else { actionErrorMessage = String(localized: "The folder changed, but the project couldn’t be updated.") }
+                return nil
+            }
+            if hermesShowsAllProfiles {
+                await readHermesProjects(wire, readSerial: hermesReadSerial, profile: profile)
+            }
+            return previous.map { ($0, membership.text) }
         } catch BotSettingFailure.rejected(4017, _) {
             actionErrorMessage = String(localized: "Hermes can't find the folder \(folder), so the session didn't move.")
             return nil
@@ -2744,8 +2768,8 @@ final class SessionListViewModel {
         }
     }
 
-    private func readHermesProjects(_ wire: any BotTransport, readSerial serial: Int) async {
-        guard let profile = hermesProfile else { return }
+    private func readHermesProjects(_ wire: any BotTransport, readSerial serial: Int, profile owner: String? = nil) async {
+        guard let profile = owner ?? hermesProfile, hermesListedProfiles.contains(profile) else { return }
         hermesProjectsSerial += 1
         let projectsSerial = hermesProjectsSerial
         let showsLoading = !hermesProjectsRead
@@ -2753,12 +2777,12 @@ final class SessionListViewModel {
         defer { if showsLoading { isLoadingProjects = false } }
         let reply = try? await wire.call(.projectsTree(profile: profile))
         guard serial == hermesReadSerial, projectsSerial == hermesProjectsSerial,
-              hermesWire === wire, hermesProfile == profile else { return }
+              hermesWire === wire, hermesListedProfiles.contains(profile) else { return }
         hermesProjectsRead = true
         guard let reply else { return }
         let tree = HermesProjectTree(reply: reply)
-        hermesProjectOwners = tree.owners
-        if projects != tree.projects { projects = tree.projects }
+        hermesProjectOwners[profile] = tree.owners
+        if !hermesShowsAllProfiles, projects != tree.projects { projects = tree.projects }
         showHermesPages(hermesPages, animation: nil)
         showHermesSearch(hermesSearchResults)
     }

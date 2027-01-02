@@ -657,9 +657,15 @@ import UIKit
             !Task.isCancelled && wire === client && serial == statusSerial && roster == reloadSerial
         }
         do {
-            let reply = try await client.call(.sessionActiveList())
+            let chats = profiles.filter { $0.canonicalID != nil || $0.canonicalTipID != nil }
+            let batches = try await client.activeSessions(profiles: chats.map(\.id))
             guard current() else { return }
-            setLiveStatuses(BotLiveStatus.statuses(reply["sessions"].list ?? [], profiles: profiles))
+            var statuses: [String: BotLiveStatus] = [:]
+            for batch in batches {
+                let owners = chats.filter { batch.profile == nil || $0.id == batch.profile }
+                statuses.merge(BotLiveStatus.statuses(batch.rows, profiles: owners)) { max($0, $1) }
+            }
+            setLiveStatuses(statuses)
             retriesStatusRead = false
         } catch {
             guard current() else { return }

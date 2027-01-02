@@ -64,6 +64,74 @@ final class TranscriptMediaParserTests: XCTestCase {
                        [.text("::preview{file=\"a.html\"}")], "a relative path with no workspace stays text")
     }
 
+    func testHorizontalWhitespaceAndAdjacentMediaDoNotMergePaths() {
+        for root in [#"C:\작업\"#, "/작업/"] {
+            let first = root + "그림.png"
+            let second = root + "새 그림.png"
+            let segments = TranscriptMediaParser.segments(in: "MEDIA: \t\(first)MEDIA:\(second)MEDIA: \"\(first)\"")
+            XCTAssertEqual(mediaReferences(in: segments).map(\.rawReference), [first, second, first])
+        }
+        XCTAssertEqual(TranscriptMediaParser.segments(in: "MEDIA: \nnext"), [.text("MEDIA: \nnext")])
+    }
+
+    func testSpacedMediaNeedsAnAnchoredPathOrURL() {
+        for text in ["Use MEDIA: to send a file.", "Format: MEDIA: `example`", "MEDIA: `/tmp/shot.png`",
+                     "MEDIA: C:", "MEDIA: https://", "MEDIA: \"relative file.png\""] {
+            XCTAssertEqual(TranscriptMediaParser.segments(in: text), [.text(text)], text)
+        }
+        let text = "MEDIA: file:///tmp/a.png MEDIA: https://example.com/b.png MEDIA: '/tmp/my file.png'"
+        XCTAssertEqual(mediaReferences(in: TranscriptMediaParser.segments(in: text)).map(\.rawReference),
+                       ["/tmp/a.png", "https://example.com/b.png", "/tmp/my file.png"])
+    }
+
+    func testMediaDoesNotTreatNetworkSharesAsLocalFiles() {
+        for text in [#"MEDIA:\\evil\share\secret.pdf"#, "MEDIA://evil/share/a.pdf", #"MEDIA:"/\evil\share\a.pdf""#] {
+            XCTAssertEqual(TranscriptMediaParser.segments(in: text), [.text(text)], text)
+        }
+    }
+
+    func testStreamingPartialMarkerStaysOutsideThePreviousMediaPath() {
+        for path in ["/작업/그림.png", #"C:\작업\새 그림.heic"#, "/tmp/file.swift"] {
+            for suffix in ["M", "ME", "MED", "MEDI", "MEDIA"] {
+                let segments = TranscriptMediaSegmentCache.segments(
+                    in: "MEDIA:\(path)\(suffix)", workspaceRoot: nil, isStreaming: true
+                )
+                XCTAssertEqual(segments, [.media(.init(rawReference: path)), .text(suffix)])
+            }
+        }
+        XCTAssertEqual(TranscriptMediaParser.segments(in: "MEDIA:/tmp/movie.WEBM", isStreaming: true),
+                       [.media(.init(rawReference: "/tmp/movie.WEBM"))])
+        XCTAssertEqual(TranscriptMediaParser.segments(in: "MEDIA:/tmp/README"), [.media(.init(rawReference: "/tmp/README"))])
+    }
+
+    func testLocalFileURLsDecodeOnceAndNeverDiscardARemoteHost() {
+        for (prefix, root) in [("file:///C:/", "C:/"), ("file://localhost/", "/")] {
+            let url = prefix + "작업/새%20그림.png"
+            for text in [url, "MEDIA:" + url, "![](\(url))"] {
+                XCTAssertEqual(mediaReferences(in: TranscriptMediaParser.segments(in: text)).map(\.rawReference),
+                               [root + "작업/새 그림.png"], text)
+            }
+        }
+        for url in ["file://other/C:/작업/a.png", "file:////other/작업/a.png", "file:///C:/..%5Ca.png"] {
+            for text in [url, "MEDIA:" + url, "![](\(url))"] {
+                XCTAssertEqual(TranscriptMediaParser.segments(in: text), [.text(text)])
+            }
+        }
+    }
+
+    func testSharedImagesAndQuickLookUseOnlyTheHostFilename() async throws {
+        for path in [#"C:\Users\kim\개인 자료\새 그림.png"#, "/Users/kim/개인 자료/새 그림.png"] {
+            let reference = TranscriptMediaReference(rawReference: path)
+            let bytes = Data([1])
+            XCTAssertEqual(reference.displayName, "새 그림.png")
+            XCTAssertEqual(TranscriptMediaExportSupport.payload(for: reference, data: bytes).filename, "새 그림.png")
+            let files = MessageAttachment.hermesReferences(in: "@file:\"\(path)\"")
+            XCTAssertEqual(files.attachments.first?.name, "새 그림.png")
+            let preview = try await QuickLookTemporaryFile.write(data: bytes, name: path)
+            XCTAssertEqual(preview.url.lastPathComponent, "새 그림.png")
+        }
+    }
+
     func testKeepsSpacesInsideALocalPathUpToItsExtension() {
         let segments = TranscriptMediaParser.segments(
             in: "See MEDIA:/tmp/Delivery Notes.pdf for later, MEDIA:/tmp/a.png then "

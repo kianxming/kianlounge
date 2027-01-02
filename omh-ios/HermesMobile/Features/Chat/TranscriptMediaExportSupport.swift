@@ -28,7 +28,7 @@ enum TranscriptMediaExportSupport {
     static func videoFile(for reference: TranscriptMediaReference, named name: String?)
         -> (filename: String, contentType: UTType) {
         let fileExtension = reference.exportFileExtension ?? "mp4"
-        let given = name.map { URL(fileURLWithPath: $0).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let given = name.map { HostPath.name($0).trimmingCharacters(in: .whitespacesAndNewlines) }
         let filename = exportFilename(for: reference, fileExtension: fileExtension, name: given)
         return (filename, UTType(filenameExtension: fileExtension) ?? .mpeg4Movie)
     }

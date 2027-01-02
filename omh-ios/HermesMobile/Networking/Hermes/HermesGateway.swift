@@ -192,18 +192,22 @@ import OSLog
         switch call {
         case .sessionResume, .sessionBranch:
             if let runtime = reply["session_id"].text, !runtime.isEmpty { http.noteAttached(runtime) }
-        case .sessionClose(let runtime): http.noteClosed(runtime)
+        case .sessionClose(_, let runtime): http.noteClosed(runtime)
         default: break
         }
         return reply
     }
 
-    func respond(toRequest id: String, result: BotJSON, for consumer: Int,
+    func respond(toRequest id: String, response: BotRequestResponse, for consumer: Int,
                  validateDispatch: (() throws -> Void)?) async throws {
         guard let socket, !Task.isCancelled, maySend(consumer) else { throw BotFailure.stale }
         try validateDispatch?()
-        let frame = BotJSON.object(["jsonrpc": .string("2.0"), "id": .string(id), "result": result])
-        let text = String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
+        var frame: [String: BotJSON] = ["jsonrpc": .string("2.0"), "id": .string(id)]
+        switch response {
+        case .result(let result): frame["result"] = result
+        case .notShown: frame["error"] = .object(["code": .number(4404), "message": .string("Not shown")])
+        }
+        let text = String(decoding: try JSONEncoder().encode(BotJSON.object(frame)), as: UTF8.self)
         let owner = generation
         do { try await socket.send(.string(text)) } catch {
             fail(error, generation: owner)
@@ -484,7 +488,7 @@ private extension HermesCall {
              .sessionActiveList, .approvalPending, .sessionMostRecent, .setupStatus, .profilesList, .profileModelOptions,
              .projectsTree,
              .commitMessage, .approvalSummary, .displayStatus, .displayObserve, .pluginsList, .rollbackList,
-             .rollbackDiff, .sessionContextBreakdown: return true
+             .rollbackDiff, .sessionContextBreakdown, .sessionYolo: return true
         default: return false
         }
     }
@@ -496,7 +500,7 @@ private extension HermesCall {
              .profileModelOptions, .projectsTree, .completeFolder, .completeWorkspacePath, .commitMessage,
              .approvalSummary, .displayStatus, .displayObserve, .displayLeaseAcquire, .displayLeaseRelease,
              .displayStart, .displayStop, .pluginsList, .pluginsToggle, .pluginsInstall, .pluginsRemove, .pluginsUpdate,
-             .pluginsSettings, .rollbackList, .rollbackDiff, .sessionContextBreakdown: return true
+             .pluginsSettings, .rollbackList, .rollbackDiff, .sessionContextBreakdown, .sessionYolo: return true
         case .completePath(_, _, _, let timesOutLocally): return timesOutLocally
         default: return false
         }
@@ -523,7 +527,7 @@ private extension HermesCall {
         case .sessionNew: return .create
         case .configSet, .sessionCwdSet, .sessionControl, .modelOptions, .configuredModelOptions, .profileModelOptions,
              .sessionControlRead: return .setting
-        case .commandDispatch(let name, _, _) where name == "goal": return .setting
+        case .commandDispatch(_, let name, _, _) where name == "goal": return .setting
         case .slashExec, .sessionRename, .promptRewind, .sessionUndo, .sessionCompress, .sessionWorkspaceMove, .sessionMutate,
              .projectsCreate, .projectsUpdate, .projectsDelete, .sessionBranch, .pluginsToggle, .pluginsInstall,
              .pluginsRemove, .pluginsUpdate, .pluginsSettings, .connectedAppsConnect, .connectedAppsRemove,

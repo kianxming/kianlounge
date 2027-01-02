@@ -61,7 +61,8 @@ struct ChatOutputs {
     private(set) var files: [Item] = []
 
     func item(at path: String) -> Item? {
-        images.first { $0.id == path } ?? files.first { $0.id == path }
+        let key = HostPath.identity(path)
+        return images.first { HostPath.identity($0.id) == key } ?? files.first { HostPath.identity($0.id) == key }
     }
 
     struct LiveTools {
@@ -94,7 +95,7 @@ struct ChatOutputs {
 
         func append(_ path: String, anchorID: String?, toolRenderID: String? = nil) {
             guard let file = FileReference.resolvedLocalFile(path, workspaceRoot: workspaceRoot),
-                  seen.insert(file.absolute).inserted else { return }
+                  seen.insert(HostPath.identity(file.absolute)).inserted else { return }
             let item = Item(reference: .init(rawReference: file.absolute), displayPath: file.display,
                             anchorID: anchorID, toolRenderID: toolRenderID, pageID: pageID)
             if item.reference.isRasterImageCandidate {

@@ -8,14 +8,27 @@ extension HermesCall {
         case .sessionEventsSince(let profile, _, _, let replayEpoch):
             params["profile"] = .string(profile)
             if let replayEpoch { params["replay_epoch"] = .string(replayEpoch) }
-        case .promptSubmit(_, _, let fence, _, _):
-            params["submission_id"] = .string(UUID().uuidString)
-            if let fence { params["profile"] = .string(fence.profile) }
-        case .sessionSteer(_, _, let fence?), .sessionRedirect(_, _, let fence?), .sessionInterrupt(_, let fence?, _):
+        case .clarifyLock(let profile, _, _, _), .approvalPending(let profile, _),
+             .sessionTitle(let profile, _), .sessionRename(let profile, _, _), .sessionClose(let profile, _),
+             .sessionUndo(let profile, _), .sessionBranch(let profile, _, _, _),
+             .rollbackList(let profile, _), .rollbackDiff(let profile, _, _), .rollbackRestore(let profile, _, _, _),
+             .promptRewind(let profile, _, _, _, _), .promptBtw(let profile, _, _), .promptBackground(let profile, _, _),
+             .fileAttach(let profile, _, _, _), .connectionRespond(let profile, _, _, _),
+             .commandsCatalog(let profile, _), .completeSlash(let profile, _, _), .slashExec(let profile, _, _),
+             .commandDispatch(let profile, _, _, _), .subagentList(let profile, _), .subagentTail(let profile, _, _),
+             .subagentInterrupt(let profile, _, _), .subagentSteer(let profile, _, _, _),
+             .processList(let profile, _), .processKill(let profile, _, _):
+            params["profile"] = .string(profile)
+        case .promptSubmit(_, _, let fence, _, _, let submissionID):
+            params["submission_id"] = .string(submissionID)
+            params["profile"] = .string(fence.profile)
+        case .sessionSteer(_, _, let fence), .sessionRedirect(_, _, let fence), .sessionInterrupt(_, let fence, _):
             params.merge(fence.params) { $1 }
-        case .approvalRespond(_, let promptID, _, let fence?):
-            params["request_id"] = nil
-            params["prompt_id"] = .string(promptID)
+        case .approvalRespond(_, let promptID, _, let fence):
+            if fence.generation != nil {
+                params["request_id"] = nil
+                params["prompt_id"] = .string(promptID)
+            }
             params.merge(fence.params) { $1 }
         case .groupsRetry(_, _, let attempt?): params.merge(attempt.params) { $1 }
         case .configSet(_, _, .yolo), .configSet(_, _, .fast): params["scope"] = nil
@@ -117,6 +130,25 @@ enum HermesCanonicalPrompts {
 }
 
 extension BotTransport {
+    func activeSessions(profiles: [String]) async throws -> [(profile: String?, rows: [BotJSON])] {
+        guard speaksCanonicalProtocol else {
+            let reply = try await call(.sessionActiveList())
+            return [(nil, reply["sessions"].list ?? [])]
+        }
+        var results: [(String?, [BotJSON])] = []
+        for profile in profiles {
+            try Task.checkCancellation()
+            do {
+                let reply = try await call(.sessionActiveList(profile: profile))
+                results.append((profile, reply["sessions"].list ?? []))
+            } catch BotFailure.rejected(4001) {
+                continue
+            }
+        }
+        if results.isEmpty, !profiles.isEmpty { throw BotFailure.rejected(4001) }
+        return results
+    }
+
     func mutateStoredSession(profile: String, key: String,
                              _ operation: HermesCall.SessionMutation.Operation) async throws -> BotJSON {
         let snapshot = try await call(.sessionResume(profile: profile, sessionID: key, omitMessages: true), validateDispatch: nil)

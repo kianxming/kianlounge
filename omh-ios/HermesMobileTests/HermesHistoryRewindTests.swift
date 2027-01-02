@@ -198,12 +198,36 @@ import Observation
         edit.cancel()
     }
 
+    private func undoSnapshot(revision: BotJSON = .number(2), generation: BotJSON = .number(1)) -> BotJSON {
+        let rows = threeTurns.map { row -> BotJSON in
+            var fields = row.fields ?? [:]
+            fields["row_id"] = fields.removeValue(forKey: "id")
+            return .object(fields)
+        }
+        return .object(["session_id": .string("tip"), "stored_session_id": .string("tip"), "running": .bool(false),
+                        "revision": revision, "execution_generation": generation, "messages": .array(rows)])
+    }
+
+    func testUndoRefreshesAnUnseenTurnWithoutRewindingIt() async {
+        let chat = await openChat(Array(threeTurns.prefix(4)), canonical: true)
+        chat.transcript.rows = threeTurns
+        chat.host.always("session.resume", .init(result: undoSnapshot(revision: .number(7))))
+        chat.host.always("session.mutate", .init(result: .object(["rewound_count": .number(2)])))
+        let result = await chat.model.runHermesSlashCommand("/undo")
+        XCTAssertNotEqual(result, .executed(message: nil))
+        XCTAssertTrue(chat.writes("session.mutate").isEmpty)
+        XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1, 2, 3, 4, 5, 6])
+    }
+
     func testACanonicalUndoRewindsTheLastPromptAndAStaleOneChangesNothing() async throws {
         let stale = try canonicalMutation("stale_generation")["error"]
         let chat = await openChat(threeTurns, canonical: true)
         chat.host.next("session.mutate", .init(error: stale["code"].integer, message: stale["message"].text ?? "", data: stale["data"]))
         chat.host.next("session.mutate", .init(result: .object(["rewound_count": .number(2), "revision": .number(9)])))
 
+        chat.host.next("session.resume", .init(result: undoSnapshot()))
+        chat.host.next("session.resume", .init(result: undoSnapshot(revision: stale["data"]["revision"],
+                                                                     generation: stale["data"]["execution_generation"])))
         let refused = await chat.model.runHermesSlashCommand("/undo")
         XCTAssertNotEqual(refused, .executed(message: nil))
         XCTAssertEqual(chat.model.messages.compactMap(\.rowID), [1, 2, 3, 4, 5, 6], "nothing changed")

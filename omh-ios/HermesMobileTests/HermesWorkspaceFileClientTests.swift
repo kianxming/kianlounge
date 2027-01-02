@@ -115,6 +115,16 @@ import XCTest
                        Self.cwd + "/ draft/ report.txt")
     }
 
+    func testWorkspaceReadsKeepRelativePathsUnderTheirOwnDrive() throws {
+        XCTAssertEqual(try HermesWorkspaceFileClient.hostPath(#"자료\새 그림.png"#, in: #"C:\내 작업\"#),
+                       "C:/내 작업/자료/새 그림.png")
+        XCTAssertEqual(try HermesWorkspaceFileClient.hostPath("자료/새 그림.png", in: "/내 작업/"), "/내 작업/자료/새 그림.png")
+        XCTAssertEqual(try HermesWorkspaceFileClient.hostPath(FileTree.rootPath, in: "C:/"), "C:/")
+        for path in [#"..\다른 작업\a.png"#, #"자료\../a.png"#, #"D:\작업\a.png"#, #"\\other\자료\a.png"#] {
+            XCTAssertThrowsError(try HermesWorkspaceFileClient.hostPath(path, in: #"C:\내 작업"#))
+        }
+    }
+
     func testAPathOutsideTheFolderIsRefusedBeforeAnyRequest() async {
         let client = Self.client { _ in .json(200, .object(["entries": .array([])])) }
 

@@ -152,7 +152,7 @@ extension BotJSON {
         let own = live.filter { $0["session_key"].text == key && attached.contains($0["id"].text ?? "") }
         if own.contains(where: { !SessionRowAttentionState.hermesStates([$0]).isEmpty }) { return .busyHere }
         for runtime in own.compactMap({ $0["id"].text }) {
-            _ = try await wire.call(.sessionClose(runtime: runtime))
+            _ = try await wire.call(.sessionClose(profile: profile, runtime: runtime))
         }
         do {
             _ = try await wire.call(.sessionDelete(profile: profile, storedKey: key))

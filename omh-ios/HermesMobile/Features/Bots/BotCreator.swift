@@ -103,6 +103,7 @@ enum BotProfileName {
     }
     var canCreate: Bool {
         phase == .editing && !isLoading && BotProfileName.isValid(name) && (hasStarted || !nameIsTaken)
+            && (!isDuplicate || draft.sharesCredentials)
     }
     var isDuplicate: Bool { source != nil }
     var needsAttention: Bool { note != nil || outcomes.values.contains { $0 != .done } }
@@ -242,7 +243,7 @@ enum BotProfileName {
         guard let runtime = created["session_id"].text, !runtime.isEmpty else { throw BotFailure.unsupported }
         if client.speaksCanonicalProtocol { outcomes[.chat] = .done; return }
         do {
-            _ = try await client.call(.sessionTitle(sessionID: runtime), validateDispatch: validate(owner))
+            _ = try await client.call(.sessionTitle(profile: name, sessionID: runtime), validateDispatch: validate(owner))
             try ensureOwner(owner, client)
         } catch BotFailure.rejected(4022) {
             try ensureOwner(owner, client)

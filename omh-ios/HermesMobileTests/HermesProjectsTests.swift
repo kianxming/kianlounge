@@ -108,7 +108,7 @@ import XCTest
         host.always("projects.tree", .init(result: tree([node("p_9", "Launch", path: "/Users/me/launch", sessions: ["a"])])))
         let created = await list.createHermesProject(named: " Launch ", color: "#7cb9ff", folder: "/Users/me/launch/")
 
-        XCTAssertEqual(created, "/Users/me/launch")
+        XCTAssertEqual(created?.folder, "/Users/me/launch")
         XCTAssertNil(list.projectSheetErrorMessage)
         XCTAssertEqual(writes(host, ["projects.create"]).map { $0["primary_path"] }, [.string("/Users/me/launch"), .string("/Users/me/launch")])
         XCTAssertEqual(lane("p_9", in: list), ["a"])
@@ -131,13 +131,41 @@ import XCTest
         host.always("projects.create", .init(result: .object(["project": .object(["id": .string("p_9")])])))
         host.always("projects.tree", .init(result: tree([node("p_9", "Launch", path: "/Users/me/launch", sessions: ["a"])])))
         let created = await list.createHermesProject(named: "Launch", color: "#7cb9ff", folder: "/Users/me/launch")
-        XCTAssertEqual(created, "/Users/me/launch")
+        XCTAssertEqual(created?.folder, "/Users/me/launch")
         XCTAssertEqual(list.projects.map(\.projectId), ["p_9"])
         host.releaseWithheld("projects.tree")
         await reload.value
 
         XCTAssertEqual(list.projects.map(\.projectId), ["p_9"])
         XCTAssertEqual(lane("p_9", in: list), ["a"])
+    }
+
+    func testProjectCreationFollowsTheSessionAcrossProfiles() async throws {
+        let host = BotSocketHost()
+        let connection = host.connection(record)
+        serve([])
+        host.always("profiles.list", .init(result: .object(["profiles": .array([
+            .object(["name": .string("default")]), .object(["name": .string("research")])
+        ])])))
+        host.always("projects.tree", .init(result: tree([])))
+        host.always("projects.create", .init(result: .object(["project": .object(["id": .string("p_2")])])))
+        host.always("complete.path", .init(result: .object(["items": .array([])])))
+        let list = makeList(connection)
+        await list.openHermes()
+        await list.showAllHermesProfiles()
+        let creation = HermesProjectCreation(folder: "d:/", session: HermesSessionRow(id: "a").summary(in: "research"))
+        let start = host.requests.count
+        _ = await list.completeHermesFolder(creation.folder, profile: creation.session?.profile)
+        let saved = await list.createHermesProject(named: "Lab", color: "#7cb9ff", folder: creation.folder, profile: creation.session?.profile)
+        XCTAssertEqual(saved?.id, "p_2")
+        XCTAssertEqual(saved?.folder, "d:/")
+        XCTAssertEqual(writes(host, ["projects.create"]).first?["primary_path"], .string("d:/"))
+        for method in ["complete.path", "projects.create", "projects.tree"] {
+            let request = try XCTUnwrap(host.requests.dropFirst(start).first { $0["method"].text == method })
+            XCTAssertEqual(request["params"]["profile"], .string("research"), method)
+        }
+        XCTAssertEqual(list.hermesProfile, "default")
+        XCTAssertTrue(list.hermesShowsAllProfiles)
     }
 
     func testRenameAndDeleteChangeOnlyTheProject() async throws {
@@ -180,7 +208,7 @@ import XCTest
         let list = makeList(connection)
         await list.openHermes()
 
-        let undo = await list.moveHermesSession(try XCTUnwrap(list.sessions.first), toFolder: "/Users/me/gone")
+        let undo = await list.moveHermesSession(try XCTUnwrap(list.sessions.first), toFolder: "/Users/me/gone", projectID: "p_1")
 
         XCTAssertNil(undo)
         XCTAssertEqual(list.actionErrorMessage, "Hermes can't find the folder /Users/me/gone, so the session didn't move.")
@@ -194,7 +222,7 @@ import XCTest
         let connection = host.connection(record)
         let before = tree([node("p_1", "Launch", path: "/Users/me/launch", sessions: [])])
         let after = tree([node("p_1", "Launch", path: "/Users/me/launch", sessions: ["a"])])
-        serve([row("a", cwd: "/Users/me/old")])
+        serve([row("a", cwd: "/Users/me/old")], membership: .string("p_old"))
         host.always("projects.tree", .init(result: before))
         host.always("session.workspace.move", .init(result: .object([
             "cwd": .string("/Users/me/launch"), "branch": .null, "git_repo_root": .null
@@ -203,26 +231,60 @@ import XCTest
         await list.openHermes()
         let session = try XCTUnwrap(list.sessions.first)
 
+        let start = HermesHostFixture.requests.count
         host.always("projects.tree", .init(result: after))
-        let undo = await list.moveHermesSession(session, toFolder: "/Users/me/launch")
+        let undo = await list.moveHermesSession(session, toFolder: "/Users/me/launch", projectID: "p_1")
+        let previous = try XCTUnwrap(undo)
         await waitUntil("in the lane") { self.lane("p_1", in: list) == ["a"] }
-        XCTAssertEqual(undo, "/Users/me/old")
+        XCTAssertEqual(previous.folder, "/Users/me/old")
+        XCTAssertEqual(previous.projectID, "p_old")
 
         host.always("projects.tree", .init(result: before))
-        _ = await list.moveHermesSession(session, toFolder: try XCTUnwrap(undo))
+        serve([row("a", cwd: "/Users/me/launch")], membership: .string("p_1"))
+        _ = await list.moveHermesSession(session, toFolder: previous.folder, projectID: previous.projectID)
         await waitUntil("out of the lane") { self.lane("p_1", in: list).isEmpty }
 
+        let patches = try HermesHostFixture.requests.dropFirst(start).filter { $0.httpMethod == "PATCH" }.map {
+            try apiTestJSONBody(from: $0)["project_membership"] as? [String: String]
+        }
+        XCTAssertEqual(patches.compactMap { $0?["project_id"] }, ["p_1", "p_old"])
+        XCTAssertEqual(patches.compactMap { $0?["state"] }, ["assigned", "assigned"])
         XCTAssertEqual(writes(host, ["session.workspace.move"]).map { $0["cwd"] }, [.string("/Users/me/launch"), .string("/Users/me/old")])
     }
 
-    func testANewProjectFromAMoveMenuAsksToMoveTheSessionOnlyWhenItWorksElsewhere() throws {
+    func testMembershipFailureAfterMovingTheFolderIsReported() async throws {
+        let host = BotSocketHost()
+        let connection = host.connection(record)
+        serve([row("a", cwd: "/old")], patchStatus: 409)
+        host.always("session.workspace.move", .init(result: .object(["cwd": .string("/new")])))
+        let list = makeList(connection)
+        await list.openHermes()
+        let undo = await list.moveHermesSession(try XCTUnwrap(list.sessions.first), toFolder: "/new", projectID: "p_2")
+        XCTAssertEqual(writes(host, ["session.workspace.move"]).count, 1)
+        XCTAssertNil(undo)
+        XCTAssertNotNil(list.actionErrorMessage)
+    }
+
+    func testUndoRestoresInferredAndDetachedMembershipWithoutSendingAnID() throws {
+        for (id, state) in [(nil as String?, "auto"), ("", "detached")] {
+            let request = try HermesREST.updateSession(key: "a", profile: "research", change: .projectMembership(id),
+                                                       identity: nil).request(base: server)
+            let body = try apiTestJSONBody(from: request)
+            XCTAssertEqual(body["profile"] as? String, "research")
+            let membership = try XCTUnwrap(body["project_membership"] as? [String: String])
+            XCTAssertEqual(membership["state"], state)
+            XCTAssertNil(membership["project_id"])
+        }
+    }
+
+    func testANewProjectFromAMoveMenuCarriesMembershipEvenForTheSameFolder() throws {
         let session = SessionSummary(sessionId: "a", workspace: "/Users/me/launch/app", profile: "default")
         let fromMenu = HermesProjectCreation(folder: "/Users/me/launch/app", session: session)
 
-        XCTAssertNil(HermesProjectCreation(folder: "").move(intoProjectNamed: "Launch", savedOn: "/Users/me/other", isBusy: false))
-        XCTAssertNil(fromMenu.move(intoProjectNamed: "Launch", savedOn: "/Users/me/launch/app", isBusy: false))
-        XCTAssertEqual(fromMenu.move(intoProjectNamed: "Launch", savedOn: "/Users/me/launch", isBusy: false)?.folder, "/Users/me/launch")
-        let move = try XCTUnwrap(fromMenu.move(intoProjectNamed: " Other ", savedOn: "/Users/me/other", isBusy: true))
+        XCTAssertNil(HermesProjectCreation(folder: "").move(intoProjectNamed: "Launch", savedOn: "/Users/me/other", projectID: "p_1", isBusy: false))
+        XCTAssertEqual(fromMenu.move(intoProjectNamed: "Launch", savedOn: "/Users/me/launch/app", projectID: "p_1", isBusy: false)?.projectID, "p_1")
+        XCTAssertEqual(fromMenu.move(intoProjectNamed: "Launch", savedOn: "/Users/me/launch", projectID: "p_1", isBusy: false)?.folder, "/Users/me/launch")
+        let move = try XCTUnwrap(fromMenu.move(intoProjectNamed: " Other ", savedOn: "/Users/me/other", projectID: "p_1", isBusy: true))
         XCTAssertEqual(move.session.sessionId, "a")
         XCTAssertEqual(move.folder, "/Users/me/other")
         XCTAssertEqual(move.title, "Move to Other?")
@@ -249,6 +311,26 @@ import XCTest
         )
         XCTAssertNil(parent.current)
         XCTAssertEqual(parent.suggestions.map(\.path), ["~/Maps/", "~/Notes/"])
+    }
+
+    func testBrowsingHostFoldersUsesTheTypedSeparatorAndStopsAtTheRoot() {
+        let listing = BotJSON.object(["items": .array([
+            .object(["display": .string("새 자료/"), "meta": .string("dir")]),
+            .object(["display": .string("기록.txt"), "meta": .string("")])
+        ])])
+        for (root, separator) in [("C:\\", "\\"), ("d:/", "/"), ("/", "/")] {
+            let parent = root + "내 작업" + separator
+            let folder = parent + "새 자료" + separator
+            XCTAssertTrue(HermesFolderCompletion.completes(parent))
+            XCTAssertEqual(HermesFolderCompletion.suggestions(from: listing, typed: parent + "새").folders, [folder])
+            XCTAssertEqual(WorkspacePickerRow(path: folder).title, "새 자료")
+            XCTAssertEqual(WorkspacePickerRows.parent(of: folder), parent)
+            XCTAssertEqual(WorkspacePickerRows.parent(of: parent), root)
+            XCTAssertNil(WorkspacePickerRows.parent(of: root))
+            XCTAssertEqual(HostPath.folderPrefix(String(folder.dropLast())), folder)
+        }
+        XCTAssertFalse(HermesFolderCompletion.completes("C:relative"))
+        XCTAssertFalse(HermesFolderCompletion.completes("C:/내 작업\nnext"))
     }
 
     func testFolderSuggestionsAreTheHostsFoldersUnderTheTypedParent() {
@@ -310,8 +392,12 @@ import XCTest
         ))
     }
 
-    private func serve(_ rows: [BotJSON], parksFrom parked: Int = .max) {
+    private func serve(_ rows: [BotJSON], parksFrom parked: Int = .max, membership: BotJSON = .null, patchStatus: Int = 200) {
         _ = HermesHostFixture.configuration { request in
+            if request.url?.path == "/api/sessions/a", let row = rows.first {
+                if request.httpMethod == "PATCH" { return .json(patchStatus, .object([:])) }
+                return .json(200, .object(["cwd": row["cwd"], "project_id": membership]))
+            }
             if let empty = HermesHostFixture.emptyScheduledPage(request) { return empty }
             guard request.httpMethod == "GET", let url = request.url, url.path == "/api/sessions" else { return nil }
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems

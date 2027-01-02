@@ -135,7 +135,7 @@ private struct HermesConnectionTargetRow: View {
 
     @ViewBuilder private var guidance: some View {
         if target.finishesOnTheMac {
-            Text("Finish on the Mac.").font(AppFont.caption(weight: .semibold))
+            Text("Finish on the computer.").font(AppFont.caption(weight: .semibold))
         } else if target.linkToOpen == nil, target.canSkip, !target.canConnect, target.state == .failed || target.state == .expired {
             Text("Skip it and ask Hermes to try again.")
                 .font(AppFont.caption())

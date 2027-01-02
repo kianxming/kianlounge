@@ -144,7 +144,7 @@ private struct BotQuestionRequestBody: View {
         }
         if !submitsOnTap {
             HStack(spacing: 8) {
-                Button { onAnswer(answers()) } label: {
+                Button { onAnswer(draft.answers(for: question)) } label: {
                     Label("Send answers", systemImage: "arrow.up.circle.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.chatDecision(.primary))
@@ -207,7 +207,7 @@ private struct BotQuestionRequestBody: View {
                 .disabled(!isEnabled || isAnswering)
 
             if submitsOnTap {
-                PendingRequestSubmitButton(isBusy: isAnswering, canSubmit: canSubmit) { onAnswer(answers()) }
+                PendingRequestSubmitButton(isBusy: isAnswering, canSubmit: canSubmit) { onAnswer(draft.answers(for: question)) }
                     .accessibilityLabel("Send answer")
             }
         }
@@ -230,17 +230,6 @@ private struct BotQuestionRequestBody: View {
             selection = selection.contains(choice.id) ? [] : [choice.id]
         }
         draft.picked[item.id] = selection
-    }
-
-    private func answers() -> [BotQuestionAnswer] {
-        unanswered.map { item in
-            let labels = item.choices.filter { draft.picked[item.id]?.contains($0.id) == true }.map(\.wireLabel)
-            let free = (draft.typed[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if item.allowsMultipleChoices {
-                return BotQuestionAnswer(questionID: item.wireID, selections: labels + (free.isEmpty ? [] : [free]))
-            }
-            return BotQuestionAnswer(questionID: item.wireID, text: free.isEmpty ? (labels.first ?? "") : free)
-        }
     }
 }
 
@@ -374,6 +363,36 @@ private struct BotCredentialRequestBody: View {
         value = ""
         identifier = ""
         onCredential(outgoing)
+    }
+}
+
+struct BotLateAnswerNote: View {
+    let answer: BotLateAnswer
+    let send: (BotLateAnswer) -> Void
+    let dismiss: (BotLateAnswer) -> Void
+
+    var body: some View {
+        let message = String(localized: "This question has ended.")
+        VStack(spacing: 8) {
+            Label(message, systemImage: "clock")
+                .font(AppFont.callout(weight: .semibold))
+                .foregroundStyle(.appSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: answer.text)
+                .font(AppFont.callout())
+                .foregroundStyle(.appPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { send(answer) } label: {
+                Label("Send as a message", systemImage: "arrow.up.circle.fill")
+            }
+            .buttonStyle(.chatDecision(.primary))
+            Button("Dismiss") { dismiss(answer) }
+                .buttonStyle(.chatDecision(.secondary))
+        }
+        .disabled(answer.isSending)
+        .onAppear {
+            if UIAccessibility.isVoiceOverRunning { AccessibilityNotification.Announcement(message).post() }
+        }
     }
 }
 

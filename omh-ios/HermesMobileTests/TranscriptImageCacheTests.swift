@@ -32,6 +32,54 @@ final class TranscriptImageCacheTests: XCTestCase {
         XCTAssertTrue(firstImage === secondImage, "both rows share the one decoded image")
     }
 
+    func testReusedLocalImageLoadsOncePerReplyEvenWhenScrolledBackIntoView() async {
+        let cache = TranscriptImageCache(notificationCenter: NotificationCenter())
+        for path in [#"C:\작업 폴더\결과 사진.png"#, "/작업 폴더/결과 사진.png"] {
+            let reference = TranscriptMediaReference(rawReference: path)
+            let first = TranscriptMediaImageCacheKey(namespace: "session", reference: reference, originID: "first")
+            let next = TranscriptMediaImageCacheKey(namespace: "session", reference: reference, originID: "next")
+
+            let before = await cache.image(forKey: first.cacheKey) { Self.pngData(width: 8, height: 8) }
+            let after = await cache.image(forKey: next.cacheKey) { Self.pngData(width: 16, height: 8) }
+            let listed = TranscriptMediaReference(rawReference: path.replacingOccurrences(of: "\\", with: "/"))
+            let sameReply = TranscriptMediaImageCacheKey(namespace: "session", reference: listed, originID: "next")
+            let revisited = await cache.image(forKey: sameReply.cacheKey) {
+                XCTFail("Scrolling back to the same reply should reuse its thumbnail")
+                return nil
+            }
+
+            XCTAssertEqual(before?.cgImage?.width, 8)
+            XCTAssertEqual(after?.cgImage?.width, 16)
+            XCTAssertTrue(revisited === after)
+        }
+    }
+
+    @MainActor
+    func testTwoRepliesOverwritingOneVideoLoadSeparatePosters() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let namespace = UUID().uuidString
+        let reference = TranscriptMediaReference(rawReference: #"C:\out\demo.mp4"#)
+        let first = expectation(description: "First reply requested its poster")
+        let second = expectation(description: "Second reply requested its poster")
+        let data = Self.pngData(width: 8, height: 8)
+        window.rootViewController = UIHostingController(rootView: VStack {
+            ForEach(["first", "second"], id: \.self) { reply in
+                TranscriptMediaContentView(
+                    segments: [.media(reference)], cacheNamespace: namespace, originID: reply,
+                    loadMediaImage: { _ in
+                        (reply == "first" ? first : second).fulfill()
+                        return data
+                    },
+                    loadMediaData: nil, onPreviewMedia: nil
+                )
+            }
+        })
+        window.makeKeyAndVisible()
+        await fulfillment(of: [first, second], timeout: 5)
+    }
+
     func testMemoryWarningEmptiesTheCacheSoTheNextRequestLoadsAgain() async {
         let center = NotificationCenter()
         let cache = TranscriptImageCache(notificationCenter: center)

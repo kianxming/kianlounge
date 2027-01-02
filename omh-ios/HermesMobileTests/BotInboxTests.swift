@@ -1024,6 +1024,20 @@ import SwiftUI
         XCTAssertEqual(stored.installID, first, "The backfill writes only a record that has none")
     }
 
+    func testCanonicalLiveStatusReadsEachBotsOwnProfile() async throws {
+        let wire = BotInboxFixtureWire(roster: [row("a"), row("b")])
+        wire.speaksCanonicalProtocol = true
+        wire.unservedProfile = "a"
+        wire.active = [live("b-tip", "waiting")]
+        let inbox = try makeInbox(wires: [wire])
+        await inbox.open()
+        defer { inbox.close() }
+
+        let profiles = wire.calls.filter { $0.method == "session.active_list" }.compactMap { $0.params["profile"]?.text }
+        XCTAssertEqual(profiles.sorted(), ["a", "b"])
+        XCTAssertEqual(inbox.liveStatuses, ["b": .waiting])
+    }
+
     func testLiveStatusFollowsTheRootOrTipAndTheMostUrgentMatchWins() async throws {
         let wire = BotInboxFixtureWire(roster: [
             row("a"), row("b"), row("c"), row("d"), row("e"),
@@ -1516,6 +1530,7 @@ import SwiftUI
     var active: [BotJSON]?
     var holdsActive = false
     var failsActive = 0
+    var unservedProfile: String?
     var holdsConnect = false
     var connectError: Error?
     private(set) var closed = 0
@@ -1566,6 +1581,7 @@ import SwiftUI
             guard let configure else { throw BotFailure.unsupported }
             return configure(params)
         case "session.active_list":
+            if let unservedProfile, params["profile"]?.text == unservedProfile { throw BotFailure.rejected(4001) }
             if holdsActive { await hold() }
             if failsActive > 0 { failsActive -= 1; throw BotFailure.transport }
             guard let active else { throw BotFailure.rejected(-32601) }

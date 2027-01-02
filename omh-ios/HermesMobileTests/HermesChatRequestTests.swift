@@ -147,6 +147,7 @@ import XCTest
         XCTAssertNil(chat.requests.onScreen)
         XCTAssertNil(chat.requests.errorMessage)
         XCTAssertNil(chat.requests.withdrawal)
+        XCTAssertNil(chat.requests.lateAnswer)
         XCTAssertEqual(chat.writes("approval.respond").count, 1)
     }
 
@@ -272,6 +273,27 @@ import XCTest
         XCTAssertEqual(chat.model.composerApprovals.value, "Smart")
     }
 
+    func testCanonicalApprovalsReadOtherViewersChangesAndCheckTheEffectiveStateAfterWriting() async {
+        let chat = await openChat(info: ["yolo": .bool(false), "approval_mode": .string("manual")], canonical: [])
+        chat.host.always("config.get", .init(result: yoloReply("1")))
+        await chat.requests.refreshApprovalBypass()
+        XCTAssertTrue(chat.model.isSessionApprovalBypassEnabled)
+        let read = chat.writes("config.get").last
+        XCTAssertEqual(read?["session_id"], .string("tip"))
+        XCTAssertEqual(read?["profile"], .string("default"))
+        XCTAssertEqual(read?["key"], .string("yolo"))
+
+        chat.host.next("config.set", .init(result: yoloReply("0")))
+        await chat.model.setSessionApprovalBypass(false)
+        XCTAssertEqual(chat.writes("config.set").last?["value"], .string("off"))
+        XCTAssertTrue(chat.model.isSessionApprovalBypassEnabled)
+        chat.host.next("config.get", .init(result: yoloReply("1"), before: [
+            event(1, "session.info", ["yolo": .bool(false)], runtime: "tip")
+        ]))
+        await chat.requests.refreshApprovalBypass()
+        XCTAssertFalse(chat.model.isSessionApprovalBypassEnabled)
+    }
+
     func testTheYoloSwitchSendsTheValueAskedFor() async {
         let chat = await openChat(info: ["yolo": .bool(true), "approval_mode": .string("manual")])
         chat.requests.applyBypass(.object(["yolo": .bool(false), "approval_mode": .string("manual")]))
@@ -295,7 +317,24 @@ import XCTest
         XCTAssertFalse(chat.model.composerApprovals.isChanging)
     }
 
-    func testABatchLocksEachQuestionByItsIDAndSkipNeverSendsABareAnswer() async throws {
+    func testCanonicalBotChatLocksBatchAnswersOnTheOwningProfile() async throws {
+        let host = BotSocketHost()
+        host.answerIdleChat(canonical: true, profile: "research")
+        host.always("session.list", .init(result: .object(["sessions": .array([
+            .object(["id": .string("root"), "session_id": .string("tip")])
+        ])])))
+        host.always("clarify.lock", .init(result: .object(["status": .string("ok"), "remaining": .array([])])))
+        let client = BotClient(http: host.connection(connection, canonical: true))
+        let (turn, model) = await open(conversation(client, target: .canonicalChat(profile: "research")))
+        defer { model.suspendStreamForBackground() }
+        let chat = Chat(model: model, turn: turn, host: host, client: client)
+        chat.receive(request("clarify", id: "batch", ["questions": .array([question("q", "Which branch?")])], runtime: "tip"))
+        let answered = await chat.requests.answerQuestion(try action(chat), [.init(questionID: "q", text: "main")])
+        XCTAssertTrue(answered)
+        XCTAssertEqual(chat.writes("clarify.lock").map { $0["profile"] }, [.string("research")])
+    }
+
+    func testABatchLocksEachQuestionByItsIDAndSkipPreservesRemoteLocks() async throws {
         let restored = request("clarify", id: "srq-b1", [
             "questions": .array([question("q1", "Which repo?"), question("q2", "Which branch?"), question("q3", "Run tests?")]),
             "answers": .object(["q1": .string("hermex")])
@@ -322,14 +361,25 @@ import XCTest
         ])
         XCTAssertNil(chat.requests.onScreen)
 
-        chat.host.next("clarify.lock", .init(result: .object(["status": .string("ok"), "remaining": .array([.string("q2")])])))
-        chat.host.next("clarify.lock", .init(result: .object(["status": .string("ok"), "remaining": .array([])])))
+        chat.host.next("request.answer", .init(result: .object(["status": .string("ok")])))
         chat.receive(request("clarify", id: "srq-b2", ["questions": .array([question("q1", "Deploy?"), question("q2", "Notify?")])]))
         let skipped = await chat.requests.skipQuestion(try action(chat))
         XCTAssertTrue(skipped)
-        XCTAssertEqual(chat.writes("clarify.lock").suffix(2).map { $0["question_id"] }, [.string("q1"), .string("q2")])
-        XCTAssertEqual(chat.writes("clarify.lock").suffix(2).map { $0["answer"] }, [.string(""), .string("")])
-        XCTAssertEqual(chat.writes("request.answer"), [], "a batch never gets a bare answer")
+        XCTAssertEqual(chat.writes("clarify.lock").count, 2)
+        XCTAssertEqual(chat.writes("request.answer").last?["result"], .object([:]))
+    }
+
+    func testCanonicalBatchSkipDoesNotLockQuestionsThatAnotherViewerMayHaveAnswered() async throws {
+        let chat = await openChat(canonical: [])
+        chat.receive(request("clarify", id: "srq-batch", [
+            "questions": .array([question("q1", "Deploy?"), question("q2", "Notify?")])
+        ], runtime: "tip"))
+        let skipped = await chat.requests.skipQuestion(try action(chat))
+        XCTAssertTrue(skipped)
+        XCTAssertTrue(chat.writes("clarify.lock").isEmpty)
+        let response = try XCTUnwrap(chat.host.requests.first { $0["id"].text == "srq-batch" })
+        XCTAssertEqual(response["result"], .object([:]))
+        XCTAssertNil(chat.requests.onScreen)
     }
 
     func testAReattachedQuestionKeepsItsDraftButAReplacementCannotInheritIt() async {
@@ -507,7 +557,108 @@ import XCTest
             XCTAssertEqual(chat.writes("clarify.lock").count, 1, status)
             XCTAssertNil(chat.requests.onScreen, status)
             XCTAssertNil(chat.requests.errorMessage, status)
+            XCTAssertEqual(chat.requests.lateAnswer?.text, status == "expired" ? "First?\na\n\nSecond?\nb" : nil)
         }
+    }
+
+    func testExpiredAnswerCanBeSentOnceAsAnOrdinaryMessage() async throws {
+        let chat = await openChat(canonical: [])
+        defer { chat.model.suspendStreamForBackground() }
+        chat.receive(request("clarify", id: "batch", ["questions": .array([
+            question("q1", "Where?"), question("q2", "What next?")
+        ])], runtime: "tip"))
+        chat.host.next("clarify.lock", .init(result: .object(["status": .string("expired")])))
+        let answered = await chat.requests.answerQuestion(try action(chat), [
+            .init(questionID: "q2", text: "I'll check\nthen reply"), .init(questionID: "q1", text: "Seoul")
+        ])
+        XCTAssertFalse(answered)
+        let answer = try XCTUnwrap(chat.requests.lateAnswer)
+        XCTAssertEqual(answer.text, "Where?\nSeoul\n\nWhat next?\nI'll check\nthen reply")
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+        chat.host.next("prompt.submit", .init(result: .object(["status": .string("queued"), "admission_id": .string("a")])))
+        let first = Task { await chat.model.sendLateAnswer(answer) }
+        await chat.model.sendLateAnswer(answer)
+        await first.value
+        await chat.model.sendLateAnswer(answer)
+        let sent = chat.writes("prompt.submit")
+        XCTAssertEqual(sent.map { $0["text"] }, [.string(answer.text)])
+        XCTAssertNotNil(sent.first?["submission_id"]?.text)
+        XCTAssertNil(chat.requests.lateAnswer)
+    }
+
+    func testTimeoutKeepsOnlyLocalAnswersAcrossReopeningAndFailedSend() async throws {
+        let chat = await openChat()
+        let choices: BotJSON = .object(["qid": .string("pick"), "question": .string("Which?"),
+                                        "multi_select": .bool(true), "choices": .array([.string("A"), .string("B")])])
+        chat.receive(request("clarify", id: "batch", [
+            "questions": .array([question("locked", "Whose?"), choices, question("free", "Why?"), question("empty", "When?")]),
+            "answers": .object(["locked": .string("someone else")])
+        ]))
+        chat.requests.questionDraft.picked["pick"] = [1, 0]
+        chat.requests.questionDraft.typed["free"] = "My reason"
+        chat.receive(event(1, "request.cancel", ["id": .string("batch"), "method": .string("clarify"), "reason": .string("timeout")]))
+        XCTAssertEqual(chat.requests.lateAnswer?.text, "Which?\nA, B\n\nWhy?\nMy reason")
+        chat.requests.willLeave()
+        chat.model.suspendStreamForBackground()
+
+        let reopened = await openChat()
+        defer { reopened.model.suspendStreamForBackground() }
+        let answer = try XCTUnwrap(reopened.requests.lateAnswer)
+        reopened.host.next("prompt.submit", .init(error: 403))
+        await reopened.model.sendLateAnswer(answer)
+        XCTAssertEqual(reopened.writes("prompt.submit").count, 1)
+        XCTAssertTrue(reopened.requests.lateAnswer === answer)
+        XCTAssertFalse(answer.isSending)
+        reopened.requests.dismissLateAnswer(answer)
+        XCTAssertNil(reopened.requests.lateAnswer)
+    }
+
+    func testTimeoutDuringOneTapAnswerKeepsTheChoiceUntilANewQuestion() async throws {
+        let chat = await openChat()
+        defer { chat.model.suspendStreamForBackground() }
+        chat.receive(request("clarify", id: "first", ["question": .string("Which?"), "choices": .array([.string("A")])]))
+        chat.host.next("request.answer", .init(result: .object(["status": .string("expired")]), before: [
+            event(1, "request.cancel", ["id": .string("first"), "method": .string("clarify"), "reason": .string("timeout")])
+        ]))
+        await chat.requests.answerQuestion(try action(chat), [.init(questionID: nil, text: "A")])
+        XCTAssertEqual(chat.requests.lateAnswer?.text, "Which?\nA")
+        chat.receive(request("clarify", id: "next", ["question": .string("Why?")]))
+        XCTAssertNil(chat.requests.lateAnswer)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+    }
+
+    func testEmptyTimeoutRemoteResolutionAndSkipHaveNoMessageToSend() async throws {
+        let chat = await openChat()
+        defer { chat.model.suspendStreamForBackground() }
+        chat.receive(request("clarify", id: "empty", ["question": .string("When?")]))
+        chat.requests.questionDraft.typed[""] = "  \n"
+        chat.receive(event(1, "request.cancel", ["id": .string("empty"), "method": .string("clarify"), "reason": .string("timeout")]))
+        XCTAssertEqual(chat.requests.withdrawal, BotRequestWithdrawal(family: .question, reason: .timeout))
+        XCTAssertNil(chat.requests.lateAnswer)
+
+        chat.receive(request("clarify", id: "remote", ["question": .string("When?")]))
+        chat.requests.questionDraft.typed[""] = "tomorrow"
+        chat.receive(event(2, "request.cancel", ["id": .string("remote"), "method": .string("clarify"), "reason": .string("resolved")]))
+        XCTAssertNil(chat.requests.lateAnswer)
+        chat.receive(request("clarify", id: "skip", ["question": .string("When?")]))
+        chat.requests.questionDraft.typed[""] = "tomorrow"
+        chat.host.next("request.answer", .init(result: .object(["status": .string("expired")])))
+        await chat.requests.skipQuestion(try action(chat))
+        XCTAssertNil(chat.requests.lateAnswer)
+        XCTAssertTrue(chat.writes("prompt.submit").isEmpty)
+    }
+
+    func testAQuestionTimingOutWhileAwayKeepsTheDraft() async {
+        let chat = await openChat()
+        defer { chat.model.suspendStreamForBackground() }
+        chat.receive(request("clarify", id: "away", ["question": .string("Which file?")]))
+        chat.requests.questionDraft.typed[""] = "notes.md"
+        chat.model.suspendStreamForBackground()
+        chat.host.always("session.events.since", .init(result: replay(latest: 1, events: [
+            event(1, "request.cancel", ["id": .string("away"), "method": .string("clarify"), "reason": .string("timeout")])
+        ])))
+        await chat.model.reconnectStreamIfNeeded()
+        XCTAssertEqual(chat.requests.lateAnswer?.text, "Which file?\nnotes.md")
     }
 
     func testAnExpiredCredentialPromptLeavesQuietly() async throws {
@@ -519,6 +670,7 @@ import XCTest
         XCTAssertNil(chat.requests.onScreen)
         XCTAssertNil(chat.requests.errorMessage)
         XCTAssertEqual(chat.writes("request.answer").count, 1)
+        XCTAssertNil(chat.requests.lateAnswer)
     }
 
     func testAQuestionOutranksAnApprovalAndACredentialPrompt() async {
@@ -1013,26 +1165,26 @@ import XCTest
         XCTAssertEqual(UserDefaults.standard.string(forKey: AppAppearanceSettings.accentHexKey), "#FF5C5C")
     }
 
-    func testACanonicalThemePickGoesAsTheResponseFrame() async throws {
+    func testACanonicalThemePickDeclinesWithoutAnsweringForTheDesktop() async throws {
         let chat = await openChat(canonical: [])
         let answered = expectation(description: "theme.pick response frame")
         chat.host.expect(answered, onNext: "")
         chat.receive(request("theme.pick", id: "srq-p6", ["picker": .string("accent")], runtime: "tip"))
         await fulfillment(of: [answered], timeout: 2)
         let response = try XCTUnwrap(chat.host.requests.first { $0["id"].text == "srq-p6" })
-        XCTAssertEqual(response["result"].fields?.keys.sorted(), ["said"])
+        XCTAssertEqual(response["error"]["code"], .number(4404))
+        XCTAssertNil(response.fields?["result"])
         XCTAssertEqual(chat.writes("request.answer"), [])
     }
 
-    func testARestoredThemeRequestIsAnsweredOnceAndNeverWaits() async throws {
+    func testARestoredThemePickIsDeclinedOnceAndNeverWaits() async throws {
         let chat = await openChat()
-        chat.host.always("request.answer", .init(result: .object(["status": .string("ok")])))
         chat.model.suspendStreamForBackground()
         let pick = request("theme.pick", id: "srq-p4", ["picker": .string("accent")])
         chat.host.always("session.events.since", .init(result: replay(openRequests: [pick])))
         chat.host.always("session.resume", .init(result: resume(openRequests: [pick])))
-        let answered = expectation(description: "restored theme.pick answered")
-        chat.host.expect(answered, onNext: "request.answer")
+        let answered = expectation(description: "restored theme.pick declined")
+        chat.host.expect(answered, onNext: "")
         await chat.model.reconnectStreamIfNeeded()
         XCTAssertTrue(chat.requests.open.isEmpty)
         XCTAssertFalse(chat.model.isWaitingForUser)
@@ -1040,11 +1192,13 @@ import XCTest
 
         chat.model.suspendStreamForBackground()
         await chat.model.reconnectStreamIfNeeded()
-        let next = expectation(description: "the next request's answer")
-        chat.host.expect(next, onNext: "request.answer")
+        let next = expectation(description: "the next request's decline")
+        chat.host.expect(next, onNext: "")
         chat.receive(request("theme.pick", id: "srq-p5", ["picker": .string("accent")]))
         await fulfillment(of: [next], timeout: 2)
-        XCTAssertEqual(chat.writes("request.answer").map { $0["id"] }, [.string("srq-p4"), .string("srq-p5")])
+        let declines = chat.host.requests.filter { $0["error"]["code"].integer == 4404 }
+        XCTAssertEqual(declines.map { $0["id"] }, [.string("srq-p4"), .string("srq-p5")])
+        XCTAssertTrue(chat.writes("request.answer").isEmpty)
     }
 
     private func keepAppearance() {

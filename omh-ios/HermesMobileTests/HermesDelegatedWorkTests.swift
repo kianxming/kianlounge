@@ -386,7 +386,7 @@ import Observation
     }
 
     private func context(connectionID: UUID? = nil, runtime: String = "runtime") -> HermesDelegatedWork.Context {
-        .init(connectionID: connectionID ?? firstConnection, runtime: runtime, generation: 1)
+        .init(connectionID: connectionID ?? firstConnection, profile: "work", runtime: runtime, generation: 1)
     }
 
     private func worker(id: String, parent: String? = nil, depth: Int = 0,
@@ -404,7 +404,7 @@ import Observation
 }
 
 @MainActor final class HermesBackgroundProcessesTests: XCTestCase {
-    private let context = HermesBackgroundProcesses.Context(connectionID: UUID(), runtime: "runtime", generation: 1)
+    private let context = HermesBackgroundProcesses.Context(connectionID: UUID(), profile: "work", runtime: "runtime", generation: 1)
     private let running: BotJSON = .object(["session_id": .string("server"), "status": .string("running"),
                                            "command": .string("serve"), "started_epoch": .number(1)])
 
@@ -504,7 +504,7 @@ import Observation
         let refresh = Task { await model.refresh() }
         await fulfillment(of: [reading], timeout: 2)
         wire.handler = { _, _ in list }
-        await model.connect(.init(connectionID: context.connectionID, runtime: context.runtime, generation: 2))
+        await model.connect(.init(connectionID: context.connectionID, profile: context.profile, runtime: context.runtime, generation: 2))
         release?.resume(returning: .object(["processes": .array([])]))
         await refresh.value
         await model.stop(action)

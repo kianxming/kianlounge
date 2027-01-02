@@ -120,7 +120,10 @@ struct HermesWorkspaceContext: Hashable, Sendable {
     }
 
     nonisolated static func hostPath(_ path: String, in cwd: String) throws -> String {
-        let root = cwd.count > 1 && cwd.hasSuffix("/") ? String(cwd.dropLast()) : cwd
+        let windows = HostPath.isDrive(cwd)
+        var root = windows ? HostPath.windowsPath(cwd) : cwd
+        if root.count > (windows ? 3 : 1), root.hasSuffix("/") { root.removeLast() }
+        let path = windows ? HostPath.windowsPath(path) : path
         if let last = (path == FileTree.rootPath ? root : path).unicodeScalars.last,
            last.properties.isWhitespace || (0x1C...0x1F).contains(last.value) {
             throw BotArtifactFailure.unavailable
@@ -128,7 +131,9 @@ struct HermesWorkspaceContext: Hashable, Sendable {
         if path == FileTree.rootPath { return root }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\0"), !parts.contains(".."),
+              !windows || !path.contains(":"),
               parts.contains(where: { !$0.isEmpty && $0 != "." }) else { throw BotArtifactFailure.invalidReference }
+        if windows { return HostPath.folderPrefix(root) + path }
         return (root == "/" ? "" : root) + "/" + path
     }
 

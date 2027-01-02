@@ -670,7 +670,7 @@ final class MoveToHermesRunnerTests: XCTestCase {
             return title
         case .pinned(let pinned):
             try write(key, profile: profile, field: "pinned", value: .bool(pinned))
-        case .archived, .unread:
+        case .archived, .unread, .projectMembership:
             XCTFail("a move never writes \(change)")
         }
         return nil

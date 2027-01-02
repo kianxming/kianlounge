@@ -144,6 +144,7 @@ struct ModelSettingsSheet<AllModels: View>: View {
     let onSelectModel: (ModelCatalogOption) -> Void
     let onSelectEffort: (String) async -> Bool
     let onSelectFastMode: (Bool) -> Void
+    let onOpenApprovals: () async -> Void
     let onSetYolo: (Bool) -> Void
     let onSelectApprovalMode: (HermesApprovalMode) -> Void
     @Binding var catalog: ModelPickerDraft?
@@ -165,7 +166,7 @@ struct ModelSettingsSheet<AllModels: View>: View {
                     currentModelRow
                     if selection.showsEffortControl { thinkingRow }
                     if let fastMode { fastRow(isOn: fastMode) }
-                    if let approvals { approvalsRow(approvals) }
+                    if let approvals { approvalsRow(approvals).task { await onOpenApprovals() } }
                 }
 
                 if !favorites.isEmpty {
@@ -297,6 +298,7 @@ struct ModelSettingsSheet<AllModels: View>: View {
                     onSelectApprovalMode(mode)
                 }
             )
+            .task { await onOpenApprovals() }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 LabeledContent("Approvals") {
@@ -647,7 +649,7 @@ struct ComposerWorkspacePickerSheet: View {
 
                 if allowsCustomPath, !custom, HermesFolderCompletion.completes(row.path) {
                     Button {
-                        prefix = row.path.hasSuffix("/") ? row.path : row.path + "/"
+                        prefix = HostPath.folderPrefix(row.path)
                         isFocused = false
                     } label: {
                         Image(systemName: "arrow.forward.circle")
@@ -696,7 +698,9 @@ struct WorkspacePickerRows {
 
     init(workspaceRoots: [WorkspaceRoot], current: String?, suggestions: [String], query: String, allowsCustomPath: Bool) {
         func key(_ path: String) -> String {
-            guard allowsCustomPath, path.count > 1, path.hasSuffix("/") else { return path }
+            guard allowsCustomPath else { return path }
+            if HostPath.isDrive(path), let folder = HostPath.Absolute(path) { return folder.path.lowercased() }
+            guard path.count > 1, path.hasSuffix("/") else { return path }
             return String(path.dropLast())
         }
 
@@ -727,9 +731,7 @@ struct WorkspacePickerRows {
 
     static func parent(of path: String) -> String? {
         guard HermesFolderCompletion.completes(path), path != "/", path != "~/" else { return nil }
-        let trimmed = path.hasSuffix("/") ? path.dropLast() : path[...]
-        guard let slash = trimmed.lastIndex(of: "/") else { return nil }
-        return String(trimmed[...slash])
+        return HostPath.parent(of: path)
     }
 }
 
@@ -743,7 +745,7 @@ struct WorkspacePickerRow: Identifiable, Equatable {
 
 extension String {
     var lastPathComponentFallback: String {
-        let component = (self as NSString).lastPathComponent
+        let component = HostPath.isDrive(self) ? HostPath.name(self) : (self as NSString).lastPathComponent
         return component.isEmpty ? self : component
     }
 }

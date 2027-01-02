@@ -233,7 +233,7 @@ actor BotMemoryDrafts: ChatDraftPersisting {
     func close() {}
     func release(profile: String, sessionID: String) {}
     func keepPlatformNote(profile: String) async {}
-    func respond(toRequest id: String, result: BotJSON, validateDispatch: (() throws -> Void)?) async throws { throw BotFailure.unsupported }
+    func respond(toRequest id: String, response: BotRequestResponse, validateDispatch: (() throws -> Void)?) async throws { throw BotFailure.unsupported }
     func uploadImage(data: Data, filename: String, context: BotArtifactContext) async throws -> BotUploadedImage { throw BotFailure.unsupported }
     func artifactData(path: String, context: BotArtifactContext, limit: Int?) async throws -> Data { throw BotArtifactFailure.unavailable }
     func mediaFile(path: String, context: BotArtifactContext,

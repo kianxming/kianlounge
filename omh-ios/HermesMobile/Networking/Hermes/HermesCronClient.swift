@@ -11,7 +11,9 @@ import Foundation
     func cronDeliveryOptions(profile: String?) async throws -> CronDeliveryOptionsResponse {
         let targets = try await http.json(.cronDeliveryTargets(profile: profile))["targets"].list ?? []
         return CronDeliveryOptionsResponse(platforms: targets.compactMap { target in
-            target["id"].text.map { CronDeliveryOption(value: $0, label: target["name"].text) }
+            target["id"].text.map {
+                CronDeliveryOption(value: $0, label: target["name"].text, homeTargetSet: target["home_target_set"].flag)
+            }
         })
     }
 
@@ -129,7 +131,12 @@ private struct HermesCronRuns: Decodable {
 
         enum CodingKeys: String, CodingKey {
             case id, source, title, preview, startedAt, endedAt, isActive, model, inputTokens, outputTokens, estimatedCostUsd,
-                 actualCostUsd
+                 actualCostUsd, executionOutcome
+        }
+
+        private struct ExecutionOutcome: Decodable {
+            let status: String?
+            let deliveryOutcome: String?
         }
 
         init(from decoder: Decoder) throws {
@@ -153,8 +160,18 @@ private struct HermesCronRuns: Decodable {
                 totalTokens: (input == nil && output == nil) || tokens.overflow ? nil : tokens.partialValue
             ))
             run.startedAt = started
-            run.isRunning = row.decodeLossyBoolIfPresent(forKey: .isActive) ?? false
-            run.recordedOutcome = CronRunOutcome(hostTitle: row.decodeLossyStringIfPresent(forKey: .title))
+            let outcome = try? row.decode(ExecutionOutcome.self, forKey: .executionOutcome)
+            let title = CronRunOutcome(hostTitle: row.decodeLossyStringIfPresent(forKey: .title))
+            switch outcome?.status {
+            case "completed": run.recordedOutcome = outcome?.deliveryOutcome == "failed" ? .deliveryFailed : .completed
+            case "failed": run.recordedOutcome = .failed(nil)
+            case "cancelled":
+                if case .stopped? = title { run.recordedOutcome = title } else { run.recordedOutcome = .stopped(nil) }
+            case "missed": run.recordedOutcome = .missed(nil)
+            default:
+                run.isRunning = row.decodeLossyBoolIfPresent(forKey: .isActive) ?? false
+                run.recordedOutcome = title
+            }
             if row.decodeLossyStringIfPresent(forKey: .source) == "cron_output" {
                 run.scriptOutput = row.decodeLossyStringIfPresent(forKey: .preview) ?? ""
             }

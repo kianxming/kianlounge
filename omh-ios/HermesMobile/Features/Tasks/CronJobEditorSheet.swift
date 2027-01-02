@@ -112,6 +112,7 @@ struct CronJobEditorSheet: View {
                                     }
                                 }
                                 .tag(option.value)
+                                .disabled(option.isDisabled)
                             }
                         }
                     } else {
@@ -262,13 +263,13 @@ struct CronJobEditorSheet: View {
                         }
                     }
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(isBusy || !hasChanges || draft.validationMessage != nil || isPast || becomesOneTime)
+                    .disabled(isBusy || !hasChanges || draft.validationMessage != nil || isPast || becomesOneTime || isDeliveryBlocked)
                 }
             }
         }
         .task(id: saveRequested) {
             guard saveRequested else { return }
-            guard !isPast, !becomesOneTime else {
+            guard !isPast, !becomesOneTime, !isDeliveryBlocked else {
                 saveRequested = false
                 return
             }
@@ -283,6 +284,10 @@ struct CronJobEditorSheet: View {
             Button("Keep Editing", role: .cancel) {}
         }
         .adaptiveFormPresentation()
+    }
+
+    private var isDeliveryBlocked: Bool {
+        draft.deliver != initialDraft.deliver && deliverPickerOptions?.contains { $0.value == draft.trimmedDeliver && $0.isDisabled } == true
     }
 
     private var isBusy: Bool { isSaving || saveRequested }

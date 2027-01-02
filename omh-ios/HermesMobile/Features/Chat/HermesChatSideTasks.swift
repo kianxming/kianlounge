@@ -134,7 +134,7 @@ enum HermesSideTaskFailure: Error, Equatable {
     }
 
     func dispatchGoal(_ argument: String) async throws -> HermesGoalReply {
-        let reply = try await write { .commandDispatch(name: "goal", argument: argument, sessionID: $0) }
+        let reply = try await write { .commandDispatch(profile: engine.target.profile, name: "goal", argument: argument, sessionID: $0) }
         switch reply["type"].text {
         case "exec":
             return .exec(output: reply["output"].text ?? "")
@@ -186,7 +186,7 @@ enum HermesSideTaskFailure: Error, Equatable {
         btw = asked
         let started: (reply: BotJSON, early: BotJSON?)
         do {
-            started = try await start { .promptBtw(sessionID: $0, text: question) }
+            started = try await start { .promptBtw(profile: engine.target.profile, sessionID: $0, text: question) }
         } catch HermesSideTaskFailure.unconfirmed {
             update(asked.id) { $0.state = .unavailable }
             return
@@ -214,7 +214,7 @@ enum HermesSideTaskFailure: Error, Equatable {
     }
 
     func startBackground(_ prompt: String) async throws {
-        let (reply, early) = try await start { .promptBackground(sessionID: $0, text: prompt) }
+        let (reply, early) = try await start { .promptBackground(profile: engine.target.profile, sessionID: $0, text: prompt) }
         guard let taskID = Self.nonEmpty(reply["task_id"].text) else { throw HermesSideTaskFailure.unconfirmed }
         let task = HermesBackgroundTask(id: taskID, prompt: prompt, state: .running)
         backgroundTasks.append(task)

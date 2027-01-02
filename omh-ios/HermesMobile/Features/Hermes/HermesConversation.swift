@@ -34,8 +34,9 @@ struct HermesAnswerAction: Equatable {
 enum HermesRequestAnswer: Equatable {
     case approval(BotApprovalRequest.Choice)
     case questions([BotQuestionAnswer])
+    case skipBatch
     case value(String)
-    case said(String)
+    case notShown
 }
 
 @MainActor protocol HermesConversationOwner: AnyObject {
@@ -89,7 +90,6 @@ extension HermesConversationOwner {
     private(set) var revision: Int?
     @ObservationIgnored private var unansweredMutation: HermesCall.SessionMutation?
 
-    var unansweredOperation: HermesCall.SessionMutation.Operation? { unansweredMutation?.operation }
     private(set) var replayWasReset = false
     private(set) var isActive = false
     private(set) var isReconnecting = false
@@ -194,8 +194,10 @@ extension HermesConversationOwner {
         do {
             return try await request(.sessionResume(profile: target.profile, sessionID: storedKey ?? "", omitMessages: true),
                                      attempt: attempt)
-        } catch BotFailure.rejected(let code) where [4007, 4009].contains(code) {
+        } catch BotFailure.rejected(let code) where [4007, 4009, 5001].contains(code) {
             throw ResumeRefusal(code: code)
+        } catch BotFailure.resumeRefused("storage_unavailable") {
+            throw ResumeRefusal(code: 4001)
         }
     }
 
@@ -235,14 +237,17 @@ extension HermesConversationOwner {
         func send(_ call: HermesCall) async throws -> BotJSON {
             try await write(call, attempt: action.generation, runtime: action.runtime, stillCurrent: stillCurrent)
         }
+        func respond(_ response: BotRequestResponse) async throws {
+            try await wire.respond(toRequest: action.requestID, response: response) { [weak self] in
+                guard let self else { throw BotFailure.stale }
+                try self.check(action.generation)
+                guard self.runtime == action.runtime else { throw BotFailure.stale }
+                try stillCurrent()
+            }
+        }
         func proxy(_ result: HermesCall.RequestAnswer) async throws -> BotJSON {
             if wire.speaksCanonicalProtocol {
-                try await wire.respond(toRequest: action.requestID, result: result.json) { [weak self] in
-                    guard let self else { throw BotFailure.stale }
-                    try self.check(action.generation)
-                    guard self.runtime == action.runtime else { throw BotFailure.stale }
-                    try stillCurrent()
-                }
+                try await respond(.result(result.json))
                 return .object(["status": .string("ok")])
             }
             let reply = try await send(.requestAnswer(id: action.requestID, result: result))
@@ -256,28 +261,32 @@ extension HermesConversationOwner {
             default: throw BotFailure.unsupported
             }
         }
-        let promptFence = action.promptGeneration.map { HermesCall.Fence(profile: target.profile, generation: $0) }
+        let fence = HermesCall.Fence(profile: target.profile, generation: action.promptGeneration)
         switch answer {
-        case .approval(let choice) where promptFence != nil:
+        case .approval(let choice) where fence.generation != nil:
             return try promptOutcome(try await send(.approvalRespond(sessionID: action.runtime, requestID: action.requestID,
-                                                                     choice: choice, fence: promptFence)))
-        case .questions(let answers) where promptFence != nil:
-            guard let promptFence, answers.count == 1, answers[0].questionID == nil else { throw BotFailure.unsupported }
+                                                                     choice: choice, fence: fence)))
+        case .questions(let answers) where fence.generation != nil:
+            guard answers.count == 1, answers[0].questionID == nil else { throw BotFailure.unsupported }
             return try promptOutcome(try await send(.clarifyRespond(sessionID: action.runtime, promptID: action.requestID,
-                                                                    answer: answers[0].text, fence: promptFence)))
+                                                                    answer: answers[0].text, fence: fence)))
         case .approval(let choice):
-            let reply = try await send(.approvalRespond(sessionID: action.runtime, requestID: action.requestID, choice: choice))
+            let reply = try await send(.approvalRespond(sessionID: action.runtime, requestID: action.requestID,
+                                                       choice: choice, fence: fence))
             guard let resolved = reply["resolved"].integer, resolved >= 0 else { return .uncertain }
             return resolved > 0 ? .answered : .alreadyResolved
         case .value(let value):
             return try await proxy(.value(value))["status"].text == "expired" ? .alreadyResolved : .answered
-        case .said(let said):
-            return try await proxy(.said(said))["status"].text == "expired" ? .alreadyResolved : .answered
+        case .notShown:
+            try await respond(.notShown)
+            return nil
+        case .skipBatch:
+            return try await proxy(.skipBatch)["status"].text == "expired" ? .alreadyResolved : .answered
         case .questions(let answers):
             for answer in answers {
                 let reply: BotJSON
                 if let id = answer.questionID {
-                    reply = try await send(.clarifyLock(requestID: action.requestID, questionID: id, answer: answer.text))
+                    reply = try await send(.clarifyLock(profile: target.profile, requestID: action.requestID, questionID: id, answer: answer.text))
                 } else {
                     reply = try await proxy(.answer(answer.text))
                 }

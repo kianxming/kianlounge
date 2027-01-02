@@ -154,7 +154,7 @@ final class BotMentionTests: XCTestCase {
         chat.host.always("session.redirect", .init(result: .object(["status": .string("queued")])))
         for mode in [BotPromptMode.queue, .steer, .redirect] {
             _ = try await chat.turn.submit("@helper \(mode)", mode: mode)
-            let method = mode.call(runtime: "", text: "").method
+            let method = mode.call(runtime: "", text: "", fence: chat.turn.engine.fence).method
             let text = try XCTUnwrap(chat.writes(method).last?["text"]?.text)
             XCTAssertEqual(BotMentions.displayText(text), "@helper \(mode)")
             XCTAssertNotEqual(text, "@helper \(mode)", "\(mode) carries the note")
@@ -199,6 +199,24 @@ final class BotMentionTests: XCTestCase {
         XCTAssertFalse(note.isEmpty)
         XCTAssertTrue(sent.hasSuffix(note))
         XCTAssertFalse(sent.contains("agent profile \"file\""))
+    }
+
+    func testLateAnswerLeavesStagedFilesAndMentionAnnotationsOutOfTheMessage() async throws {
+        let chat = await openChat(target: .canonicalChat(profile: "default"))
+        defer { chat.model.suspendStreamForBackground() }
+        await chat.model.uploadAttachment(data: Data("draft".utf8), filename: "note.txt")
+        let requests = chat.turn.requests
+        requests.receive(.object(["id": .string("ask"), "method": .string("clarify"), "params": .object([
+            "session_id": .string("runtime"), "question": .string("Who?")
+        ])]))
+        requests.questionDraft.typed[""] = "@inbox-triage"
+        requests.cancel(.object(["id": .string("ask"), "method": .string("clarify"), "reason": .string("timeout")]))
+        let answer = try XCTUnwrap(requests.lateAnswer)
+        chat.host.next("prompt.submit", .init(result: .object(["status": .string("streaming")])))
+        await chat.model.sendLateAnswer(answer)
+        XCTAssertEqual(chat.writes("prompt.submit").first?["text"], .string("Who?\n@inbox-triage"))
+        XCTAssertTrue(chat.writes("file.attach").isEmpty)
+        XCTAssertEqual(chat.model.pendingAttachments.count, 1)
     }
 
     func testASessionSendsMentionsAsTyped() async throws {

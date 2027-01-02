@@ -180,7 +180,7 @@ struct BotRoomFailure: Error, LocalizedError {
     var expired: Bool { code == 4114 || reason == "room_history_expired" }
     var errorDescription: String? {
         if expired { return String(localized: "This room’s history is no longer available.") }
-        if code == 4123 { return String(localized: "Restart the Hermes gateway on your Mac, then reconnect.") }
+        if code == 4123 { return String(localized: "Restart the Hermes gateway on your computer, then reconnect.") }
         if reason == "stale_generation" { return String(localized: "This chat changed on the server. Reopen it and try again.") }
         return BotFailure.rejected(code).localizedDescription
     }

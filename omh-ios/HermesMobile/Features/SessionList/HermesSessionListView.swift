@@ -315,15 +315,20 @@ struct HermesSessionListView: View {
         }) { creation in
             ProjectCreationSheet(
                 existingProjectCount: viewModel.projects.count, isSaving: viewModel.isCreatingProject,
-                folder: ProjectFolderField(initialPath: creation.folder) { await viewModel.completeHermesFolder($0) },
+                folder: ProjectFolderField(initialPath: creation.folder) {
+                    await viewModel.completeHermesFolder($0, profile: creation.session?.profile)
+                },
                 errorMessage: viewModel.projectSheetErrorMessage
             ) {
                 covers.creatingProject = nil
             } onSave: { name, color, folder in
                 Task {
-                    guard let saved = await viewModel.createHermesProject(named: name, color: color, folder: folder ?? "") else { return }
-                    covers.movingAfterCreation = creation.move(intoProjectNamed: name, savedOn: saved, isBusy: creation.session
-                        .map { viewModel.attentionState(for: $0) != nil } ?? false)
+                    guard let saved = await viewModel.createHermesProject(named: name, color: color, folder: folder ?? "",
+                                                                         profile: creation.session?.profile) else { return }
+                    covers.movingAfterCreation = creation.move(
+                        intoProjectNamed: name, savedOn: saved.folder, projectID: saved.id,
+                        isBusy: creation.session.map { viewModel.attentionState(for: $0) != nil } ?? false
+                    )
                     covers.creatingProject = nil
                 }
             }
@@ -436,7 +441,7 @@ struct HermesSessionListView: View {
             }
         }
         .onChange(of: covers.chat) { old, new in
-            if case .session(_, let key)? = old?.target, new?.id != old?.id { viewModel.noteHermesReturn(from: key) }
+            if case .session(let profile, let key)? = old?.target, new?.id != old?.id { viewModel.noteHermesReturn(from: key, profile: profile) }
             if let new, new.id != old?.id { SessionOpenSignpost.begin(sessionID: new.id.uuidString) }
             if let old, new?.id != old.id { shortcutReview.end(old.id) }
             if let new, viewModel.hermesCoveringChat != nil { viewModel.coverHermes(byChat: covers.building(new).listedKeys) }
@@ -922,9 +927,9 @@ struct HermesSessionListView: View {
             },
             duplicate: { session in Task { await duplicate(session) } },
             move: { session, projectID in
-                guard let project = viewModel.projects.first(where: { $0.projectId == projectID }),
+                guard let projectID, let project = viewModel.projects.first(where: { $0.projectId == projectID }),
                       let folder = project.hermes?.folder else { return }
-                covers.moving = HermesProjectMove(session: session, projectName: project.name ?? folder, folder: folder,
+                covers.moving = HermesProjectMove(session: session, projectName: project.name ?? folder, folder: folder, projectID: projectID,
                                            isBusy: viewModel.attentionState(for: session) != nil)
             },
             createProject: { session in covers.creatingProject = HermesProjectCreation(folder: session.workspace ?? "", session: session) },
@@ -1164,14 +1169,16 @@ struct HermesSessionListView: View {
     }
 
     private func move(_ move: HermesProjectMove) async {
-        guard let previous = await viewModel.moveHermesSession(move.session, toFolder: move.folder) else { return }
+        guard let previous = await viewModel.moveHermesSession(move.session, toFolder: move.folder, projectID: move.projectID) else { return }
         let message = String(localized: "Moved")
         actionToast.show(ActionToast(
             message: message, systemImage: "folder",
             accessibilityLabel: String.localizedStringWithFormat(String(localized: "%@, %@"),
                                                                  SessionRowView.displayTitle(for: move.session), message),
             actionTitle: String(localized: "Undo"),
-            action: { Task { _ = await viewModel.moveHermesSession(move.session, toFolder: previous) } }
+            action: {
+                Task { _ = await viewModel.moveHermesSession(move.session, toFolder: previous.folder, projectID: previous.projectID) }
+            }
         ))
     }
 
@@ -1578,7 +1585,10 @@ struct HermesSessionListCovers {
         return nil
     }
 
-    var selectedSessionID: String? { chat?.lineageRoot ?? selectedSessionKey }
+    var selectedSessionID: String? {
+        guard let chat, let key = chat.lineageRoot ?? selectedSessionKey else { return nil }
+        return SessionSummary.hermesID(key, profile: chat.target.profile)
+    }
 
     mutating func closeChat(for row: SessionSummary) {
         guard let chat, let key = selectedSessionKey,
@@ -1646,10 +1656,10 @@ struct HermesProjectCreation: Identifiable {
     let folder: String
     var session: SessionSummary?
 
-    func move(intoProjectNamed name: String, savedOn folder: String, isBusy: Bool) -> HermesProjectMove? {
-        guard let session, session.workspace != folder else { return nil }
+    func move(intoProjectNamed name: String, savedOn folder: String, projectID: String, isBusy: Bool) -> HermesProjectMove? {
+        guard let session else { return nil }
         return HermesProjectMove(session: session, projectName: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                 folder: folder, isBusy: isBusy)
+                                 folder: folder, projectID: projectID, isBusy: isBusy)
     }
 }
 
@@ -1657,6 +1667,7 @@ struct HermesProjectMove: Identifiable {
     let session: SessionSummary
     let projectName: String
     let folder: String
+    let projectID: String
     let isBusy: Bool
 
     var id: String { session.id }
@@ -1703,7 +1714,7 @@ private extension HermesSessionChat {
     var listedKeys: Set<String> {
         var keys = Set([lineageRoot, linkedRoot, botChatRoot].compactMap { $0 })
         if case .session(_, let key) = target { keys.insert(key) }
-        return keys
+        return Set(keys.map { SessionSummary.hermesID($0, profile: target.profile) })
     }
 }
 

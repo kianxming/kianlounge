@@ -62,13 +62,6 @@ enum HermesThemeRequest {
         return Change(theme: theme, accent: pick, answer: json(["success": .bool(true), "applied": .object(applied)]))
     }
 
-    static func said(_ params: BotJSON) -> String {
-        params["picker"].text == "accent"
-            ? "OMH, the iPhone app, has no picker card. Ask the user in the chat which accent they want "
-                + "(green, cyan, violet, pink, red, orange or a hex colour), then call set_theme with it."
-            : "OMH, the iPhone app, has no layouts to pick."
-    }
-
     private static func refusal(_ error: String, available: [String]) -> Change {
         Change(theme: nil, accent: nil, answer: json([
             "success": .bool(false), "error": .string(error), "available": .array(available.map(BotJSON.string))

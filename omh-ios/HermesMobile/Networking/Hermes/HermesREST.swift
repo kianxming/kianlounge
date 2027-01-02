@@ -623,6 +623,7 @@ enum HermesSessionChange: Equatable, Sendable {
     case pinned(Bool)
     case archived(Bool)
     case title(String)
+    case projectMembership(String?)
 
     fileprivate var field: String {
         switch self {
@@ -630,6 +631,7 @@ enum HermesSessionChange: Equatable, Sendable {
         case .pinned: return "pinned"
         case .archived: return "archived"
         case .title: return "title"
+        case .projectMembership: return "project_membership"
         }
     }
 
@@ -637,6 +639,10 @@ enum HermesSessionChange: Equatable, Sendable {
         switch self {
         case .unread(let flag), .pinned(let flag), .archived(let flag): return .bool(flag)
         case .title(let title): return .string(title)
+        case .projectMembership(let id):
+            guard let id else { return .object(["state": .string("auto")]) }
+            if id.isEmpty { return .object(["state": .string("detached")]) }
+            return .object(["state": .string("assigned"), "project_id": .string(id)])
         }
     }
 }

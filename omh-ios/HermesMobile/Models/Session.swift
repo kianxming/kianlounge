@@ -169,8 +169,18 @@ struct SessionSummary: Decodable, Equatable, Hashable, Identifiable {
         var botChatRoot: String? = nil
     }
 
+    static func hermesID(_ key: String, profile: String?) -> String {
+        guard let profile, !profile.isEmpty, profile != "default" else { return key }
+        return profile + "\u{0}" + key
+    }
+
+    var storedRowID: String {
+        guard let sessionId else { return id }
+        return hermes == nil ? sessionId : Self.hermesID(sessionId, profile: profile)
+    }
+
     var id: String {
-        if let hermes { return hermes.lineageRoot }
+        if let hermes { return Self.hermesID(hermes.lineageRoot, profile: profile) }
         if let sessionId, !sessionId.isEmpty {
             return sessionId
         }

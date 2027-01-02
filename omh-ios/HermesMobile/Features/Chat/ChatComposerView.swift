@@ -263,6 +263,7 @@ struct MessageComposerView: View {
     @Bindable var modelSelector: ComposerModelSelector
     var modelConfirmationControls: BotChatControls?
     var approvals: ComposerApprovals?
+    var onOpenApprovals: () async -> Void = {}
     var onSetYolo: (Bool) -> Void = { _ in }
     var onSelectApprovalMode: (HermesApprovalMode) -> Void = { _ in }
     var showsNewChatControls = false
@@ -1492,6 +1493,7 @@ struct MessageComposerView: View {
             onSelectModel: selectModel,
             onSelectEffort: onSelectReasoningEffort,
             onSelectFastMode: onSelectFastMode,
+            onOpenApprovals: onOpenApprovals,
             onSetYolo: onSetYolo,
             onSelectApprovalMode: onSelectApprovalMode,
             catalog: $modelSelector.catalog,

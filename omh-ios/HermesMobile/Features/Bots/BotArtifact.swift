@@ -21,25 +21,22 @@ enum BotArtifactFailure: Error, LocalizedError {
 
 enum BotArtifactReference {
     static func path(_ raw: String, address: URL) throws -> String {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, !value.contains("\0"), !value.hasPrefix("//") else {
-            throw BotArtifactFailure.invalidReference
-        }
-        if BotAttachmentUpload.isHostAbsolute(value) { return value }
-        if let url = URL(string: value), let scheme = url.scheme {
-            if scheme.lowercased() == "file", url.host == nil || url.host == "" || url.host == "localhost" {
-                return url.path(percentEncoded: false)
+        var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !HostPath.isDrive(path), let url = URL(string: path), let scheme = url.scheme {
+            if let file = HostPath.filePath(url) { return file }
+            guard ["https", "http"].contains(scheme.lowercased()),
+                  url.scheme == address.scheme, url.host == address.host, url.port == address.port,
+                  url.path.hasPrefix(address.path),
+                  ["/api/fs/download", "/api/files/download", "/api/media", "/api/fs/read-data-url"]
+                      .contains(String(url.path.dropFirst(address.path.count))),
+                  let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let query = parts.queryItems?.first(where: { $0.name == "path" })?.value,
+                  HostPath.isDrive(query) || URL(string: query)?.scheme == nil else {
+                throw BotArtifactFailure.invalidReference
             }
-            if ["https", "http"].contains(scheme.lowercased()),
-               url.scheme == address.scheme, url.host == address.host, url.port == address.port,
-               url.path.hasPrefix(address.path),
-               ["/api/fs/download", "/api/files/download", "/api/media", "/api/fs/read-data-url"]
-                   .contains(String(url.path.dropFirst(address.path.count))),
-               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let path = parts.queryItems?.first(where: { $0.name == "path" })?.value,
-               !path.isEmpty, !path.contains("\0") { return path }
-            throw BotArtifactFailure.invalidReference
+            path = query
         }
-        return value
+        guard HostPath.isLocal(path) else { throw BotArtifactFailure.invalidReference }
+        return path
     }
 }

@@ -209,7 +209,9 @@ import OSLog
                 } else {
                     step = "login"
                     guard !connection.hasNoCredentials else { throw BotFailure.signInChanged }
-                    guard status["auth_providers"].list?.contains(.string("basic")) == true else { throw BotFailure.browserSignIn }
+                    guard status["auth_providers"].list?.contains(.string("basic")) == true else {
+                        throw methods.contains(.browser) ? BotFailure.signInChanged : BotFailure.browserSignIn
+                    }
                     _ = try await decoded(.login(username: connection.username, password: connection.password), on: session)
                     try checkCurrent()
                     update(record) { $0[.signIn] = .passed }

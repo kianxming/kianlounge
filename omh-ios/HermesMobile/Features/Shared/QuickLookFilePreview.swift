@@ -26,7 +26,7 @@ final class QuickLookTemporaryFile: Sendable {
     private init(named name: String) throws {
         let directory = TemporaryFile.quickLook.newDirectoryURL()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let filename = name.split(separator: "/").last.map(String.init) ?? ""
+        let filename = HostPath.name(name)
         url = directory.appendingPathComponent(
             filename.isEmpty || filename == "." || filename == ".." ? "File" : filename
         )

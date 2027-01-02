@@ -180,6 +180,7 @@ struct TaskRunHistoryRow: View {
         switch outcome {
         case .running: return [String(localized: "Running")]
         case .completed: return [String(localized: "Completed")]
+        case .deliveryFailed: return [String(localized: "Delivery failed")]
         case .failed(let reason): return [String(localized: "Failed")] + [reason].compactMap { $0 }
         case .stopped(let reason): return [String(localized: "Stopped")] + [reason].compactMap { $0 }
         case .missed(let reason): return [String(localized: "Missed")] + [reason].compactMap { $0 }
@@ -193,7 +194,7 @@ struct TaskRunHistoryRow: View {
         case .completed: return .green
         case .failed: return .red
         case .stopped: return .secondary
-        case .missed: return .orange
+        case .missed, .deliveryFailed: return .orange
         case nil: return Color(uiColor: .appTextTertiary)
         }
     }

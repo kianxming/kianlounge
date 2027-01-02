@@ -71,7 +71,7 @@ import XCTest
         XCTAssertEqual(create["name"], .string("home-hunter"))
         XCTAssertEqual(create["description"], .string("Finds apartments"))
         XCTAssertEqual(create["model"], .string("gpt-6")); XCTAssertEqual(create["provider"], .string("openai"))
-        XCTAssertEqual(create["share_auth"], .bool(true), "sharing is the default; nothing is copied")
+        XCTAssertEqual(create["share_auth"], .bool(true))
         XCTAssertNil(create["mirror_credentials"]); XCTAssertNil(create["clone_from"])
         XCTAssertNil(create["soul"], "empty instructions keep the host's default SOUL.md")
         XCTAssertNil(create["no_skills"], "bundled skills are the default")
@@ -100,7 +100,9 @@ import XCTest
         creator.setTitle("Chief of Staff")
         creator.draft.instructions = "  \n "
         creator.draft.skipsBundledSkills = true
+        creator.draft.sharesCredentials = false
         await creator.create()
+        XCTAssertEqual(wire.calls.first?.1["mirror_credentials"], .bool(false))
         XCTAssertNil(wire.calls[0].1["soul"], "whitespace-only instructions are not sent")
         XCTAssertEqual(wire.calls[0].1["no_skills"], .bool(true))
 
@@ -120,6 +122,12 @@ import XCTest
         XCTAssertEqual(creator.name, "triage-copy")
         XCTAssertEqual(creator.draft.role, "Sorts mail")
         creator.draft.sharesCredentials = false
+        XCTAssertFalse(creator.canCreate)
+        await creator.create()
+        XCTAssertTrue(wire.calls.isEmpty)
+        XCTAssertFalse(creator.hasStarted)
+
+        creator.draft.sharesCredentials = true
         creator.draft.instructions = "Ignored for a copy"; creator.draft.skipsBundledSkills = true
 
         await creator.create()
@@ -128,8 +136,8 @@ import XCTest
         XCTAssertEqual(create["clone_from"], .string("triage"))
         XCTAssertNil(create["soul"], "a copy keeps the source's instructions")
         XCTAssertNil(create["no_skills"], "the host refuses no_skills with clone_from")
-        XCTAssertEqual(create["mirror_credentials"], .bool(false))
-        XCTAssertNil(create["share_auth"])
+        XCTAssertNil(create["mirror_credentials"])
+        XCTAssertEqual(create["share_auth"], .bool(true))
         let look = try XCTUnwrap(wire.calls[1].1["ui_meta"]?["hermes-bots"].fields)
         XCTAssertEqual(look["shape"], .string("drop")); XCTAssertEqual(look["color"], .string("#14b8a6"))
         XCTAssertEqual(look["title"], .string("Triage copy"))

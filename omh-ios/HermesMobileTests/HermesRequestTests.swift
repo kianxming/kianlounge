@@ -34,14 +34,14 @@ final class HermesRequestTests: XCTestCase {
 
     func testPromptSubmitCarriesBoundedTitlePreviewOutsidePromptText() throws {
         let preview = String(repeating: "😀", count: 1_500)
-        let call = HermesCall.promptSubmit(sessionID: "runtime", text: "@file:pasted-text.txt", titlePreview: preview)
+        let call = HermesCall.promptSubmit(sessionID: "runtime", text: "@file:pasted-text.txt", fence: .init(profile: "triage", generation: nil), titlePreview: preview)
         let params = try call.params(hostVersion: "0.23.1")
         XCTAssertEqual(params["text"]?.text, "@file:pasted-text.txt")
         XCTAssertEqual(params["title_preview"]?.text?.utf16.count, HermesCompatibility.titlePreviewLimit)
         XCTAssertEqual(params["title_preview"]?.text, String(repeating: "😀", count: 500))
         XCTAssertNil(try call.params(hostVersion: "0.21.5")["title_preview"])
         XCTAssertNil(try call.params(hostVersion: nil)["title_preview"], "unknown server versions must omit the optional field")
-        XCTAssertNil(try HermesCall.promptSubmit(sessionID: "runtime", text: "hi").params()["title_preview"])
+        XCTAssertNil(try HermesCall.promptSubmit(sessionID: "runtime", text: "hi", fence: .init(profile: "triage", generation: nil)).params()["title_preview"])
     }
 
     func testApprovalSummarySendsTheFlaggedCommandOutsideTheConversation() throws {
@@ -52,11 +52,13 @@ final class HermesRequestTests: XCTestCase {
         XCTAssertEqual(params["input"]?.text, input)
         XCTAssertEqual(params["session_id"]?.text, "runtime")
         XCTAssertEqual(params["profile"]?.text, "dev")
+        XCTAssertEqual(call.canonicalParams(params)["profile"]?.text, "dev")
         XCTAssertTrue(params["instructions"]?.text?.contains("in Japanese") == true, "a Japanese app asks for Japanese")
         XCTAssertNil(params["template"], "A command is not a commit-message template")
     }
 
     func testEveryCallSendsItsExactWireShape() throws {
+        let fence = HermesCall.Fence(profile: "triage", generation: nil)
         let members = [HermesCall.RoomMember(memberID: "default", profile: "default", handle: "hermes", displayName: "Hermes"),
                        HermesCall.RoomMember(memberID: "dev", profile: "dev", handle: "dev")]
         let look: [String: BotJSON] = ["title": .string("Triage"), "desktop_only": .bool(true)]
@@ -94,19 +96,22 @@ final class HermesRequestTests: XCTestCase {
             (.sessionCreate(profile: "triage"), "session.create",
              ["profile": .string("triage"), "title": .string("Bot Chat"), "hidden": .bool(true), "follow_profile_config": .bool(true),
               "source": .string("gui")]),
+            (.sessionDraft(profile: "triage"), "session.create",
+             ["profile": .string("triage"), "hidden": .bool(true), "follow_profile_config": .bool(true),
+              "close_on_disconnect": .bool(true), "source": .string("gui")]),
             (.sessionNew(profile: "triage"), "session.create", ["profile": .string("triage"), "source": .string("gui")]),
             (.sessionNew(profile: "triage", cwd: "/work", model: .init(id: "gpt-6", provider: "openai")), "session.create",
              ["profile": .string("triage"), "cwd": .string("/work"), "model": .string("gpt-6"), "provider": .string("openai"),
               "source": .string("gui")]),
-            (.sessionTitle(sessionID: "runtime"), "session.title", ["session_id": .string("runtime"), "title": .string("Bot Chat")]),
-            (.sessionRename(runtime: "runtime", title: "Plan"), "session.title",
+            (.sessionTitle(profile: "triage", sessionID: "runtime"), "session.title", ["session_id": .string("runtime"), "title": .string("Bot Chat")]),
+            (.sessionRename(profile: "triage", runtime: "runtime", title: "Plan"), "session.title",
              ["session_id": .string("runtime"), "title": .string("Plan")]),
-            (.sessionClose(runtime: "runtime"), "session.close", ["session_id": .string("runtime")]),
+            (.sessionClose(profile: "triage", runtime: "runtime"), "session.close", ["session_id": .string("runtime")]),
             (.sessionDelete(profile: "triage", storedKey: "tip"), "session.delete",
              ["session_id": .string("tip"), "profile": .string("triage")]),
-            (.sessionBranch(runtime: "runtime", name: nil, count: 6), "session.branch",
+            (.sessionBranch(profile: "triage", runtime: "runtime", name: nil, count: 6), "session.branch",
              ["session_id": .string("runtime"), "count": .number(6)]),
-            (.sessionBranch(runtime: "runtime", name: "Experiment", count: nil), "session.branch",
+            (.sessionBranch(profile: "triage", runtime: "runtime", name: "Experiment", count: nil), "session.branch",
              ["session_id": .string("runtime"), "name": .string("Experiment")]),
             (.sessionWorkspaceMove(profile: "triage", storedKey: "tip", cwd: "/work"), "session.workspace.move",
              ["session_key": .string("tip"), "cwd": .string("/work"), "profile": .string("triage")]),
@@ -133,31 +138,31 @@ final class HermesRequestTests: XCTestCase {
             (.sessionActiveList(), "session.active_list", [:]),
             (.sessionActiveList(profile: "work"), "session.active_list", ["profile": .string("work")]),
             (.setupStatus(profile: "work"), "setup.status", ["profile": .string("work")]),
-            (.promptSubmit(sessionID: "runtime", text: "hi"), "prompt.submit",
+            (.promptSubmit(sessionID: "runtime", text: "hi", fence: fence), "prompt.submit",
              ["session_id": .string("runtime"), "text": .string("hi"), "queued": .bool(true)]),
-            (.promptRewind(sessionID: "runtime", text: "hi", beforeRowID: 41, deep: false), "prompt.submit",
+            (.promptRewind(profile: "triage", sessionID: "runtime", text: "hi", beforeRowID: 41, deep: false), "prompt.submit",
              ["session_id": .string("runtime"), "text": .string("hi"), "truncate_before_row_id": .number(41),
               "confirm_truncate": .bool(true), "confirm_empty_truncate": .bool(true)]),
-            (.sessionSteer(sessionID: "runtime", text: "hi"), "session.steer", ["session_id": .string("runtime"), "text": .string("hi")]),
-            (.sessionRedirect(sessionID: "runtime", text: "hi"), "session.redirect", ["session_id": .string("runtime"), "text": .string("hi")]),
-            (.sessionInterrupt(sessionID: "runtime"), "session.interrupt", ["session_id": .string("runtime")]),
-            (.sessionUndo(runtime: "runtime"), "session.undo", ["session_id": .string("runtime")]),
+            (.sessionSteer(sessionID: "runtime", text: "hi", fence: fence), "session.steer", ["session_id": .string("runtime"), "text": .string("hi")]),
+            (.sessionRedirect(sessionID: "runtime", text: "hi", fence: fence), "session.redirect", ["session_id": .string("runtime"), "text": .string("hi")]),
+            (.sessionInterrupt(sessionID: "runtime", fence: fence), "session.interrupt", ["session_id": .string("runtime")]),
+            (.sessionUndo(profile: "triage", runtime: "runtime"), "session.undo", ["session_id": .string("runtime")]),
             (.sessionCompress(runtime: "runtime", focus: nil, profile: "triage"), "session.compress",
              ["session_id": .string("runtime"), "profile": .string("triage")]),
             (.sessionCompress(runtime: "runtime", focus: "the API", profile: "triage"), "session.compress",
              ["session_id": .string("runtime"), "profile": .string("triage"), "focus_topic": .string("the API")]),
-            (.promptBtw(sessionID: "runtime", text: "why?"), "prompt.btw", ["session_id": .string("runtime"), "text": .string("why?")]),
-            (.promptBackground(sessionID: "runtime", text: "sum up"), "prompt.background",
+            (.promptBtw(profile: "triage", sessionID: "runtime", text: "why?"), "prompt.btw", ["session_id": .string("runtime"), "text": .string("why?")]),
+            (.promptBackground(profile: "triage", sessionID: "runtime", text: "sum up"), "prompt.background",
              ["session_id": .string("runtime"), "text": .string("sum up")]),
-            (.fileAttach(sessionID: "runtime", name: "id-a.txt", dataURL: "data:text/plain;base64,YQ=="), "file.attach",
+            (.fileAttach(profile: "triage", sessionID: "runtime", name: "id-a.txt", dataURL: "data:text/plain;base64,YQ=="), "file.attach",
              ["session_id": .string("runtime"), "name": .string("id-a.txt"), "data_url": .string("data:text/plain;base64,YQ==")]),
-            (.approvalRespond(sessionID: "runtime", requestID: "r1", choice: .session), "approval.respond",
+            (.approvalRespond(sessionID: "runtime", requestID: "r1", choice: .session, fence: fence), "approval.respond",
              ["session_id": .string("runtime"), "request_id": .string("r1"), "choice": .string("session")]),
             (.requestAnswer(id: "srq", result: .value("secret")), "request.answer",
              ["id": .string("srq"), "result": .object(["value": .string("secret")])]),
             (.requestAnswer(id: "srq", result: .answer("yes")), "request.answer",
              ["id": .string("srq"), "result": .object(["answer": .string("yes")])]),
-            (.clarifyLock(requestID: "srq", questionID: "q1", answer: "yes"), "clarify.lock",
+            (.clarifyLock(profile: "triage", requestID: "srq", questionID: "q1", answer: "yes"), "clarify.lock",
              ["request_id": .string("srq"), "question_id": .string("q1"), "answer": .string("yes")]),
             (.modelOptions(sessionID: "runtime", profile: "triage"), "model.options",
              ["session_id": .string("runtime"), "profile": .string("triage")]),
@@ -184,8 +189,8 @@ final class HermesRequestTests: XCTestCase {
              ["session_id": .string("runtime"), "profile": .string("triage")]),
             (.sessionControl(sessionID: "runtime", profile: "triage", action: "compress"), "session.control",
              ["session_id": .string("runtime"), "profile": .string("triage"), "action": .string("compress")]),
-            (.commandsCatalog(sessionID: "runtime"), "commands.catalog", ["session_id": .string("runtime")]),
-            (.commandDispatch(name: "work", argument: "fix it", sessionID: "runtime"), "command.dispatch",
+            (.commandsCatalog(profile: "triage", sessionID: "runtime"), "commands.catalog", ["session_id": .string("runtime")]),
+            (.commandDispatch(profile: "triage", name: "work", argument: "fix it", sessionID: "runtime"), "command.dispatch",
              ["name": .string("work"), "arg": .string("fix it"), "session_id": .string("runtime")]),
             (.completePath(word: "src", sessionID: "runtime", profile: "triage"), "complete.path",
              ["word": .string("src"), "session_id": .string("runtime"), "profile": .string("triage")]),
@@ -193,16 +198,52 @@ final class HermesRequestTests: XCTestCase {
              ["word": .string("~/src/ap"), "profile": .string("triage")]),
             (.completeFolder(word: "~/src/ap", profile: "triage", sessionID: "runtime"), "complete.path",
              ["word": .string("~/src/ap"), "profile": .string("triage"), "session_id": .string("runtime")]),
-            (.completeSlash(text: "/approvals ", sessionID: "runtime"), "complete.slash",
+            (.completeSlash(profile: "triage", text: "/approvals ", sessionID: "runtime"), "complete.slash",
              ["text": .string("/approvals "), "session_id": .string("runtime")]),
-            (.slashExec(sessionID: "runtime", command: "/context all"), "slash.exec",
+            (.slashExec(profile: "triage", sessionID: "runtime", command: "/context all"), "slash.exec",
              ["session_id": .string("runtime"), "command": .string("/context all")]),
-            (.subagentList(sessionID: "runtime"), "subagent.list", ["session_id": .string("runtime")]),
+            (.subagentList(profile: "triage", sessionID: "runtime"), "subagent.list", ["session_id": .string("runtime")]),
             (.subagentRoster(profile: "triage"), "subagent.roster", ["profile": .string("triage")]),
-            (.subagentTail(sessionID: "runtime", subagentID: "w1"), "subagent.tail",
+            (.subagentTail(profile: "triage", sessionID: "runtime", subagentID: "w1"), "subagent.tail",
              ["session_id": .string("runtime"), "subagent_id": .string("w1")]),
-            (.subagentInterrupt(sessionID: "runtime", subagentID: "w1"), "subagent.interrupt",
+            (.subagentInterrupt(profile: "triage", sessionID: "runtime", subagentID: "w1"), "subagent.interrupt",
              ["session_id": .string("runtime"), "subagent_id": .string("w1")]),
+            (.approvalPending(profile: "triage", sessionID: "runtime"), "approval.pending", ["session_id": .string("runtime")]),
+            (.rollbackList(profile: "triage", runtime: "runtime"), "rollback.list", ["session_id": .string("runtime")]),
+            (.rollbackDiff(profile: "triage", runtime: "runtime", hash: "abc"), "rollback.diff",
+             ["session_id": .string("runtime"), "hash": .string("abc")]),
+            (.rollbackRestore(profile: "triage", runtime: "runtime", hash: "abc", filePath: "notes"), "rollback.restore",
+             ["session_id": .string("runtime"), "hash": .string("abc"), "file_path": .string("notes")]),
+            (.connectionRespond(profile: "triage", sessionID: "runtime", opID: "op", answer: .continueWithout), "connection.respond",
+             ["owner": .object(["type": .string("session"), "session_id": .string("runtime")]), "op_id": .string("op"),
+              "result": .object(["settled_by": .string("continue")])]),
+            (.subagentSteer(profile: "triage", sessionID: "runtime", subagentID: "w1", text: "go"), "subagent.steer",
+             ["session_id": .string("runtime"), "subagent_id": .string("w1"), "text": .string("go")]),
+            (.processList(profile: "triage", sessionID: "runtime"), "process.list", ["session_id": .string("runtime")]),
+            (.processKill(profile: "triage", sessionID: "runtime", processID: "p"), "process.kill",
+             ["session_id": .string("runtime"), "process_id": .string("p")]),
+            (.sessionContextBreakdown(sessionID: "runtime", profile: "triage"), "session.context_breakdown",
+             ["session_id": .string("runtime"), "profile": .string("triage")]),
+            (.completeWorkspacePath(word: "src", cwd: "/work", profile: "triage", sessionID: "runtime"), "complete.path",
+             ["word": .string("src"), "cwd": .string("/work"), "session_id": .string("runtime"), "profile": .string("triage")]),
+            (.sessionDetach(profile: "triage", sessionID: "runtime", subscriptionID: "sub"), "session.detach",
+             ["session_id": .string("runtime"), "profile": .string("triage"), "subscription_id": .string("sub")]),
+            (.promptCancel(profile: "triage", sessionID: "runtime", admissionID: "a"), "prompt.cancel",
+             ["session_id": .string("runtime"), "profile": .string("triage"), "admission_id": .string("a")]),
+            (.promptSteerQueued(profile: "triage", sessionID: "runtime", admissionID: "a"), "prompt.steer_queued",
+             ["session_id": .string("runtime"), "profile": .string("triage"), "admission_id": .string("a")]),
+            (.promptReplaceQueued(profile: "triage", sessionID: "runtime", admissionID: "a", submissionID: "s", text: "hi"),
+             "prompt.replace_queued", ["session_id": .string("runtime"), "profile": .string("triage"),
+                                      "admission_id": .string("a"), "submission_id": .string("s"), "text": .string("hi")]),
+            (.promptResumeQueue(profile: "triage", sessionID: "runtime"), "prompt.resume_queue",
+             ["session_id": .string("runtime"), "profile": .string("triage")]),
+            (.promptResolveUnknown(sessionID: "runtime", admissionID: "a", fence: fence), "prompt.resolve_unknown",
+             ["session_id": .string("runtime"), "profile": .string("triage"), "admission_id": .string("a")]),
+            (.clarifyRespond(sessionID: "runtime", promptID: "p", answer: "hi", fence: fence), "clarify.respond",
+             ["session_id": .string("runtime"), "profile": .string("triage"), "prompt_id": .string("p"), "answer": .string("hi")]),
+            (.sessionMutate(.init(profile: "triage", sessionID: "runtime", requestID: "r", revision: 1, operation: .delete)),
+             "session.mutate", ["session_id": .string("runtime"), "profile": .string("triage"), "request_id": .string("r"),
+                                "expected_revision": .number(1), "operation": .string("delete"), "payload": .object([:])]),
             (.groupsCapabilities, "groups.capabilities", [:]),
             (.groupsList(offset: 500), "groups.list", ["limit": .number(500), "offset": .number(500)]),
             (.groupsState(roomID: "room"), "groups.state", ["room_id": .string("room")]),
@@ -237,7 +278,14 @@ final class HermesRequestTests: XCTestCase {
         ]
         for (call, method, params) in cases {
             XCTAssertEqual(call.method, method)
-            XCTAssertEqual(try call.params(), params, method)
+            let legacy = try call.params()
+            XCTAssertEqual(legacy, params, method)
+            if method == "session.active_list" {
+                XCTAssertEqual(call.canonicalParams(legacy)["profile"], params["profile"])
+            } else if params["session_id"] != nil || params["session_key"] != nil || params["owner"]?["session_id"].text != nil
+                || method == "clarify.lock" || method == "session.create" || method == "session.list" {
+                XCTAssertEqual(call.canonicalParams(legacy)["profile"], .string("triage"), method)
+            }
         }
     }
 
@@ -264,27 +312,28 @@ final class HermesRequestTests: XCTestCase {
             .profilesCreate(.init(name: "home-hunter", model: unprovided, sharesCredentials: true)),
             .profilesCreate(.init(name: "home-hunter", description: "", sharesCredentials: true)),
             .profilesCreate(.init(name: "home-hunter", cloneFrom: "inbox-triage", skipsBundledSkills: true, sharesCredentials: true)),
+            .profilesCreate(.init(name: "home-hunter", cloneFrom: "inbox-triage", sharesCredentials: false)),
             .sessionCreate(profile: ""),
-            .sessionTitle(sessionID: ""),
-            .subagentList(sessionID: ""),
-            .subagentTail(sessionID: "runtime", subagentID: ""),
-            .subagentTail(sessionID: "", subagentID: "worker"),
-            .subagentInterrupt(sessionID: "runtime", subagentID: ""),
-            .commandsCatalog(sessionID: ""),
-            .commandDispatch(name: "/work", argument: "", sessionID: "runtime"),
-            .commandDispatch(name: "work fix", argument: "", sessionID: "runtime"),
-            .commandDispatch(name: "work\n", argument: "", sessionID: "runtime"),
-            .commandDispatch(name: "", argument: "", sessionID: "runtime"),
-            .commandDispatch(name: "work", argument: "", sessionID: ""),
+            .sessionTitle(profile: "triage", sessionID: ""),
+            .subagentList(profile: "triage", sessionID: ""),
+            .subagentTail(profile: "triage", sessionID: "runtime", subagentID: ""),
+            .subagentTail(profile: "triage", sessionID: "", subagentID: "worker"),
+            .subagentInterrupt(profile: "triage", sessionID: "runtime", subagentID: ""),
+            .commandsCatalog(profile: "triage", sessionID: ""),
+            .commandDispatch(profile: "triage", name: "/work", argument: "", sessionID: "runtime"),
+            .commandDispatch(profile: "triage", name: "work fix", argument: "", sessionID: "runtime"),
+            .commandDispatch(profile: "triage", name: "work\n", argument: "", sessionID: "runtime"),
+            .commandDispatch(profile: "triage", name: "", argument: "", sessionID: "runtime"),
+            .commandDispatch(profile: "triage", name: "work", argument: "", sessionID: ""),
             .completePath(word: "", sessionID: "runtime", profile: "default"),
             .completePath(word: "src Ch", sessionID: "runtime", profile: "default"),
             .completePath(word: "src", sessionID: "", profile: "default"),
             .completePath(word: "src", sessionID: "runtime", profile: ""),
-            .connectionRespond(sessionID: "runtime", opID: "op-1", answer: .skip(target: "")),
-            .connectionRespond(sessionID: "runtime", opID: "op-1", answer: .connect(target: "github", env: ["GITHUB_TOKEN": ""])),
-            .connectionRespond(sessionID: "runtime", opID: "op-1", answer: .connect(target: "github", env: ["": "ghp_1"])),
-            .connectionRespond(sessionID: "runtime", opID: "", answer: .continueWithout),
-            .connectionRespond(sessionID: "", opID: "op-1", answer: .continueWithout),
+            .connectionRespond(profile: "triage", sessionID: "runtime", opID: "op-1", answer: .skip(target: "")),
+            .connectionRespond(profile: "triage", sessionID: "runtime", opID: "op-1", answer: .connect(target: "github", env: ["GITHUB_TOKEN": ""])),
+            .connectionRespond(profile: "triage", sessionID: "runtime", opID: "op-1", answer: .connect(target: "github", env: ["": "ghp_1"])),
+            .connectionRespond(profile: "triage", sessionID: "runtime", opID: "", answer: .continueWithout),
+            .connectionRespond(profile: "triage", sessionID: "", opID: "op-1", answer: .continueWithout),
             set(.reasoning("off")), set(.reasoning("show")), set(.reasoning("hide")), set(.personality(" ")),
             set(.model(value: "model --provider provider", confirmExpensive: false)),
             set(.fast(true), session: ""),
@@ -297,14 +346,14 @@ final class HermesRequestTests: XCTestCase {
             .groupsRetry(roomID: "room", taskID: "../task"),
             .groupsCreate(.init(roomID: "room", name: "Created", members: [member])),
             .groupsRename(roomID: "room", eventID: "event", name: " "),
-            .promptRewind(sessionID: "", text: "hi", beforeRowID: 41, deep: false),
-            .promptRewind(sessionID: "runtime", text: " \n", beforeRowID: 41, deep: false),
-            .promptRewind(sessionID: "runtime", text: "hi", beforeRowID: 0, deep: false),
-            .sessionUndo(runtime: ""),
-            .promptBtw(sessionID: "", text: "why?"),
-            .promptBtw(sessionID: "runtime", text: " \n"),
-            .promptBackground(sessionID: "", text: "sum up"),
-            .promptBackground(sessionID: "runtime", text: "")
+            .promptRewind(profile: "triage", sessionID: "", text: "hi", beforeRowID: 41, deep: false),
+            .promptRewind(profile: "triage", sessionID: "runtime", text: " \n", beforeRowID: 41, deep: false),
+            .promptRewind(profile: "triage", sessionID: "runtime", text: "hi", beforeRowID: 0, deep: false),
+            .sessionUndo(profile: "triage", runtime: ""),
+            .promptBtw(profile: "triage", sessionID: "", text: "why?"),
+            .promptBtw(profile: "triage", sessionID: "runtime", text: " \n"),
+            .promptBackground(profile: "triage", sessionID: "", text: "sum up"),
+            .promptBackground(profile: "triage", sessionID: "runtime", text: "")
         ]
         for call in rejected {
             XCTAssertThrowsError(try call.params(), "\(call)") { XCTAssertEqual($0 as? BotFailure, .unsupported, "\(call)") }
@@ -312,19 +361,19 @@ final class HermesRequestTests: XCTestCase {
     }
 
     func testSlashCallsAdmitOnlyOneNamedLine() {
-        XCTAssertNoThrow(try HermesCall.slashExec(sessionID: "runtime", command: "/context").params())
-        XCTAssertNoThrow(try HermesCall.slashExec(sessionID: "runtime", command: "/queue hi there").params())
+        XCTAssertNoThrow(try HermesCall.slashExec(profile: "triage", sessionID: "runtime", command: "/context").params())
+        XCTAssertNoThrow(try HermesCall.slashExec(profile: "triage", sessionID: "runtime", command: "/queue hi there").params())
         for command in ["", "/", "context", "/ context", "/queue hi\nthere"] {
-            XCTAssertThrowsError(try HermesCall.slashExec(sessionID: "runtime", command: command).params(), command)
+            XCTAssertThrowsError(try HermesCall.slashExec(profile: "triage", sessionID: "runtime", command: command).params(), command)
         }
-        XCTAssertThrowsError(try HermesCall.slashExec(sessionID: "", command: "/context").params())
+        XCTAssertThrowsError(try HermesCall.slashExec(profile: "triage", sessionID: "", command: "/context").params())
 
-        XCTAssertNoThrow(try HermesCall.completeSlash(text: "/approvals ", sessionID: "runtime").params())
-        XCTAssertNoThrow(try HermesCall.completeSlash(text: "/queue list e", sessionID: "runtime").params())
+        XCTAssertNoThrow(try HermesCall.completeSlash(profile: "triage", text: "/approvals ", sessionID: "runtime").params())
+        XCTAssertNoThrow(try HermesCall.completeSlash(profile: "triage", text: "/queue list e", sessionID: "runtime").params())
         for text in ["/con", "/", "/ approvals", "approvals ", "/approvals \nx"] {
-            XCTAssertThrowsError(try HermesCall.completeSlash(text: text, sessionID: "runtime").params(), text)
+            XCTAssertThrowsError(try HermesCall.completeSlash(profile: "triage", text: text, sessionID: "runtime").params(), text)
         }
-        XCTAssertThrowsError(try HermesCall.completeSlash(text: "/approvals ", sessionID: "").params())
+        XCTAssertThrowsError(try HermesCall.completeSlash(profile: "triage", text: "/approvals ", sessionID: "").params())
     }
 
     func testAGitWriteNamesOneExactFile() throws {

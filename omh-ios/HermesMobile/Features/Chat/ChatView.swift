@@ -758,6 +758,7 @@ struct ChatView: View {
             modelSelector: viewModel.modelSelector,
             modelConfirmationControls: viewModel.hermesSettings?.controls,
             approvals: viewModel.composerApprovals,
+            onOpenApprovals: { await viewModel.hermesRequests?.refreshApprovalBypass() },
             onSetYolo: { enabled in
                 Task { await viewModel.setSessionApprovalBypass(enabled) }
             },
@@ -1720,6 +1721,7 @@ struct ChatView: View {
             toolCalls: viewModel.latestTurnToolCalls,
             files: rows.files,
             scope: git?.isHermes == true ? rows.scope : nil,
+            windows: HostPath.isDrive(viewModel.hermesWorkspace?.cwd ?? ""),
             rowPath: { path in git.map { $0.rowPath(forToolPath: path) } ?? path }
         )
         return summary.hasChanges ? summary : nil
@@ -2544,6 +2546,9 @@ struct ChatView: View {
             activityProgress: live == nil ? nil : activityProgress,
             isCompacting: live?.isCompacting == true,
             requestWithdrawal: live?.hermesRequests?.withdrawal,
+            lateAnswer: live?.hermesRequests?.lateAnswer,
+            onSendLateAnswer: { answer in Task { await live?.sendLateAnswer(answer) } },
+            onDismissLateAnswer: { live?.hermesRequests?.dismissLateAnswer($0) },
             showsScrollToBottomButton: live != nil && showsScrollToBottomButton,
             shouldFollowLatestMessage: live != nil && shouldFollowLatestMessage,
             isDisclosureSettling: isDisclosureSettling,

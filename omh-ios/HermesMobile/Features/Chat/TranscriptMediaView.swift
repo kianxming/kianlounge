@@ -47,6 +47,7 @@ private struct HermesDocumentPreviewKey: EnvironmentKey {
 struct TranscriptMediaContentView: View {
     let segments: [TranscriptMediaSegment]
     let cacheNamespace: String
+    let originID: String?
     let loadMediaImage: TranscriptMediaImageLoader?
     let loadMediaData: ((TranscriptMediaReference) async -> Data?)?
     let onPreviewMedia: ((TranscriptMediaReference) -> Void)?
@@ -64,7 +65,9 @@ struct TranscriptMediaContentView: View {
                 case let .media(reference):
                     let thumbnail = TranscriptMediaThumbnailView(
                         reference: reference,
-                        cacheNamespace: cacheNamespace,
+                        imageCacheKey: TranscriptMediaImageCacheKey(
+                            namespace: cacheNamespace, reference: reference, originID: originID
+                        ),
                         loadMediaImage: loadMediaImage,
                         loadMediaData: loadMediaData,
                         onPreviewMedia: onPreviewMedia,
@@ -85,7 +88,7 @@ struct TranscriptMediaContentView: View {
 
 private struct TranscriptMediaThumbnailView: View {
     let reference: TranscriptMediaReference
-    let cacheNamespace: String
+    let imageCacheKey: TranscriptMediaImageCacheKey
     let loadMediaImage: TranscriptMediaImageLoader?
     let loadMediaData: ((TranscriptMediaReference) async -> Data?)?
     let onPreviewMedia: ((TranscriptMediaReference) -> Void)?
@@ -103,7 +106,7 @@ private struct TranscriptMediaThumbnailView: View {
         case let (.image, loadMediaData?) where reference.isExtensionlessRemoteMediaCandidate:
             TranscriptMediaResolvedRemoteView(
                 reference: reference,
-                cacheNamespace: cacheNamespace,
+                cacheNamespace: imageCacheKey.namespace,
                 loadMediaData: loadMediaData,
                 onPreviewMedia: onPreviewMedia
             )
@@ -148,7 +151,7 @@ private struct TranscriptMediaThumbnailView: View {
             } label: {
                 TranscriptMediaVideoPosterTile(
                     reference: reference,
-                    cacheNamespace: cacheNamespace,
+                    posterKey: TranscriptVideoPoster.cacheKey(forMediaKey: imageCacheKey.cacheKey),
                     loadPosterData: loadMediaImage
                 )
             }
@@ -167,7 +170,7 @@ private struct TranscriptMediaThumbnailView: View {
                let htmlReportLoader, let onPreviewMedia {
                 TranscriptHTMLReportView(
                     reference: reference,
-                    cacheNamespace: cacheNamespace,
+                    cacheNamespace: imageCacheKey.namespace,
                     loader: htmlReportLoader,
                     onExpand: { onPreviewMedia(reference) },
                     fileCard: { fileCard }
@@ -181,13 +184,9 @@ private struct TranscriptMediaThumbnailView: View {
         }
     }
 
-    private var imageCacheKey: TranscriptMediaImageCacheKey {
-        TranscriptMediaImageCacheKey(namespace: cacheNamespace, reference: reference)
-    }
-
     @ViewBuilder
     private var thumbnailContent: some View {
-        if let image {
+        if let image, loadedImageKey == imageCacheKey {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -524,7 +523,7 @@ private struct TranscriptMediaVideoPosterFrame: View {
 
 private struct TranscriptMediaVideoPosterTile: View {
     let reference: TranscriptMediaReference
-    let cacheNamespace: String
+    let posterKey: String
     let loadPosterData: TranscriptMediaImageLoader?
     @Environment(\.transcriptHTMLReportLoader) private var htmlReportLoader
 
@@ -551,12 +550,6 @@ private struct TranscriptMediaVideoPosterTile: View {
             finishedLoad = load
             poster = image.map { (key: key, image: $0) }
         }
-    }
-
-    private var posterKey: String {
-        TranscriptVideoPoster.cacheKey(
-            forMediaKey: TranscriptMediaImageCacheKey(namespace: cacheNamespace, reference: reference).cacheKey
-        )
     }
 }
 
@@ -641,14 +634,20 @@ enum TranscriptMediaImageLoadPolicy {
 struct TranscriptMediaImageCacheKey: Hashable {
     let namespace: String
     let referenceID: String
+    let originID: String
 
-    init(namespace: String, reference: TranscriptMediaReference) {
+    init(namespace: String, reference: TranscriptMediaReference, originID: String? = nil) {
         self.namespace = namespace
-        referenceID = reference.id
+        referenceID = HostPath.identity(reference.id)
+        if case .localPath = reference.source {
+            self.originID = originID ?? ""
+        } else {
+            self.originID = ""
+        }
     }
 
     var cacheKey: String {
-        "media|\(namespace.utf8.count)|\(namespace)|\(referenceID)"
+        "media|\(namespace.utf8.count)|\(namespace)|\(originID.utf8.count)|\(originID)|\(referenceID)"
     }
 }
 

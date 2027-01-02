@@ -19,12 +19,15 @@ import XCTest
         ]
         let drafts = ChatDraftStore(persistence: persistence, debounceDuration: .seconds(60))
         for (index, key) in keys.enumerated() { drafts.setDraft("draft \(index)", for: key) }
+        let submission = ChatDraft.Submission(id: UUID().uuidString, text: "draft 0", attachments: [])
+        drafts.setPendingSubmission(submission, for: keys[0])
         drafts.setBotSubmissionUncertain(true, for: keys[0])
         try await drafts.flush()
         let restored = try await persistence.load()
         XCTAssertEqual(restored.count, keys.count)
         for (index, key) in keys.enumerated() {
             XCTAssertEqual(restored[key]?.text, "draft \(index)")
+            XCTAssertEqual(restored[key]?.pendingSubmission, index == 0 ? submission : nil)
             XCTAssertEqual(restored[key]?.botSubmissionUncertain, index == 0)
         }
         await drafts.discardBotDrafts(server: one, connectionID: connection)

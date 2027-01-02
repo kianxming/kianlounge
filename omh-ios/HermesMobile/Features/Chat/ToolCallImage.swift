@@ -5,7 +5,7 @@ enum ToolCallImage {
     private static let resultLinkKeys = ["image_url", "url", "path", "image_path"]
     private static let argumentLinkKeys = ["image_url", "url", "path"]
 
-    private static let shareableScreenshot = #/\(shareable screenshot saved to (/[^\r\n]*?computer_use_[0-9a-f]{32}\.(?:png|jpe?g))\)/#
+    private static let shareableScreenshot = #/\(shareable screenshot saved to ([^\r\n]*?computer_use_[0-9a-f]{32}\.(?:png|jpe?g))\)/#
         .ignoresCase()
 
     static func reference(for toolCall: ToolCall, status: ToolCallLogRow.Status) -> TranscriptMediaReference? {
@@ -23,13 +23,37 @@ enum ToolCallImage {
         default: break
         }
         if (toolCall.name ?? "").lowercased().replacingOccurrences(of: " ", with: "_") == "computer_use" {
-            let summary = toolCall.preview?.replacingOccurrences(of: "\\/", with: "/")
-            candidates.append(summary?.firstMatch(of: shareableScreenshot).map { .string(String($0.1)) })
+            if let parsed {
+                candidates.append(screenshot(in: parsed))
+            } else if let text = toolCall.preview?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !text.hasPrefix("{"), !text.hasPrefix("[") {
+                candidates.append(screenshot(in: .string(text)))
+            }
         }
         candidates += resultImageKeys.flatMap { [result[$0], meta[$0]] }
         candidates += resultLinkKeys.map { result[$0] }
         candidates += argumentLinkKeys.map { args[$0] }
         return candidates.lazy.compactMap(image).first
+    }
+
+    private static func screenshot(in value: JSONValue) -> JSONValue? {
+        switch value {
+        case .string(let text):
+            guard let match = text.firstMatch(of: shareableScreenshot) else { return nil }
+            let path = String(match.1)
+            guard HostPath.isAbsolute(path) else { return nil }
+            return .string(path)
+        case .array(let parts):
+            for part in parts {
+                if let path = screenshot(in: part) { return path }
+            }
+        case .object(let fields):
+            for key in ["content", "text", "text_summary", "summary"] {
+                if let field = fields[key], let path = screenshot(in: field) { return path }
+            }
+        default: break
+        }
+        return nil
     }
 
     private static func image(_ value: JSONValue?) -> TranscriptMediaReference? {

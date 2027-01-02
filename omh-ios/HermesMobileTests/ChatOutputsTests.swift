@@ -5,6 +5,25 @@ import XCTest
 final class ChatOutputsTests: XCTestCase {
     private let root = "/home/agent/trails"
 
+    func testThisChatKeepsHostMediaAndToolOutputsWithWorkspaceRelativeNames() async throws {
+        for (folder, separator) in [(#"C:\내 작업"#, "\\"), ("/내 작업", "/")] {
+            let base = folder + separator + "자료" + separator
+            let text = "MEDIA:\(base)새 그림.png\nMEDIA:\(base)최종 보고서.pdf"
+            let message = ChatMessage(role: "assistant", content: text, timestamp: nil, messageId: "reply")
+            let preview = BotJSON.object(["resolved_path": .string(base + "수정 기록.txt")]).toolResultPreview
+            let write = ToolCall(name: "write_file", preview: preview, args: ["path": .string("draft.txt")], isCompleted: true)
+            let outputs = try await ChatOutputs.build(
+                messages: ChatViewModel.transcriptMessages(from: [message]),
+                toolGroups: [.init(anchorMessageID: "reply", toolCalls: [write])], workspaceRoot: folder
+            )
+            XCTAssertEqual(outputs.images.map(\.displayPath), ["자료/새 그림.png"])
+            XCTAssertEqual(outputs.item(at: base + "새 그림.png")?.anchorID, "reply")
+            XCTAssertEqual(outputs.images.first?.reference.rawReference,
+                           base.replacingOccurrences(of: "\\", with: "/") + "새 그림.png")
+            XCTAssertEqual(outputs.files.map(\.displayPath), ["자료/최종 보고서.pdf", "자료/수정 기록.txt"])
+        }
+    }
+
     func testNewestReplyWinsOverEarlierWriteAndKeepsItsChatAnchor() async throws {
         let messages = [
             ChatMessage(role: "assistant", content: "Saved.", timestamp: nil, messageId: "first"),
@@ -76,6 +95,14 @@ final class ChatOutputsTests: XCTestCase {
         XCTAssertNil(item.anchorID)
         let looseGroup = ToolCallGroup(id: segment.id, anchorMessageID: nil, toolCalls: calls)
         XCTAssertEqual(item.toolRenderID, looseGroup.transcriptRenderID(for: calls[0]))
+    }
+
+    func testPOSIXChatSkipsOneLetterURLSchemes() async throws {
+        let message = ChatMessage(role: "assistant", content: "[open](x:/foo/bar.png)", timestamp: nil, messageId: "reply")
+        let outputs = try await ChatOutputs.build(messages: ChatViewModel.transcriptMessages(from: [message]),
+                                                  toolGroups: [], workspaceRoot: "/Users/me/app")
+        XCTAssertTrue(outputs.images.isEmpty)
+        XCTAssertTrue(outputs.files.isEmpty)
     }
 
     func testExcludesFailedWritesInputsAndWebLinks() async throws {

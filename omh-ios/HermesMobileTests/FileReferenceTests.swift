@@ -60,6 +60,59 @@ final class FileReferenceTests: XCTestCase {
         XCTAssertEqual(FileReference(path: "Sources/ChatView.swift", line: 12, column: 3).label, "ChatView.swift:12:3")
     }
 
+    func testOneLetterSchemesAreNotDrivesInPOSIXWorkspaces() throws {
+        let raw = "x:/foo/bar.png"
+        let url = try XCTUnwrap(URL(string: raw))
+        for folder in ["/Users/me/app", "/"] {
+            XCTAssertNil(FileReference.resolvedLocalFile(raw, workspaceRoot: folder))
+            XCTAssertNil(FileReference.localLinkPath(url, workspaceRoot: folder))
+        }
+        XCTAssertEqual(FileReference.resolvedLocalFile(raw, workspaceRoot: "X:/foo")?.display, "bar.png")
+    }
+
+    func testWindowsMediaCannotInheritAnUnspecifiedDrive() {
+        let folder = #"C:\Repo\app"#
+        let token = #"MEDIA:\Windows\secret.png"#
+        XCTAssertEqual(TranscriptMediaParser.segments(in: token, workspaceRoot: folder), [.text(token)])
+        for path in [#"\Windows\secret.png"#, "%5CWindows%5Csecret.png"] {
+            XCTAssertNil(FileReference.absoluteMediaPath(path, workspaceRoot: folder))
+            XCTAssertNil(FileReference.absoluteMediaPath(path, workspaceRoot: folder, resolvesBarePaths: true))
+            let markdown = "![x](<\(path)>)"
+            XCTAssertEqual(TranscriptMediaParser.segments(in: markdown, workspaceRoot: folder), [.text(markdown)])
+        }
+    }
+
+    func testLocalNamesUseOnlyHostSeparators() async throws {
+        let path = #"/tmp/a\b.png"#
+        let name = #"a\b.png"#
+        XCTAssertEqual(FileReference(path: path, line: nil, column: nil).name, name)
+        XCTAssertEqual(FileReference.resolvedLocalFile(path, workspaceRoot: "/tmp")?.display, name)
+        XCTAssertEqual(TranscriptMediaReference(rawReference: path).displayName, name)
+        XCTAssertEqual(MessageAttachment.hermesReferences(in: "@file:\"\(path)\"").attachments.first?.name, name)
+        let bytes = Data([1])
+        XCTAssertEqual(try BotAttachmentUpload.prepare(data: bytes, filename: path).name, name)
+        let preview = try await QuickLookTemporaryFile.write(data: bytes, name: path)
+        XCTAssertEqual(preview.url.lastPathComponent, name)
+
+        XCTAssertNil(FileReference.resolvedLocalFile(#"docs\."#, workspaceRoot: #"C:\Repo"#))
+        let clip = TranscriptMediaReference(rawReference: #"C:\v1.0\clip"#)
+        XCTAssertNil(clip.exportFileExtension)
+        XCTAssertEqual(TranscriptMediaExportSupport.videoFile(for: clip, named: nil).filename, "clip.mp4")
+        XCTAssertNil(BinaryFilePreview(path: #"C:\v1.0\.pdf"#))
+    }
+
+    func testDriveLinksStayInsideTheWorkspaceAndKeepTheirLineNumber() {
+        let root = #"C:\Repo\내 작업"#
+        XCTAssertEqual(parse(#"c:/repo/내 작업\문서\새 파일.txt#L8"#, root: root),
+                       FileReference(path: "문서/새 파일.txt", line: 8, column: nil))
+        for link in [#"..\비밀.txt"#, #".\문서\..\..\비밀.txt"#, "./%2e%2e%5C비밀.txt",
+                     "C:/Repo/내 작업2/비밀.txt", "D:/Repo/내 작업/비밀.txt", #"\\host\share\비밀.txt"#,
+                     "file://host/C:/Repo/내%20작업/비밀.txt", "C:비밀.txt", "x://host/비밀.txt"] {
+            XCTAssertNil(parse(link, root: root), link)
+        }
+        XCTAssertNil(parse("/repo/내 작업/비밀.txt", root: "/Repo/내 작업"))
+    }
+
     func testRejectsTraversalOutOfTheWorkspace() {
         XCTAssertNil(parse("../secrets.env"))
         XCTAssertNil(parse("./src/../../other/file.swift"))
